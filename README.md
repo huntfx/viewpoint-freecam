@@ -1,0 +1,60 @@
+# viewpoint-cam
+
+Free cameras for several games: press F5 to leave the character and fly around the world, with an on-screen settings panel. Each game's camera is a small DLL dropped next to the game's exe, named after a Windows input DLL the game loads (so nothing of the game's is renamed or replaced); it changes nothing on disk except its own settings and log files.
+
+The shared code sits at the top of this folder. Each game has its own folder under `games/` with its source, `build.bat` and `install.ps1`.
+
+- **What every camera does the same way** (keys, settings, panel): [conventions.md](conventions.md). Each game's README lists only what differs.
+
+## Games
+| Game | DLL |
+|---|---|
+| [Titan Quest Anniversary Edition](games/titanquest/README.md) | `dinput8.dll` (32-bit) |
+| [Redout 2 / Redout](games/redout/README.md) | `xinput1_3.dll` (64-bit) |
+| [Gravel](games/gravel/README.md) | `xinput1_3.dll` (64-bit) |
+
+## Building and installing
+- `games/<game>/build.bat` builds the DLL into `dist/<game>/`, with intermediate files in `build/<game>/`. Needs only VS 2022 Build Tools: no game, no Python.
+- `games/<game>/install.ps1 on|off|status "<game's install folder>"` copies the DLL from `dist/<game>/` next to the game's exe (the game must be closed); `off` deletes it. Nothing of the game's is touched.
+- How it gets loaded: the game imports a Windows DLL of that name, and Windows looks in the exe's folder first. Our DLL passes every call on to Windows' copy, so input works as normal.
+- If another mod already uses that DLL name, `install.ps1` leaves it alone. Renaming the other mod's DLL to `<name>.orig.dll` lets both run: ours passes every call on to it instead of to Windows' copy.
+
+## Settings and logs
+Nothing is written into game folders.
+
+| File | What |
+|---|---|
+| `%APPDATA%\viewpoint-cam\settings.ini` | shared by every game: `[Keys]` Open / Exit / Panel / Pause / Hud, and `[Camera]` settings that mean the same in every game |
+| `%APPDATA%\viewpoint-cam\<Game>.ini` | one game's own settings (the name is in the game's README). Any shared setting can be set here too (same section and name); it wins for that game |
+| `%LOCALAPPDATA%\viewpoint-cam\logs\<Game>.log` | log of the current game session; the one before is kept as `<Game>.prev.log` |
+
+- Every setting is written into its file as a **commented-out default** (`;Open=F5`) with a description above it. Removing the `;` makes it active. A commented default is rewritten when a newer build changes it, so the file always shows the current default; active lines are never touched. Missing files, sections and settings are added on each start.
+- Lookup: the game's file (active line) > `settings.ini` (active line, shared settings only) > built-in default. Every value that differs from its default is logged with where it came from.
+- Read when the game starts. Some cameras read them again each time the camera goes on, so the files can be edited while the game runs; the game's README says so.
+- Keys are written as names: `F1`–`F24`, `A`–`Z`, `0`–`9`, `Tab`, `Esc`, `Space`, `Enter`, `Shift`, `Ctrl`, `Alt`, `Insert`, `Delete`, `Home`, `End`, `PageUp`, `PageDown`, arrows, `Numpad0`–`9`, `Mouse4`, `Mouse5` and more (`fc_settings.h` `kKeyNames`), or a virtual-key code (`0x74`).
+- Two games starting together can't clash: writes happen under a named mutex, and files are replaced whole (temp file + rename).
+
+## Shared code
+| File | What |
+|---|---|
+| `freecam_common.h` | include this one; `FC_COMMON_VERSION` (raise it on any change in behaviour; each game logs it) |
+| `fc_proxy.h` | the stand-in side: `fc::loadOriginal(name)` (Windows' copy, or `<name>.orig.dll` next to ours), `fc::fillStubs` for the generated jump table |
+| `fc_log.h` | `fc::openLog(game)` from `DllMain`, then `fc::logf(...)` from any thread; `fc::setDir`, `fc::envDir` |
+| `fc_settings.h` | settings files (above): `fc::K` = the shared settings, `fc::Setting` lists for a game's own, `fc::loadSettings(game, list, n)` (can be called again: values go back to their defaults first), `fc::readSettingNow(setting)`, key names (`keyFromName`, `keyName`) |
+| `fc_input.h` | `fc::down(vk)`, `Press` (edge), `Repeat` (held-key repeat: 0.4 s, then every 60 ms), `zoom` (Z / X, 30° a second, 1..179°), `wheelSpeed` |
+| `fc_panel.h` | the settings panel (GDI overlay window): rows, headings, grey "game's value" rows, hidden rows, a status block, help lines; keys polled (`panelPoll`) or passed in from a window procedure (`panelPress`); shown / hidden with `fc::K.panel` |
+| `proxies/<dll>/` | pass-through stubs for each 64-bit stand-in (`stubs.asm`, `exports.def`, `stub_names.h`), generated once from Windows' copy and committed: `xinput1_3`, `xinput9_1_0` |
+| `gen_stubs.py` | makes `proxies/<dll>/` (`python gen_stubs.py C:\Windows\System32\<dll>.dll`); only needed for a new stand-in name. Keeps exports that have only an ordinal |
+| `install-common.ps1` | install / remove / status for every game's `install.ps1` (never touches a DLL that isn't ours; recognises our DLLs by the text `viewpoint-cam` inside them) |
+| `.gitignore` | `build/` and `dist/` |
+
+All headers are header-only (C++17 `inline` variables), build as 32-bit and 64-bit (VS 2022 `cl`), and need `user32.lib` + `gdi32.lib`.
+
+## Adding a game
+1. Pick the stand-in: a Windows DLL the game's exe imports directly (not delay-loaded; `dumpbin /dependents`) that Windows doesn't always load from System32 (not in `KnownDLLs`). Prefer the input DLLs (`xinput*`, `dinput8`), so gamepad input can be taken over later; avoid graphics DLLs (`dxgi`, `d3d*`) and `dwmapi` (ReShade, UE4SS). If `proxies/<dll>/` doesn't exist yet, run `gen_stubs.py` on Windows' copy.
+2. Make `games/<game>/` with `build.bat`, `install.ps1` and `README.md` (copy another game's and change the names; `install.ps1` checks for the game's exe, then calls `Invoke-ProxyInstall` from `install-common.ps1`).
+3. `#include "freecam_common.h"` and `"proxies/<dll>/stub_names.h"`, then `using fc::logf;` (and `using fc::down;`) if the code calls them unqualified.
+4. `DllMain`: `fc::setDir(inst)`, `fc::openLog("<Game>")`, log a loaded line with `FC_COMMON_VERSION`, then `fc::fillStubs(fc::loadOriginal("<dll>"), g_real, STUB_NAMES, STUB_COUNT)` (copy another game's). Any DLL built with the shared code contains the text `viewpoint-cam`, which is how `install.ps1` recognises it.
+5. Settings: a list of `fc::Setting {section, key, type, &variable, size, description}` for the game's own settings (the variables' initial values are the defaults), then `fc::loadSettings("<Game>", list, n)` once the game is starting (not before the log is open). Use `fc::K` for the shared keys and settings; add a setting to `kShared` only if it means the same in at least two games.
+6. Panel: fill `fc::P.def` once (rows, callbacks, status block); every frame on the game thread `fc::panelUpdate(gameWindow, cameraOn)`; while the camera is on and the game has focus `fc::panelPoll(dt)` (or `fc::panelPress(vk, shift)` from a window-message filter, plus `fc::panelFrame(dt)`). At camera on: `fc::P.visible = fc::K.panelOnStart != 0`.
+7. Keys, settings and panel: follow [conventions.md](conventions.md), and list where the camera differs in the game's `README.md` (its parts are in `conventions.md`). Add a row to the Games table above.
