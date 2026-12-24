@@ -240,8 +240,8 @@ inline Setting kShared[] = {
     {"Keys", "Open", ST_KEY, &K.open, 0, "Camera on / off."},
     {"Keys", "Exit", ST_KEY, &K.exit, 0, "Camera off."},
     {"Keys", "Panel", ST_KEY, &K.panel, 0, "Settings panel on / off while the camera is on."},
-    {"Keys", "Pause", ST_KEY, &K.pause, 0, "Game paused / running (Redout, Gravel)."},
-    {"Keys", "Hud", ST_KEY, &K.hud, 0, "Game menus / race HUD shown / hidden while the camera is on (Redout, Gravel)."},
+    {"Keys", "Pause", ST_KEY, &K.pause, 0, "Game paused / running (Redout, Gravel, From Dust)."},
+    {"Keys", "Hud", ST_KEY, &K.hud, 0, "Game menus / race HUD shown / hidden while the camera is on (Redout, Gravel, From Dust)."},
     {"Camera", "PanelOnStart", ST_INT, &K.panelOnStart, 0, "1 = the settings panel shows when the camera goes on."},
     {"Camera", "PanelInFrame", ST_INT, &K.panelInFrame, 0, "1 = the settings panel is drawn into the game's picture, so it also shows in exclusive fullscreen\n(Direct3D 11 games; others use 0 anyway); 0 = its own window over the game (windowed / borderless only)."},
     {"Camera", "WheelSpeedStep", ST_FLOAT, &K.wheelStep, 0, "Mouse wheel: each notch up multiplies the flying speed by this, each notch down divides by it."},
@@ -249,7 +249,7 @@ inline Setting kShared[] = {
     {"Camera", "KeepOnLevelChange", ST_INT, &K.keepOnLevelChange, 0, "1 = after a level change (e.g. race start) the camera switches on again in the new level (Redout, Gravel)."},
     {"Camera", "PauseOnOpen", ST_INT, &K.pauseOnOpen, 0, "1 = the game pauses while the camera is on (unless it was paused already) (Redout, Gravel)."},
     {"Camera", "HideHud", ST_INT, &K.hideHud, 0, "1 = the engine HUD is hidden while the camera is on (Redout, Gravel)."},
-    {"Camera", "HideMenus", ST_INT, &K.hideMenus, 0, "1 = the game's menus / race HUD (UMG widgets) are hidden while the camera is on; the Hud key toggles\nthem (Redout, Gravel)."},
+    {"Camera", "HideMenus", ST_INT, &K.hideMenus, 0, "1 = the game's menus / race HUD (UMG widgets) are hidden while the camera is on; the Hud key toggles\nthem (Redout, Gravel, From Dust)."},
     {"Camera", "KeepLook", ST_INT, &K.keepLook, 0, "1 = start from the previous camera's look (its post-process: depth of field, colour, photo-mode\neffects); 0 = engine defaults (Redout, Gravel)."},
 };
 constexpr int kSharedCount = sizeof kShared / sizeof *kShared;
