@@ -12,6 +12,7 @@ The shared code sits at the top of this folder. Each game has its own folder und
 | [Titan Quest Anniversary Edition](games/titanquest/README.md) | `dinput8.dll` (32-bit) |
 | [Redout 2 / Redout](games/redout/README.md) | `xinput1_3.dll` (64-bit) |
 | [Gravel](games/gravel/README.md) | `xinput1_3.dll` (64-bit) |
+| [God of War (2018)](games/godofwar/README.md) | `xinput1_4.dll` (64-bit) |
 | [No Man's Sky](games/nomanssky/README.md) | `xinput9_1_0.dll` (64-bit) |
 
 ## Building and installing
@@ -46,7 +47,7 @@ Nothing is written into game folders.
 | `fc_panel.h` | the settings panel (painted with GDI, shown by `fc_overlay.h`): rows, headings, grey "game's value" rows, hidden rows, a status block, help lines; keys polled (`panelPoll`) or passed in from a window procedure (`panelPress`); shown / hidden with `fc::K.panel` |
 | `fc_overlay.h` | where a GDI-painted panel shows: drawn into the game's frame from a Direct3D 11 `Present` hook (works in exclusive fullscreen), by `fc_overlay_vk.h` in a Vulkan game, or its own click-through window over the game (other renderers, `PanelInFrame=0`); `fc::surfaceUpdate` once a frame, `fc::surfaceRedraw` on a change |
 | `fc_overlay_vk.h` | Vulkan games only: the panel drawn into the game's frame by a Vulkan layer of the game's own process (`fc::vk::arm(game, inst)` from `DllMain` writes the layer manifest to `%LOCALAPPDATA%\viewpoint-cam\vulkan\<Game>\` and sets `VK_ADD_LAYER_PATH` / `VK_INSTANCE_LAYERS` for the process). The panel is copied into the swapchain image, so it's opaque; 8- / 10-bit sRGB formats only, otherwise the window |
-| `proxies/<dll>/` | pass-through stubs for each 64-bit stand-in (`stubs.asm`, `exports.def`, `stub_names.h`), generated once from Windows' copy and committed: `xinput1_3`, `xinput9_1_0` |
+| `proxies/<dll>/` | pass-through stubs for each 64-bit stand-in (`stubs.asm`, `exports.def`, `stub_names.h`), generated once from Windows' copy and committed: `xinput1_3`, `xinput1_4`, `xinput9_1_0` |
 | `gen_stubs.py` | makes `proxies/<dll>/` (`python gen_stubs.py C:\Windows\System32\<dll>.dll`); only needed for a new stand-in name. Keeps exports that have only an ordinal |
 | `install-common.ps1` | install / remove / status for every game's `install.ps1` (never touches a DLL that isn't ours; recognises our DLLs by the text `viewpoint-cam` inside them) |
 | `.gitignore` | `build/` and `dist/` |
