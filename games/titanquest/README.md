@@ -12,8 +12,8 @@ Drives the game's own free-fly camera. Keys and settings not listed here follow 
 | Shift, held | ×5 faster (`FastMultiplier`); no slow key (Alt shows item labels in the game) |
 | Arrow keys | not used |
 | Q / E | not used: the game's camera has no roll |
-| Hud, Pause | not used: the camera doesn't pause the game |
-| **Shadows** = F6 | shadows on / off while flying |
+| Hud | not used |
+| **Shadows** = F11 | shadows on / off while flying (F6 until build 66; F6 is Pause now) |
 | **Portals** = F7 | view through doors and cave entrances on / off |
 | **AreaDump** = F8 | test: log every area drawn in the next frame |
 | **CaveLight** = F9 | minimum cave light on / off |
@@ -28,7 +28,7 @@ The bold keys are in `[Keys]` of `TitanQuest.ini`.
 | Camera | Fly speed, Mouse sensitivity, Field of view |
 | View | Near plane, Far plane |
 | Lighting | Ambient cave light |
-| Status (read-only) | Areas loaded / waiting, Memory, Memory state, Frame time |
+| Status (read-only) | Areas loaded / waiting, Memory, Memory state, Frame time, Game (running / paused by F6 / paused by the game) |
 
 Grey rows: the game's own field of view and near plane.
 
@@ -39,7 +39,7 @@ Grey rows: the game's own field of view and near plane.
 - `[Loading]` how areas load and unload while flying.
 - `[Memory]` the memory guard.
 - `[Caves and doors]` what is drawn through doors and cave entrances.
-- Shared settings it ignores: MouseLook, RollSpeed (no roll), KeepOnLevelChange, PauseOnOpen, HideHud, HideMenus, KeepLook.
+- Shared settings it ignores: MouseLook, RollSpeed (no roll), KeepOnLevelChange, HideHud, HideMenus, KeepLook.
 
 ## Limits
 - The game is 32-bit and runs out of address space if too much of the world is loaded. The memory guard stops new areas loading near that point, so distant areas can wait a while.

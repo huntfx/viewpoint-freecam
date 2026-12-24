@@ -66,14 +66,14 @@ static struct {
     float strayDistance = 300;   // HideStrayAreas: caves drawn farther than this from the view's origin count as stray
     int doorFade = 0;            // while flying: let the game blend a door's view over the screen near it (the oval)
     int hideCaves = 0;           // while the camera is outside, caves aren't drawn or loaded
-    int shadowsWhileFlying = 1;  // 0 = shadows off while flying (F6 toggles either way)
-    int shadowKey = VK_F6;
+    int shadowsWhileFlying = 1;  // 0 = shadows off while flying (the Shadows key toggles either way)
+    int shadowKey = VK_F11;      // F6 until build 66; F6 is the shared Pause key since build 67
     int enterCaves = 1;          // camera moves through portals into caves (0 = stays in the overworld)
     char hideRegions[256] = "";  // while flying, areas whose file path starts with one of these
                                                       // folders aren't drawn (';'-separated, case ignored; empty = none)
 } S;
 // Settings: %APPDATA%\viewpoint-freecam\TitanQuest.ini (this game's), plus the shared settings.ini (keys Open / Exit /
-// Panel, PanelOnStart, WheelSpeedStep: fc::K). Defaults are the values above; see common/viewpoint-freecam/fc_settings.h.
+// Panel / Pause, PanelOnStart, PauseOnOpen, WheelSpeedStep, InvertY: fc::K). Defaults are the values above; see common/viewpoint-freecam/fc_settings.h.
 #define SET(sec, key, type, field, help) {sec, key, type, &S.field, 0, help}
 static fc::Setting kSettings[] = {
     SET("Keys", "Shadows", fc::ST_KEY, shadowKey, "Shadows on / off while flying."),
@@ -150,6 +150,16 @@ static void** g_ppCoreEngine;          // &GAME::gEngine (Engine.dll)
 static GetPtrFn GetGraphicsEngine;
 static BoolFn IsTransparencyEnabled;
 static SetBoolFn EnableTransparency;
+// Pause (F6): the game's own Space pause (single player), TQ.exe 0x458E20: PauseGameTime / UnpauseGameTime (Engine.dll
+// 0x2418D0 / 0x2419C0, cdecl; set / clear the game-time flag Engine.dll+0x3700E0, which stops GetGameTime and the
+// forced-entity updates) plus SoundManager::Pause / UnPause on gEngine+0x38. The camera update (TQ.exe 0x44B590 ->
+// GameCamera::Update, every frame) has no pause check, so flying works while paused.
+typedef void(__cdecl* CdeclFn)();
+typedef bool(__cdecl* CdeclBoolFn)();
+static CdeclFn PauseGameTime, UnpauseGameTime;
+static CdeclBoolFn IsGameTimePaused;
+static VoidFn SoundPause, SoundUnPause;
+static BoolFn IsNetworkEnabled;        // Engine::IsNetworkEnabled: the game's Space pause is single player only
 
 static const int TARGET_OFS = 0x10C;   // GameCamera: WorldVec3 target (SetTarget / UpdateTarget / GetTarget)
 
@@ -186,6 +196,12 @@ static bool resolve() {
     G(GetGraphicsEngine, eng, "?GetGraphicsEngine@Engine@GAME@@QBEPAVGraphicsEngine@2@XZ");
     G(IsTransparencyEnabled, eng, "?IsTransparencyEnabled@GraphicsEngine@GAME@@QBE_NXZ");
     G(EnableTransparency, eng, "?EnableTransparency@GraphicsEngine@GAME@@QAEX_N@Z");
+    G(PauseGameTime, eng, "?PauseGameTime@GAME@@YAXXZ");
+    G(UnpauseGameTime, eng, "?UnpauseGameTime@GAME@@YAXXZ");
+    G(IsGameTimePaused, eng, "?IsGameTimePaused@GAME@@YA_NXZ");
+    G(SoundPause, eng, "?Pause@SoundManager@GAME@@QAEXXZ");
+    G(SoundUnPause, eng, "?UnPause@SoundManager@GAME@@QAEXXZ");
+    G(IsNetworkEnabled, eng, "?IsNetworkEnabled@Engine@GAME@@QAE_NXZ");
 #undef G
     for (int i = 0; i < kMarkers; i++) {
         char n[128];
@@ -1102,6 +1118,24 @@ static void evictNow(unsigned age) {
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { logf("resource eviction failed"); }
 }
+// Pause as the game's Space key does it (without its "paused" text). The game also unpauses by itself (level loads,
+// TQ.exe 0x44E2E4; closing some windows, 0x44B726), so the flag is read each time instead of being remembered.
+static bool g_pausedByUs;               // the camera paused the game (camera off resumes it)
+static bool gamePaused() { return IsGameTimePaused && IsGameTimePaused(); }
+static void setPause(bool on, const char* why) {
+    BYTE* eng = g_ppCoreEngine ? (BYTE*)*g_ppCoreEngine : nullptr;
+    if (!eng || !PauseGameTime) return;
+    __try {
+        if (on == gamePaused()) { g_pausedByUs = on && g_pausedByUs; return; }
+        if (on && IsNetworkEnabled(eng, 0)) { logf("pause refused (%s): multiplayer game", why); return; }
+        void* snd = *(void**)(eng + 0x38);
+        if (on) { PauseGameTime(); if (snd) SoundPause(snd, 0); }
+        else { UnpauseGameTime(); if (snd) SoundUnPause(snd, 0); }
+        g_pausedByUs = on;
+        logf("game %s (%s)", on ? "paused" : "resumed", why);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { logf("pause failed (%s)", why); }
+}
+
 static void enterFly(void* cam) {
     WorldVec3* target = (WorldVec3*)((char*)cam + TARGET_OFS);
     WorldVec3 saved = *target;
@@ -1122,11 +1156,15 @@ static void enterFly(void* cam) {
     Vec3 off = {d * cosf(p) * sinf(y), d * sinf(p), d * cosf(p) * cosf(y)};
     if (target->region) Translate(target, 0, &off, !S.enterCaves);
     SetDist(cam, 0, S.eyeDistance);
+    g_pausedByUs = false;
+    if (fc::K.pauseOnOpen && !gamePaused()) setPause(true, "camera on, PauseOnOpen=1");
     logf("free camera on (distance was %.2f, yaw %.1f, pitch %.1f deg; far plane %g, free-fly set %g, now %g; near plane %g)", d,
          y * 57.2958f, p * 57.2958f, far0, far1, GetFar(cam, 0), g_gameNear);
 }
 
 static void leaveFly(void* cam) {
+    if (g_pausedByUs) setPause(false, "camera off");
+    g_pausedByUs = false;
     setSeeThrough(false);
     setDoorOverlaySkip(false);
     if (g_gameNear > 0) SetNear(cam, 0, g_gameNear);
@@ -1597,7 +1635,7 @@ static void countAreas() {
 // after LowMemUnloadFrames and unused textures / meshes are freed each second; full = over StopCommittedMB or half the
 // free-block trigger: no new area loads, far plane moves in while areas in view wait.
 static int panelStatus(fc::PanelLine* o, int max) {
-    if (max < 5) return 0;
+    if (max < 6) return 0;
     o[0].name = L"Areas loaded"; o[0].color = fc::col::status;
     swprintf(o[0].value, 80, L"%d of %d", A.loaded, A.total);
     o[1].name = L"Areas waiting"; o[1].color = fc::col::status;
@@ -1611,14 +1649,16 @@ static int panelStatus(fc::PanelLine* o, int max) {
     wcscpy_s(o[3].value, g_memCritical ? L"full: new loads paused" : g_memLow ? L"freeing unused areas" : L"normal");
     o[4].name = L"Frame time"; o[4].color = fc::col::status;
     swprintf(o[4].value, 80, L"%.0f ms", fc::P.frameMs);
-    return 5;
+    o[5].name = L"Game"; o[5].color = fc::col::status;
+    wcscpy_s(o[5].value, gamePaused() ? (g_pausedByUs ? L"paused (F6)" : L"paused (by the game)") : L"running");
+    return 6;
 }
 static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.title = L"Free camera";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
     d.text = rowText; d.change = rowChange; d.reset = rowReset; d.dim = rowIsGame;
-    d.statusTitle = L"Loading"; d.statusMax = 5; d.status = panelStatus; d.refresh = countAreas;
+    d.statusTitle = L"Status"; d.statusMax = 6; d.status = panelStatus; d.refresh = countAreas;
 }
 
 static void __fastcall hookUpdate(void* cam, void* edx) {
@@ -1651,9 +1691,11 @@ static void __fastcall hookUpdate(void* cam, void* edx) {
         bool sk = focused && g_flying && down(S.shadowKey);
         if (sk && !shadowKeyWasDown) {
             g_shadowsOff = !g_shadowsOff;
-            logf("shadows while flying: %s (F6)", g_shadowsOff ? "off" : "on");
+            logf("shadows while flying: %s (Shadows key)", g_shadowsOff ? "off" : "on");
         }
         shadowKeyWasDown = sk;
+        static fc::Press pauseKey;  // Pause (F6): flips the game's own pause, whoever set it
+        if (pauseKey(fc::K.pause, focused && g_flying) && g_flying) setPause(!gamePaused(), "Pause key");
         static bool portalKeyWasDown, dumpKeyWasDown;
         bool pk = focused && g_flying && down(S.portalKey);
         if (pk && !portalKeyWasDown) {
@@ -1695,7 +1737,9 @@ static void __fastcall hookUpdate(void* cam, void* edx) {
         dumpKeyWasDown = dk;
         if (g_flying && !GetFreeFly(cam, 0)) {   // something else (level change, menu) switched it off
             InterlockedExchange(&g_flying, 0);
-            logf("free-fly flag cleared by the game; free camera off");
+            // left paused: the game switches free-fly off on a level load (which unpauses by itself) or for a menu
+            g_pausedByUs = false;
+            logf("free-fly flag cleared by the game; free camera off (game %s)", gamePaused() ? "paused" : "running");
         }
         if (g_flying && focused) {
             wrapWindow(GetForegroundWindow());
@@ -1847,7 +1891,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 66 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 67 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         g_iniS = S;
         panelInit();
