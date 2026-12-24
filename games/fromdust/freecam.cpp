@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 13
+#define BUILD 14
 
 #include <d3d9.h>
 
@@ -629,8 +629,8 @@ static void flyFrame(float dt, const RECT& rc) {
     if (g_pitch < -lim) g_pitch = -lim;
     g_yaw = fmodf(g_yaw, 2 * 3.14159265f);
     // roll (Q / E) and zoom (Z / X)
-    if (down('Q')) g_roll -= 30 * rad * dt;
-    if (down('E')) g_roll += 30 * rad * dt;
+    if (down('Q')) g_roll -= fc::kRollDegPerSec * rad * dt;
+    if (down('E')) g_roll += fc::kRollDegPerSec * rad * dt;
     if (fc::zoomHeld()) S.fov = fc::zoom(S.fov > 0 ? S.fov : g_gameFocal / rad, dt);
     // speed: wheel
     LONG w = InterlockedExchange(&g_wheel, 0);

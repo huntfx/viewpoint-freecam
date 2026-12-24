@@ -35,7 +35,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 2;
+static const int BUILD = 3;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -295,7 +295,7 @@ static void move(float dt, bool focused) {
     if (C.yaw > 180) C.yaw -= 360;
     if (C.yaw < -180) C.yaw += 360;
     float mult = down(VK_SHIFT) ? 4.0f : down(VK_MENU) ? 0.25f : 1.0f;
-    C.roll += (down('E') - down('Q')) * 30.0f * mult * dt;   // E = clockwise
+    C.roll += (down('E') - down('Q')) * fc::kRollDegPerSec * mult * dt;   // E = clockwise
     if (C.roll > 180) C.roll -= 360;
     if (C.roll < -180) C.roll += 360;
     if (fc::zoomHeld()) {

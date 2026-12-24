@@ -42,7 +42,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void flycam_update_thunk();
 
-static const int BUILD = 12;
+static const int BUILD = 13;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -492,7 +492,7 @@ static void own_update(u8* m, u8* st) {
         double yaw = mx * S.mouse + ax * 90.0f * dt;
         double pitch = my * S.mouse * S.mouseY + ay * 60.0f * dt;
         float rmult = down(VK_SHIFT) ? 2.0f : down(VK_MENU) ? 0.25f : 1.0f;
-        double roll = (down('Q') - down('E')) * 30.0 * rmult * dt;   // E = clockwise
+        double roll = (down('Q') - down('E')) * fc::kRollDegPerSec * rmult * dt;   // E = clockwise
         if (yaw) turn(C.F, C.R, yaw);        // forward towards right
         if (pitch) turn(C.F, C.Up, pitch);   // forward towards up
         if (roll) turn(C.R, C.Up, roll);     // right towards up (Q)

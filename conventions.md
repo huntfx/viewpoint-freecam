@@ -16,7 +16,7 @@ Keys in **bold** are in `[Keys]` of `%APPDATA%\viewpoint-cam\settings.ini` and c
 | Mouse | look | `MouseLook`: `always`, or `hold` = only with the right button held |
 | Arrow keys | look, while the panel is hidden | |
 | Z / X | zoom in / out (field of view), 30° a second | `fc::zoom` |
-| Q / E | roll, 30° a second | if the game's camera can roll |
+| Q / E | roll, 45° a second (`fc::kRollDegPerSec`) | if the game's camera can roll |
 | **Panel** = Tab | settings panel shown / hidden | `PanelOnStart` = shown when the camera goes on |
 | ↑ ↓ / ← → (panel shown) | select a row / change it; Shift = 5 steps; held keys repeat | `fc_panel.h` |
 | R / Shift+R (panel shown) | reset the row / every row | |

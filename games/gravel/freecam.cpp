@@ -1401,7 +1401,7 @@ static void freecam_frame() {
             C.y += (cp * sy * f + cy * r) * step;
             C.z += (sp * f + u) * step;
             float rmult = key(VK_SHIFT) ? 2.0f : key(VK_MENU) ? 0.25f : 1.0f;
-            C.roll += (float)(key('E') - key('Q')) * 30.0f * rmult * dt;
+            C.roll += (float)(key('E') - key('Q')) * fc::kRollDegPerSec * rmult * dt;
             if (C.roll > 180) C.roll -= 360;
             if (C.roll < -180) C.roll += 360;
             if (!P.visible) {  // with the panel shown the arrow keys work the panel
@@ -1675,7 +1675,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-cam %s xinput1_3.dll build 10 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-cam %s xinput1_3.dll build 11 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
