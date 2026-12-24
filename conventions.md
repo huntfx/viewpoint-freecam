@@ -31,7 +31,7 @@ Keys in **bold** are in `[Keys]` of `%APPDATA%\viewpoint-cam\settings.ini` and c
 - Every setting is written into its file with a description, so a game's README needn't repeat them: list the sections and what they cover.
 
 ## Panel
-- It's drawn into the game's own picture, so it shows in exclusive fullscreen too (Direct3D 11 games). Where that isn't possible (other renderers, or `PanelInFrame=0`), it's a window on top of the game's and shows only in windowed or borderless mode.
+- It's drawn into the game's own picture, so it shows in exclusive fullscreen too (Direct3D 11 and Vulkan games; opaque in Vulkan, where it's copied in rather than blended). Where that isn't possible (other renderers, or `PanelInFrame=0`), it's a window on top of the game's and shows only in windowed or borderless mode.
 - Rows sit under headings (Camera, Lens / view, Depth of field, Picture, Effects, ...).
 - A grey row shows the game's own value, left unchanged. Changing it takes it over; R hands it back.
 - Read-only numbers (loading, memory, frame time) go in a status block below the rows.

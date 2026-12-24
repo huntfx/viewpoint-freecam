@@ -4,10 +4,11 @@
 // The panel is painted with GDI by a paint callback (fc_panel.h, or a game's own), then shown one of two ways:
 //   in the game's frame   a hook on the swap chain's Present draws the painted picture into the game's own image just
 //                         before it goes to the screen, so it shows in exclusive fullscreen too. Needs a Direct3D 11
-//                         game; checked at the first frame the game presents to its window.
+//                         game; checked at the first frame the game presents to its window. Vulkan games use
+//                         fc_overlay_vk.h's layer instead (it sets O.vulkan), which copies the same picture in.
 //   own window            an owned popup over the game window's top-left: layered (220/255 opaque), click-through,
 //                         never takes focus. Shows in windowed / borderless mode only. Used when the game doesn't
-//                         present through Direct3D 11 (Direct3D 9 / 12, Vulkan) or with PanelInFrame=0.
+//                         present through Direct3D 11 or Vulkan (Direct3D 9 / 12) or with PanelInFrame=0.
 // Both are driven from the game thread: surfaceUpdate once a frame, surfaceRedraw when the content changed. The game's
 // own message pump dispatches the window's paint messages; the Present hook runs on the game's render thread and only
 // copies the last painted picture.
@@ -35,6 +36,7 @@ typedef HRESULT(STDMETHODCALLTYPE* Present1Fn)(IDXGISwapChain1*, UINT, UINT, con
 struct State {
     volatile LONG status = NotInstalled;
     DWORD waitSince = 0;
+    bool vulkan = false;                               // fc_overlay_vk.h's layer draws instead of the Present hook
     PresentFn present = nullptr;
     Present1Fn present1 = nullptr;
     CRITICAL_SECTION cs;
@@ -411,6 +413,11 @@ inline DWORD WINAPI installThread(void*) {
 inline void install() {
     if (InterlockedCompareExchange(&O.status, Installing, NotInstalled) != NotInstalled) return;
     InitializeCriticalSection(&O.cs);
+    if (O.vulkan) {                                      // the Vulkan layer is already in place: wait for its frame
+        O.waitSince = GetTickCount();
+        InterlockedExchange(&O.status, Waiting);
+        return;
+    }
     HANDLE t = CreateThread(nullptr, 0, installThread, nullptr, 0, nullptr);
     if (t) CloseHandle(t); else giveUp("no thread");
 }
@@ -517,7 +524,8 @@ inline void surfaceUpdate(HWND game, bool show, int x, int y, int w, int h, Surf
     LONG st = ov::O.status;
     if (K.panelInFrame && game && st == ov::NotInstalled) { ov::install(); st = ov::O.status; }
     if (st == ov::Waiting && GetTickCount() - ov::O.waitSince > ov::kWaitMs)
-        ov::giveUp("no Direct3D 11 frame for the game window"), st = ov::O.status;
+        ov::giveUp(ov::O.vulkan ? "no Vulkan frame for the game window" : "no Direct3D 11 frame for the game window"),
+            st = ov::O.status;
     bool frame = K.panelInFrame && st == ov::Drawing;
     bool waiting = K.panelInFrame && (st == ov::Installing || st == ov::Waiting);
     if (st == ov::Waiting || st == ov::Drawing) {        // the Present hook needs the window even while hidden
