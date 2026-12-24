@@ -251,7 +251,7 @@ inline Setting kShared[] = {
     {"Camera", "InvertY", ST_INT, &K.invertY, 0, "1 = mouse up / down flipped (mouse forward looks down)."},
     {"Camera", "RollSpeed", ST_FLOAT, &K.rollSpeed, 0, "Q / E roll: degrees a second while held, before Shift / Alt (not Titan Quest: its camera can't roll)."},
     {"Camera", "KeepOnLevelChange", ST_INT, &K.keepOnLevelChange, 0, "1 = after a level change (e.g. race start) the camera switches on again in the new level (Redout, Gravel)."},
-    {"Camera", "PauseOnOpen", ST_INT, &K.pauseOnOpen, 0, "1 = the game pauses while the camera is on (unless it was paused already) (Redout, Gravel, Dying Light)."},
+    {"Camera", "PauseOnOpen", ST_INT, &K.pauseOnOpen, 0, "1 = the game pauses while the camera is on (unless it was paused already) (Redout, Gravel, Dying Light, From Dust)."},
     {"Camera", "HideHud", ST_INT, &K.hideHud, 0, "1 = the engine HUD is hidden while the camera is on (Redout, Gravel)."},
     {"Camera", "HideMenus", ST_INT, &K.hideMenus, 0, "1 = the game's menus / race HUD (UMG widgets) are hidden while the camera is on; the Hud key toggles\nthem (Redout, Gravel, From Dust)."},
     {"Camera", "KeepLook", ST_INT, &K.keepLook, 0, "1 = start from the previous camera's look (its post-process: depth of field, colour, photo-mode\neffects); 0 = engine defaults (Redout, Gravel)."},

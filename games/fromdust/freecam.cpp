@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 17
+#define BUILD 18
 
 #include <d3d9.h>
 
@@ -549,6 +549,8 @@ static void enterFly(BYTE* m) {
     logf("camera on: position (%.1f %.1f %.1f), sight (%.3f %.3f %.3f) = yaw %.1f pitch %.1f, game focal %.3f",
          g_pos.x, g_pos.y, g_pos.z, s.x, s.y, s.z, g_yaw * 57.29578f, g_pitch * 57.29578f, g_gameFocal);
     InterlockedExchange(&g_flying, 1);
+    // Called only in play (the Open key is read only there), as the Pause key is, so F6's pause can go on here too.
+    if (fc::K.pauseOnOpen) setPause(true, "camera on, PauseOnOpen=1");
 }
 static DWORD g_lastHandOver;            // GetTickCount of the camera manager's last hand-over
 static void leaveFly(const char* why, bool levelGone = false) {
