@@ -42,7 +42,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 8;
+static const int BUILD = 10;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -435,7 +435,7 @@ static void move(float dt, bool focused) {
     bool arrows = !fc::P.visible;
     if (!look) mx = my = 0;
     double yaw = mx * S.mouse + (arrows ? (down(VK_RIGHT) - down(VK_LEFT)) * 90.0 * dt : 0);       // + = right
-    double pitch = -my * S.mouse + (arrows ? (down(VK_UP) - down(VK_DOWN)) * 60.0 * dt : 0);        // + = up
+    double pitch = (fc::K.invertY ? my : -my) * S.mouse + (arrows ? (down(VK_UP) - down(VK_DOWN)) * 60.0 * dt : 0);        // + = up
     if (yaw) {   // turn about world up: horizontal part rotated towards the right
         V3 f = C.fwd, vert = C.W * dot(f, C.W), h = f - vert;
         double hl = len(h);
@@ -450,7 +450,7 @@ static void move(float dt, bool focused) {
         if (fabs(dot(nf, C.W)) < cos(1.0 * kRad)) C.fwd = nf;
     }
     float mult = down(VK_SHIFT) ? 4.0f : down(VK_MENU) ? 0.25f : 1.0f;
-    C.roll += (down('E') - down('Q')) * fc::kRollDegPerSec * mult * dt;
+    C.roll += (down('E') - down('Q')) * fc::K.rollSpeed * mult * dt;
     if (C.roll > 180) C.roll -= 360;
     if (C.roll < -180) C.roll += 360;
     if (fc::zoomHeld()) {

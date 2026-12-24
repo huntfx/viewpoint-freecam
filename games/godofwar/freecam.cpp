@@ -35,7 +35,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 4;
+static const int BUILD = 6;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -289,13 +289,13 @@ static void move(float dt, bool focused) {
     bool arrows = !fc::P.visible;
     if (!look) mx = my = 0;
     C.yaw += C.yawSign * (mx * S.mouse + (arrows ? (down(VK_RIGHT) - down(VK_LEFT)) * 90.0f * dt : 0));
-    C.pitch += -my * S.mouse + (arrows ? (down(VK_UP) - down(VK_DOWN)) * 60.0f * dt : 0);
+    C.pitch += (fc::K.invertY ? my : -my) * S.mouse + (arrows ? (down(VK_UP) - down(VK_DOWN)) * 60.0f * dt : 0);
     if (C.pitch > 89) C.pitch = 89;
     if (C.pitch < -89) C.pitch = -89;
     if (C.yaw > 180) C.yaw -= 360;
     if (C.yaw < -180) C.yaw += 360;
     float mult = down(VK_SHIFT) ? 4.0f : down(VK_MENU) ? 0.25f : 1.0f;
-    C.roll += (down('E') - down('Q')) * fc::kRollDegPerSec * mult * dt;   // E = clockwise
+    C.roll += (down('E') - down('Q')) * fc::K.rollSpeed * mult * dt;   // E = clockwise
     if (C.roll > 180) C.roll -= 360;
     if (C.roll < -180) C.roll += 360;
     if (fc::zoomHeld()) {

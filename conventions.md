@@ -16,7 +16,7 @@ Keys in **bold** are in `[Keys]` of `%APPDATA%\viewpoint-freecam\settings.ini` a
 | Mouse | look | `MouseLook`: `always`, or `hold` = only with the right button held |
 | Arrow keys | look, while the panel is hidden | |
 | Z / X | zoom in / out (field of view), 30° a second | `fc::zoom` |
-| Q / E | roll, 45° a second (`fc::kRollDegPerSec`) | if the game's camera can roll |
+| Q / E | roll, `RollSpeed` (45) degrees a second | if the game's camera can roll |
 | **Panel** = Tab | settings panel shown / hidden | `PanelOnStart` = shown when the camera goes on |
 | ↑ ↓ / ← → (panel shown) | select a row / change it; Shift = 5 steps; held keys repeat | `fc_panel.h` |
 | R / Shift+R (panel shown) | reset the row / every row | |
@@ -26,7 +26,7 @@ Keys in **bold** are in `[Keys]` of `%APPDATA%\viewpoint-freecam\settings.ini` a
 | Print Screen | screenshot | if the engine has a screenshot command |
 
 ## Settings
-- **Shared** (`settings.ini`): `[Keys]` Open, Exit, Panel, Pause, Hud; `[Camera]` PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, KeepOnLevelChange, PauseOnOpen, HideHud, HideMenus, KeepLook. A setting belongs here only if it means the same in at least two games. A game that has no use for one ignores it; its README says which.
+- **Shared** (`settings.ini`): `[Keys]` Open, Exit, Panel, Pause, Hud; `[Camera]` PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, InvertY, RollSpeed, KeepOnLevelChange, PauseOnOpen, HideHud, HideMenus, KeepLook. A setting belongs here only if it means the same in at least two games. A game that has no use for one ignores it; its README says which.
 - **The game's own** (`<Game>.ini`): every camera has `[Camera] Speed` (start speed, in the game's units a second) and `[Camera] MouseSensitivity`. Anything else goes under a section named for what it's about.
 - Every setting is written into its file with a description, so a game's README needn't repeat them: list the sections and what they cover.
 

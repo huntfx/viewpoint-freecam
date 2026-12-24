@@ -34,12 +34,12 @@ Grey rows: the game's own field of view and near plane.
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\TitanQuest.ini`:
-- `[Camera]` Speed 32 (game units, about metres, a second), MouseSensitivity 0.15 (° a pixel), plus InvertY, FastMultiplier, FieldOfView (0 = the game's), BlockGameKeys, EyeDistance.
+- `[Camera]` Speed 32 (game units, about metres, a second), MouseSensitivity 0.15 (° a pixel), plus FastMultiplier, FieldOfView (0 = the game's), BlockGameKeys, EyeDistance.
 - `[View]` near and far plane, shadow distance, cave light.
 - `[Loading]` how areas load and unload while flying.
 - `[Memory]` the memory guard.
 - `[Caves and doors]` what is drawn through doors and cave entrances.
-- Shared settings it ignores: MouseLook, KeepOnLevelChange, PauseOnOpen, HideHud, HideMenus, KeepLook.
+- Shared settings it ignores: MouseLook, RollSpeed (no roll), KeepOnLevelChange, PauseOnOpen, HideHud, HideMenus, KeepLook.
 
 ## Limits
 - The game is 32-bit and runs out of address space if too much of the world is loaded. The memory guard stops new areas loading near that point, so distant areas can wait a while.

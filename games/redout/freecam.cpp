@@ -1636,8 +1636,8 @@ static void freecam_frame() {
             float step = C.speed * mult * dt;
             float f = (float)(key('W') - key('S')), r = (float)(key('D') - key('A'));
             float u = (float)(key(VK_SPACE) - key(VK_CONTROL));
-            // Q / E roll (build 10; were down / up). fc::kRollDegPerSec, Shift x2, Alt x0.25
-            P.roll += (float)(key('E') - key('Q')) * fc::kRollDegPerSec * (key(VK_SHIFT) ? 2.0f : key(VK_MENU) ? 0.25f : 1.0f) * dt;
+            // Q / E roll (build 10; were down / up). fc::K.rollSpeed, Shift x2, Alt x0.25
+            P.roll += (float)(key('E') - key('Q')) * fc::K.rollSpeed * (key(VK_SHIFT) ? 2.0f : key(VK_MENU) ? 0.25f : 1.0f) * dt;
             if (P.roll > 180) P.roll -= 360;
             if (P.roll < -180) P.roll += 360;
             C.x += (cp * cy * f - sy * r) * step;
@@ -1653,7 +1653,7 @@ static void freecam_frame() {
             if (!wantLook && C.looking) stop_looking();
             if (C.looking) {
                 C.yaw += C.dx * C.mouse;
-                C.pitch -= C.dy * C.mouse;
+                C.pitch -= (fc::K.invertY ? -C.dy : C.dy) * C.mouse;
                 SetCursorPos(C.anchor.x, C.anchor.y);
             }
         } else {
@@ -1858,7 +1858,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 20 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 22 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

@@ -42,9 +42,6 @@ inline float zoom(float fovDeg, float dt) {
     return f < 1 ? 1 : f > 179 ? 179 : f;
 }
 
-// Q / E roll, as in every camera that can roll: E = clockwise, degrees a second while held (before Shift / Alt).
-constexpr float kRollDegPerSec = 45.0f;
-
 // Mouse-wheel speed: `notches` = wheel delta / WHEEL_DELTA (up = faster), `step` per notch (1.25 in every camera).
 inline float wheelSpeed(float speed, float notches, float step) { return speed * powf(step, notches); }
 

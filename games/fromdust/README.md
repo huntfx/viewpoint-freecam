@@ -25,7 +25,7 @@ Grey row: the game's own field of view.
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\FromDust.ini`:
-- `[Camera]` Speed 40 (world units a second; a map is about 768 across), MouseSensitivity 0.15 (° a mouse count), plus InvertY, FieldOfView (0 = the game's), ArrowLookSpeed, BlockGameKeys, BlockGameMouse.
+- `[Camera]` Speed 40 (world units a second; a map is about 768 across), MouseSensitivity 0.15 (° a mouse count), plus FieldOfView (0 = the game's), ArrowLookSpeed, BlockGameKeys, BlockGameMouse.
 - HideMenus = 1: the HUD is hidden when the camera goes on (H toggles it).
 - Shared settings it ignores: KeepOnLevelChange (the camera goes off on a level change), PauseOnOpen (the camera opens with the world running; F6 pauses), HideHud, KeepLook. PanelInFrame has no effect (Direct3D 9: the panel is always a window).
 

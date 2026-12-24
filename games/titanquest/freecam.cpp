@@ -34,7 +34,6 @@ static struct {
     float speed = 32.0f;         // starting speed, units (about metres) per second
     float fast = 5.0f;           // Shift multiplier
     float sens = 0.15f;          // degrees per mouse pixel
-    int invertY = 0;
     int blockKeys = 1;           // hold back key presses from the game while the free camera is on
     float eyeDistance = 0.05f;   // orbit distance while flying (game needs eye != target)
     int backgroundLoad = 1;      // while flying, areas coming into view load in the background instead of freezing
@@ -85,7 +84,6 @@ static fc::Setting kSettings[] = {
     SET("Camera", "Speed", fc::ST_FLOAT, speed, "Flying speed at the start, in game units (about metres) per second. The mouse wheel changes it."),
     SET("Camera", "FastMultiplier", fc::ST_FLOAT, fast, "Hold Shift to fly this many times faster."),
     SET("Camera", "MouseSensitivity", fc::ST_FLOAT, sens, "Mouse look: degrees per mouse pixel."),
-    SET("Camera", "InvertY", fc::ST_INT, invertY, "1 = mouse up / down flipped."),
     SET("Camera", "FieldOfView", fc::ST_FLOAT, fov, "Field of view in degrees while flying. 0 = the game's own. Z / X zoom in / out."),
     SET("Camera", "BlockGameKeys", fc::ST_INT, blockKeys, "1 = while flying, key presses don't reach the game (no walking, no hotkeys). Mouse clicks still do."),
     SET("Camera", "EyeDistance", fc::ST_FLOAT, eyeDistance, "Orbit distance kept while flying (the game needs the eye and its target point apart)."),
@@ -1485,7 +1483,7 @@ static void flyFrame(void* cam, float dt, const RECT& rc) {
     SetCursorPos(g_anchor.x, g_anchor.y);
     const float rad = 3.14159265f / 180.0f;
     float yaw = GetYaw(cam, 0) - dx * S.sens * rad;  // mouse right = yaw down (same sign as the game's own)
-    float pitch = GetPitch(cam, 0) + (S.invertY ? -dy : dy) * S.sens * rad;  // mouse down = look down
+    float pitch = GetPitch(cam, 0) + (fc::K.invertY ? -dy : dy) * S.sens * rad;  // mouse down = look down
     const float lim = 89.5f * rad;
     if (pitch > lim) pitch = lim;
     if (pitch < -lim) pitch = -lim;
@@ -1849,7 +1847,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 64 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 66 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         g_iniS = S;
         panelInit();

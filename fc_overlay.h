@@ -28,7 +28,11 @@ namespace ov {
 
 enum Status : LONG { NotInstalled, Installing, Waiting, Drawing, Unavailable };
 constexpr float kAlpha = 220.0f / 255.0f;   // same as the window route
-constexpr DWORD kWaitMs = 3000;             // no Direct3D 11 frame for the game window by then: own window instead
+// No Direct3D 11 (or Vulkan) frame for the game window after both of these: own window instead. Counting the game's
+// updates too means a stall (a level loading: no updates, no frames) doesn't use up the wait (Dying Light gave up after
+// one 9 s load stall, before the game had drawn a frame).
+constexpr DWORD kWaitMs = 3000;
+constexpr LONG kWaitUpdates = 120;          // surfaceUpdate calls (about one a game frame)
 
 typedef HRESULT(STDMETHODCALLTYPE* PresentFn)(IDXGISwapChain*, UINT, UINT);
 typedef HRESULT(STDMETHODCALLTYPE* Present1Fn)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
@@ -36,6 +40,7 @@ typedef HRESULT(STDMETHODCALLTYPE* Present1Fn)(IDXGISwapChain1*, UINT, UINT, con
 struct State {
     volatile LONG status = NotInstalled;
     DWORD waitSince = 0;
+    LONG waitUpdates = 0;                              // surfaceUpdate calls while Waiting
     bool vulkan = false;                               // fc_overlay_vk.h's layer draws instead of the Present hook
     PresentFn present = nullptr;
     Present1Fn present1 = nullptr;
@@ -523,7 +528,7 @@ inline void surfaceUpdate(HWND game, bool show, int x, int y, int w, int h, Surf
     show = show && game && !IsIconic(game) && w > 0 && h > 0;
     LONG st = ov::O.status;
     if (K.panelInFrame && game && st == ov::NotInstalled) { ov::install(); st = ov::O.status; }
-    if (st == ov::Waiting && GetTickCount() - ov::O.waitSince > ov::kWaitMs)
+    if (st == ov::Waiting && ++ov::O.waitUpdates > ov::kWaitUpdates && GetTickCount() - ov::O.waitSince > ov::kWaitMs)
         ov::giveUp(ov::O.vulkan ? "no Vulkan frame for the game window" : "no Direct3D 11 frame for the game window"),
             st = ov::O.status;
     bool frame = K.panelInFrame && st == ov::Drawing;

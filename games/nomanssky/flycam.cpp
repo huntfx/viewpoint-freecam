@@ -42,7 +42,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void flycam_update_thunk();
 
-static const int BUILD = 14;
+static const int BUILD = 16;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -87,12 +87,10 @@ static FlyUpdateFn g_origFlyUpdate;
 static struct {
     float speed = 50.0f;   // metres a second
     float mouse = 5.0f;    // degrees per mouse step (the game's axis units)
-    float mouseY = 1.0f;   // 1 or -1 (until the axis direction is known)
 } S;
 static fc::Setting kSettings[] = {
     {"Camera", "Speed", fc::ST_FLOAT, &S.speed, 0, "Flying speed at the start, in metres per second. The mouse wheel changes it."},
     {"Camera", "MouseSensitivity", fc::ST_FLOAT, &S.mouse, 0, "Mouse look: degrees per mouse step (as the game reads the mouse)."},
-    {"Camera", "MouseInvertY", fc::ST_FLOAT, &S.mouseY, 0, "1 = mouse forward looks up; -1 = mouse forward looks down."},
 };
 static const int kSettingCount = sizeof kSettings / sizeof *kSettings;
 static decltype(S) g_iniS;   // as read from the ini (the panel's R puts these back)
@@ -490,9 +488,9 @@ static void own_update(u8* m, u8* st) {
         // With the panel shown the arrow keys work the panel instead.
         int ax = fc::P.visible ? 0 : down(VK_RIGHT) - down(VK_LEFT), ay = fc::P.visible ? 0 : down(VK_UP) - down(VK_DOWN);
         double yaw = mx * S.mouse + ax * 90.0f * dt;
-        double pitch = my * S.mouse * S.mouseY + ay * 60.0f * dt;
+        double pitch = my * S.mouse * (fc::K.invertY ? -1 : 1) + ay * 60.0f * dt;
         float rmult = down(VK_SHIFT) ? 2.0f : down(VK_MENU) ? 0.25f : 1.0f;
-        double roll = (down('Q') - down('E')) * fc::kRollDegPerSec * rmult * dt;   // E = clockwise
+        double roll = (down('Q') - down('E')) * fc::K.rollSpeed * rmult * dt;   // E = clockwise
         if (yaw) turn(C.F, C.R, yaw);        // forward towards right
         if (pitch) turn(C.F, C.Up, pitch);   // forward towards up
         if (roll) turn(C.R, C.Up, roll);     // right towards up (Q)

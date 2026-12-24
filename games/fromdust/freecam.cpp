@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 15
+#define BUILD 17
 
 #include <d3d9.h>
 
@@ -61,8 +61,7 @@ using fc::down;
 static struct {
     float speed = 40.0f;          // starting speed, world units a second (a map is about 768 across)
     float sens = 0.15f;           // degrees per mouse count
-    int invertY = 0;
-    float fov = 0;                // degrees; 0 = the game's own
+    float fov = 0;               // degrees; 0 = the game's own
     float arrowSpeed = 90.0f;     // arrow-key look, degrees a second
     int blockKeys = 1;
     int blockMouse = 1;
@@ -71,7 +70,6 @@ static struct {
 static fc::Setting kSettings[] = {
     SET("Camera", "Speed", fc::ST_FLOAT, speed, "Flying speed at the start, in world units a second (a map is about 768 units across). The mouse\nwheel changes it."),
     SET("Camera", "MouseSensitivity", fc::ST_FLOAT, sens, "Mouse look: degrees per mouse count."),
-    SET("Camera", "InvertY", fc::ST_INT, invertY, "1 = mouse up / down flipped."),
     SET("Camera", "FieldOfView", fc::ST_FLOAT, fov, "Field of view in degrees while flying. 0 = the game's own. Z / X zoom in / out."),
     SET("Camera", "ArrowLookSpeed", fc::ST_FLOAT, arrowSpeed, "Arrow-key look (panel hidden): degrees a second."),
     SET("Camera", "BlockGameKeys", fc::ST_INT, blockKeys, "1 = while flying, key presses don't reach the game."),
@@ -616,7 +614,7 @@ static void flyFrame(float dt, const RECT& rc) {
     bool hold = _stricmp(fc::K.mouseLook, "hold") == 0;
     if (hold && !down(VK_RBUTTON)) dx = dy = 0;
     g_yaw -= dx * S.sens * rad;                                   // mouse right = turn right
-    g_pitch -= (S.invertY ? -dy : dy) * S.sens * rad;             // mouse down = look down
+    g_pitch -= (fc::K.invertY ? -dy : dy) * S.sens * rad;             // mouse down = look down
     if (!fc::P.visible) {
         float a = S.arrowSpeed * rad * dt;
         if (down(VK_LEFT)) g_yaw += a;
@@ -629,8 +627,8 @@ static void flyFrame(float dt, const RECT& rc) {
     if (g_pitch < -lim) g_pitch = -lim;
     g_yaw = fmodf(g_yaw, 2 * 3.14159265f);
     // roll (Q / E) and zoom (Z / X)
-    if (down('Q')) g_roll -= fc::kRollDegPerSec * rad * dt;
-    if (down('E')) g_roll += fc::kRollDegPerSec * rad * dt;
+    if (down('Q')) g_roll -= fc::K.rollSpeed * rad * dt;
+    if (down('E')) g_roll += fc::K.rollSpeed * rad * dt;
     if (fc::zoomHeld()) S.fov = fc::zoom(S.fov > 0 ? S.fov : g_gameFocal / rad, dt);
     // speed: wheel
     LONG w = InterlockedExchange(&g_wheel, 0);

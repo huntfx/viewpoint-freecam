@@ -233,6 +233,8 @@ struct SharedSettings {
     int panelOnStart = 1, panelInFrame = 1;
     float wheelStep = 1.25f;
     char mouseLook[16] = "always";
+    int invertY = 0;
+    float rollSpeed = 45.0f;   // Q / E, degrees a second (E = clockwise)
     int keepOnLevelChange = 1, pauseOnOpen = 1, hideHud = 1, hideMenus = 1, keepLook = 1;
 };
 inline SharedSettings K;
@@ -246,6 +248,8 @@ inline Setting kShared[] = {
     {"Camera", "PanelInFrame", ST_INT, &K.panelInFrame, 0, "1 = the settings panel is drawn into the game's picture, so it also shows in exclusive fullscreen\n(Direct3D 11 games; others use 0 anyway); 0 = its own window over the game (windowed / borderless only)."},
     {"Camera", "WheelSpeedStep", ST_FLOAT, &K.wheelStep, 0, "Mouse wheel: each notch up multiplies the flying speed by this, each notch down divides by it."},
     {"Camera", "MouseLook", ST_STR, K.mouseLook, sizeof K.mouseLook, "always = the mouse looks around without a button (Redout: right click pauses it); hold = only while the\nright button is held (Redout, Gravel)."},
+    {"Camera", "InvertY", ST_INT, &K.invertY, 0, "1 = mouse up / down flipped (mouse forward looks down)."},
+    {"Camera", "RollSpeed", ST_FLOAT, &K.rollSpeed, 0, "Q / E roll: degrees a second while held, before Shift / Alt (not Titan Quest: its camera can't roll)."},
     {"Camera", "KeepOnLevelChange", ST_INT, &K.keepOnLevelChange, 0, "1 = after a level change (e.g. race start) the camera switches on again in the new level (Redout, Gravel)."},
     {"Camera", "PauseOnOpen", ST_INT, &K.pauseOnOpen, 0, "1 = the game pauses while the camera is on (unless it was paused already) (Redout, Gravel, Dying Light)."},
     {"Camera", "HideHud", ST_INT, &K.hideHud, 0, "1 = the engine HUD is hidden while the camera is on (Redout, Gravel)."},
