@@ -291,17 +291,16 @@ static void toggle_pause() {
 // shared (fc::K, common/viewpoint-cam/fc_settings.h). Read when the game starts and each time the camera goes on.
 static struct {
     float speed = 5000, mouse = 0.1f;
-    int lookKey = 'F', streamTiles = 1, hideFades = 1, borderless = 1;
+    int streamTiles = 1, hideFades = 1, borderless = 1;
     char f7[256] = "r.ViewDistanceScale 10", f8[256] = "r.ViewDistanceScale 1", f9[256] = "r.StaticMeshLODDistanceScale 0.1",
          f10[256] = "r.StaticMeshLODDistanceScale 1", f11[256] = "", prt[256] = "HighResShot 1";
 } RS;
 static fc::Setting kSettings[] = {
-    {"Keys", "Look", fc::ST_KEY, &RS.lookKey, 0, "Keep / drop the previous camera's look (its post-process) while the camera is on."},
     {"Camera", "Speed", fc::ST_FLOAT, &RS.speed, 0, "Flying speed at the start, in cm per second (5000 = 50 m/s). The mouse wheel changes it."},
     {"Camera", "MouseSensitivity", fc::ST_FLOAT, &RS.mouse, 0, "Mouse look: degrees per mouse count."},
     {"Camera", "StreamTiles", fc::ST_INT, &RS.streamTiles, 0, "1 = while paused, load the track tiles (World Composition) around the free camera, so far-away parts\nget their full-detail version; camera off reloads the tiles around the car before unpausing."},
     {"Camera", "HideFades", fc::ST_INT, &RS.hideFades, 0, "1 = the game's camera fades (e.g. to black between pre-race shots) aren't drawn while the camera is on."},
-    {"Display", "ForceBorderless", fc::ST_INT, &RS.borderless, 0, "1 = whenever the game switches to fullscreen (video options, loading, Alt+Enter), it gets borderless\nfullscreen instead (needed for the settings panel). Read when the game asks."},
+    {"Display", "ForceBorderless", fc::ST_INT, &RS.borderless, 0, "1 = whenever the game switches to fullscreen (video options, loading, Alt+Enter), it gets borderless\nfullscreen instead (the settings panel needs it only with PanelInFrame=0). Read when the game asks."},
     {"Commands", "F7", fc::ST_STR, RS.f7, sizeof RS.f7, "Console commands run by a key (F7-F11, PrintScreen), sent to the local player's controller. Several\ncommands on one key: separate with |. Read on every key press.\nr.ViewDistanceScale: how far away objects with their own cull distance are still drawn (1 = normal).\nr.StaticMeshLODDistanceScale: lower = models keep their detailed versions further away (1 = normal)."},
     {"Commands", "F8", fc::ST_STR, RS.f8, sizeof RS.f8, nullptr},
     {"Commands", "F9", fc::ST_STR, RS.f9, sizeof RS.f9, nullptr},
@@ -387,8 +386,8 @@ static struct {
 static void run_cmd(const wchar_t* cmd);
 
 // ---- settings panel (Tab) ----
-// A layered popup window owned by the game window, drawn with GDI at the window's top-left (shows in windowed /
-// borderless mode only). Rows: the camera itself, post-process overrides written into the view's
+// Painted with GDI at the window's top-left, shown by the shared fc_overlay.h (in the game's frame, or a window in
+// windowed / borderless mode). Rows: the camera itself, post-process overrides written into the view's
 // FMinimalViewInfo.PostProcessSettings (+0x40) every frame, and detail settings (console variables, tile streaming).
 // FPostProcessSettings in 4.17 (read from the exe's property data):
 // override bits are uint32 bitfields at +0..+0x13; fields from +0x14; size 0x500.
@@ -452,10 +451,8 @@ static struct {
     float snapF[NROWS][4];
     float snapBlend[16];
     int snapBlendN;
-    HWND wnd;
     HFONT font, bold;
     int fontH;
-    RECT at;
 } P;
 
 struct Blendable { float w; u32 pad; void* obj; };
@@ -775,14 +772,9 @@ static void pp_apply(u8* pov) {
     }
 }
 
-static void panel_paint(HWND h) {
-    PAINTSTRUCT ps;
-    HDC dc = BeginPaint(h, &ps);
-    RECT rc;
-    GetClientRect(h, &rc);
-    HDC mem = CreateCompatibleDC(dc);
-    HBITMAP bmp = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
-    HGDIOBJ oldBmp = SelectObject(mem, bmp);
+// Paints the whole panel into `mem` (w x h); fc_overlay.h shows it in the game's frame or in its own window.
+static void panel_paint(HDC mem, int w, int h) {
+    RECT rc = {0, 0, w, h};
     HBRUSH bg = CreateSolidBrush(RGB(16, 18, 24));
     FillRect(mem, &rc, bg);
     DeleteObject(bg);
@@ -794,8 +786,8 @@ static void panel_paint(HWND h) {
     t = {pad, y, rc.right - pad, y + lh};
     DrawTextW(mem, L"Free camera", -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     SelectObject(mem, P.font);
-    SetTextColor(mem, C.keepPP ? RGB(120, 220, 140) : RGB(150, 150, 160));
-    DrawTextW(mem, C.keepPP ? L"game's look kept (F)" : L"game's look dropped (F)", -1, &t, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+    SetTextColor(mem, RGB(150, 150, 160));   // the previous camera's look is kept unless KeepLook=0 (as in Redout)
+    if (!C.keepPP) DrawTextW(mem, L"game's settings ignored (ini)", -1, &t, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
     y += lh;
     const wchar_t* cat = nullptr;
     for (int i = 0; i < NROWS; i++) {
@@ -841,21 +833,6 @@ static void panel_paint(HWND h) {
         DrawTextW(mem, s, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         y += lh;
     }
-    BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
-    SelectObject(mem, oldBmp);
-    DeleteObject(bmp);
-    DeleteDC(mem);
-    EndPaint(h, &ps);
-}
-
-static LRESULT CALLBACK panel_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    switch (msg) {
-    case WM_PAINT: panel_paint(h); return 0;
-    case WM_ERASEBKGND: return 1;
-    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
-    case WM_NCHITTEST: return HTTRANSPARENT;
-    }
-    return DefWindowProcW(h, msg, wp, lp);
 }
 
 static int panel_height() {
@@ -866,53 +843,30 @@ static int panel_height() {
     return P.fontH + lh * (1 + NROWS + cats + 3) + cats * lh / 4 + lh / 3;
 }
 
-// Shows / hides / moves the panel to the game window's top-left; called on the game thread (the game's own
-// message pump then dispatches the panel's messages, so no extra thread).
+// Shows / hides / moves the panel to the game window's top-left; called on the game thread (fc_overlay.h: drawn into
+// the game's frame, or a window whose messages the game's own message pump dispatches).
 static void panel_update() {
-    bool want = C.on && P.visible && g_hwnd && !IsIconic(g_hwnd);
-    if (!want) {
-        if (P.wnd && IsWindowVisible(P.wnd)) ShowWindow(P.wnd, SW_HIDE);
-        return;
+    bool want = C.on && P.visible && g_hwnd;
+    if (want) {
+        RECT cr;
+        GetClientRect(g_hwnd, &cr);
+        int fh = cr.bottom / 48;
+        if (fh < 13) fh = 13;
+        if (fh > 32) fh = 32;
+        if (!P.font || fh != P.fontH) {
+            if (P.font) DeleteObject(P.font);
+            if (P.bold) DeleteObject(P.bold);
+            P.fontH = fh;
+            P.font = CreateFontW(-fh, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+            P.bold = CreateFontW(-fh, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+            fc::surfaceRedraw();
+        }
     }
-    RECT cr;
-    GetClientRect(g_hwnd, &cr);
-    int fh = cr.bottom / 48;
-    if (fh < 13) fh = 13;
-    if (fh > 32) fh = 32;
-    if (!P.wnd || fh != P.fontH) {
-        if (P.font) DeleteObject(P.font);
-        if (P.bold) DeleteObject(P.bold);
-        P.fontH = fh;
-        P.font = CreateFontW(-fh, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-        P.bold = CreateFontW(-fh, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    }
-    if (!P.wnd) {
-        WNDCLASSW wc = {};
-        wc.lpfnWndProc = panel_proc;
-        wc.hInstance = GetModuleHandleW(nullptr);
-        wc.lpszClassName = L"FreecamPanel";
-        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-        RegisterClassW(&wc);
-        P.wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-                                L"FreecamPanel", L"Free camera", WS_POPUP, 0, 0, 10, 10, g_hwnd, nullptr,
-                                wc.hInstance, nullptr);
-        if (!P.wnd) { logf("settings panel: CreateWindowEx failed (%lu)", GetLastError()); P.visible = false; return; }
-        SetLayeredWindowAttributes(P.wnd, 0, 220, LWA_ALPHA);
-        logf("settings panel window %p created", P.wnd);
-    }
-    POINT o = {0, 0};
-    ClientToScreen(g_hwnd, &o);
     int m = P.fontH;
-    RECT at = {o.x + m, o.y + m, o.x + m + P.fontH * 19, o.y + m + panel_height()};
-    if (memcmp(&at, &P.at, sizeof at) != 0 || !IsWindowVisible(P.wnd)) {
-        P.at = at;
-        SetWindowPos(P.wnd, HWND_TOP, at.left, at.top, at.right - at.left, at.bottom - at.top,
-                     SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        InvalidateRect(P.wnd, nullptr, FALSE);
-    }
+    fc::surfaceUpdate(g_hwnd, want, m, m, P.fontH * 19, want ? panel_height() : 0, panel_paint);
 }
 
-static void panel_redraw() { if (P.wnd && IsWindowVisible(P.wnd)) InvalidateRect(P.wnd, nullptr, FALSE); }
+static void panel_redraw() { fc::surfaceRedraw(); }
 
 // ---- camera manager vtable hooks: SetViewTarget (0x6E0) and UpdateCamera (0x630) ----
 // The game's own view-target changes (replays, race intro, menus) still run; the free camera takes the view back
@@ -1578,7 +1532,7 @@ static bool hook_request_resolution() {
 }
 
 static bool is_cam_key(WPARAM vk) {
-    if ((int)vk == fc::K.panel || (int)vk == fc::K.hud || (int)vk == RS.lookKey) return true;
+    if ((int)vk == fc::K.panel || (int)vk == fc::K.hud) return true;
     switch (vk) {
     case 'W': case 'A': case 'S': case 'D': case 'Q': case 'E': case 'Z': case 'X': case 'R':
     case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_SHIFT: case VK_CONTROL: case VK_SPACE:
@@ -1605,11 +1559,6 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
                 local_controller(&vp, true);
                 if (W.hidden) widgets_show(); else widgets_hide(vp);
             }
-            if ((int)wp == RS.lookKey && first) {
-                C.keepPP = !C.keepPP;
-                logf("previous camera's post-process %s", C.keepPP ? "kept" : "dropped");
-                panel_redraw();
-            }
             if (P.visible) {  // panel keys (auto-repeat allowed)
                 bool big = key(VK_SHIFT);
                 if (wp == VK_UP) P.sel = (P.sel + NROWS - 1) % NROWS;
@@ -1630,7 +1579,7 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
     case WM_SYSKEYDOWN: case WM_SYSKEYUP:
         return wp == VK_MENU;  // Alt = slow; Alt+F4 etc. still pass
     case WM_CHAR:
-        return wp && wp < 128 && strchr("wasdqezxrhfWASDQEZXRHF \t", (int)wp);
+        return wp && wp < 128 && strchr("wasdqezxrhWASDQEZXRH \t", (int)wp);
     // Right button: hidden from the game. It no longer pauses mouse look (build 3): the game keeps the cursor hidden
     // and captured, so pausing gave nothing to point with. CamMouseLook=hold still looks only while it's held.
     case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
@@ -1726,7 +1675,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-cam %s xinput1_3.dll build 8 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-cam %s xinput1_3.dll build 10 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

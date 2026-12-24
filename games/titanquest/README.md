@@ -45,3 +45,4 @@ Grey rows: the game's own field of view and near plane.
 - The game is 32-bit and runs out of address space if too much of the world is loaded. The memory guard stops new areas loading near that point, so distant areas can wait a while.
 - Past a far plane of about 12,000, areas flash invisible: the game's own choice of which areas are in view starts jumping around.
 - Mouse clicks still reach the game while flying.
+- With the game's Direct3D 9 renderer the settings panel is a separate window, so it shows only in windowed or borderless mode (with Direct3D 11 it's drawn into the picture).

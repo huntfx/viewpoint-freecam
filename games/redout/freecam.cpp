@@ -787,10 +787,8 @@ static struct {
     Blendable snapBlend[16];
     int snapBlendN;
     float roll;
-    HWND wnd;
     HFONT font, bold;
-    int fontH;
-    RECT at;               // last screen rect
+    int fontH;               // last screen rect
 } P;
 
 // autofocus: the controller's pawn (the ship in a race) and the camera's distance to its root, every frame
@@ -1177,14 +1175,9 @@ static void row_reset(int i) {
     else P.set[i] = false;
 }
 
-static void panel_paint(HWND h) {
-    PAINTSTRUCT ps;
-    HDC dc = BeginPaint(h, &ps);
-    RECT rc;
-    GetClientRect(h, &rc);
-    HDC mem = CreateCompatibleDC(dc);
-    HBITMAP bmp = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
-    HGDIOBJ oldBmp = SelectObject(mem, bmp);
+// Paints the whole panel into `mem` (w x h); fc_overlay.h shows it in the game's frame or in its own window.
+static void panel_paint(HDC mem, int w, int h) {
+    RECT rc = {0, 0, w, h};
     HBRUSH bg = CreateSolidBrush(RGB(16, 18, 24));
     FillRect(mem, &rc, bg);
     DeleteObject(bg);
@@ -1246,21 +1239,6 @@ static void panel_paint(HWND h) {
         DrawTextW(mem, s, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         y += lh;
     }
-    BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
-    SelectObject(mem, oldBmp);
-    DeleteObject(bmp);
-    DeleteDC(mem);
-    EndPaint(h, &ps);
-}
-
-static LRESULT CALLBACK panel_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    switch (msg) {
-    case WM_PAINT: panel_paint(h); return 0;
-    case WM_ERASEBKGND: return 1;
-    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
-    case WM_NCHITTEST: return HTTRANSPARENT;
-    }
-    return DefWindowProcW(h, msg, wp, lp);
 }
 
 static int panel_height() {
@@ -1274,53 +1252,30 @@ static int panel_height() {
     return P.fontH + lh * (1 + rows + cats + 3) + cats * lh / 4 + lh / 3;
 }
 
-// Shows / hides / moves the panel to the game window's top-left; called on the game thread (the game's own
-// message pump then dispatches the panel's messages, so no extra thread).
+// Shows / hides / moves the panel to the game window's top-left; called on the game thread (fc_overlay.h: drawn into
+// the game's frame, or a window whose messages the game's own message pump dispatches).
 static void panel_update() {
-    bool want = C.on && P.visible && g_hwnd && !IsIconic(g_hwnd);
-    if (!want) {
-        if (P.wnd && IsWindowVisible(P.wnd)) ShowWindow(P.wnd, SW_HIDE);
-        return;
+    bool want = C.on && P.visible && g_hwnd;
+    if (want) {
+        RECT cr;
+        GetClientRect(g_hwnd, &cr);
+        int fh = cr.bottom / 48;
+        if (fh < 13) fh = 13;
+        if (fh > 32) fh = 32;
+        if (!P.font || fh != P.fontH) {
+            if (P.font) DeleteObject(P.font);
+            if (P.bold) DeleteObject(P.bold);
+            P.fontH = fh;
+            P.font = CreateFontW(-fh, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+            P.bold = CreateFontW(-fh, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+            fc::surfaceRedraw();
+        }
     }
-    RECT cr;
-    GetClientRect(g_hwnd, &cr);
-    int fh = cr.bottom / 48;
-    if (fh < 13) fh = 13;
-    if (fh > 32) fh = 32;
-    if (!P.wnd || fh != P.fontH) {
-        if (P.font) DeleteObject(P.font);
-        if (P.bold) DeleteObject(P.bold);
-        P.fontH = fh;
-        P.font = CreateFontW(-fh, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-        P.bold = CreateFontW(-fh, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    }
-    if (!P.wnd) {
-        WNDCLASSW wc = {};
-        wc.lpfnWndProc = panel_proc;
-        wc.hInstance = GetModuleHandleW(nullptr);
-        wc.lpszClassName = L"FreecamPanel";
-        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-        RegisterClassW(&wc);
-        P.wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-                                L"FreecamPanel", L"Free camera", WS_POPUP, 0, 0, 10, 10, g_hwnd, nullptr,
-                                wc.hInstance, nullptr);
-        if (!P.wnd) { logf("settings panel: CreateWindowEx failed (%lu)", GetLastError()); P.visible = false; return; }
-        SetLayeredWindowAttributes(P.wnd, 0, 220, LWA_ALPHA);
-        logf("settings panel window %p created", P.wnd);
-    }
-    POINT o = {0, 0};
-    ClientToScreen(g_hwnd, &o);
     int m = P.fontH;
-    RECT at = {o.x + m, o.y + m, o.x + m + P.fontH * 19, o.y + m + panel_height()};
-    if (memcmp(&at, &P.at, sizeof at) != 0 || !IsWindowVisible(P.wnd)) {
-        P.at = at;
-        SetWindowPos(P.wnd, HWND_TOP, at.left, at.top, at.right - at.left, at.bottom - at.top,
-                     SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        InvalidateRect(P.wnd, nullptr, FALSE);
-    }
+    fc::surfaceUpdate(g_hwnd, want, m, m, P.fontH * 19, want ? panel_height() : 0, panel_paint);
 }
 
-static void panel_redraw() { if (P.wnd && IsWindowVisible(P.wnd)) InvalidateRect(P.wnd, nullptr, FALSE); }
+static void panel_redraw() { fc::surfaceRedraw(); }
 
 static void stop_looking() {
     if (!C.looking) return;
@@ -1903,7 +1858,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-cam %s xinput1_3.dll build 17 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-cam %s xinput1_3.dll build 18 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

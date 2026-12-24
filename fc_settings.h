@@ -230,7 +230,7 @@ inline bool settingParse(const Setting& s, const char* v) {
 // ---- settings every camera shares (settings.ini). One table, so every game writes the same defaults.
 struct SharedSettings {
     int open = VK_F5, exit = VK_ESCAPE, panel = VK_TAB, pause = VK_F6, hud = 'H';
-    int panelOnStart = 1;
+    int panelOnStart = 1, panelInFrame = 1;
     float wheelStep = 1.25f;
     char mouseLook[16] = "always";
     int keepOnLevelChange = 1, pauseOnOpen = 1, hideHud = 1, hideMenus = 1, keepLook = 1;
@@ -239,10 +239,11 @@ inline SharedSettings K;
 inline Setting kShared[] = {
     {"Keys", "Open", ST_KEY, &K.open, 0, "Camera on / off."},
     {"Keys", "Exit", ST_KEY, &K.exit, 0, "Camera off."},
-    {"Keys", "Panel", ST_KEY, &K.panel, 0, "Settings panel on / off while the camera is on (windowed / borderless only)."},
+    {"Keys", "Panel", ST_KEY, &K.panel, 0, "Settings panel on / off while the camera is on."},
     {"Keys", "Pause", ST_KEY, &K.pause, 0, "Game paused / running (Redout, Gravel)."},
     {"Keys", "Hud", ST_KEY, &K.hud, 0, "Game menus / race HUD shown / hidden while the camera is on (Redout, Gravel)."},
     {"Camera", "PanelOnStart", ST_INT, &K.panelOnStart, 0, "1 = the settings panel shows when the camera goes on."},
+    {"Camera", "PanelInFrame", ST_INT, &K.panelInFrame, 0, "1 = the settings panel is drawn into the game's picture, so it also shows in exclusive fullscreen\n(Direct3D 11 games; others use 0 anyway); 0 = its own window over the game (windowed / borderless only)."},
     {"Camera", "WheelSpeedStep", ST_FLOAT, &K.wheelStep, 0, "Mouse wheel: each notch up multiplies the flying speed by this, each notch down divides by it."},
     {"Camera", "MouseLook", ST_STR, K.mouseLook, sizeof K.mouseLook, "always = the mouse looks around without a button (Redout: right click pauses it); hold = only while the\nright button is held (Redout, Gravel)."},
     {"Camera", "KeepOnLevelChange", ST_INT, &K.keepOnLevelChange, 0, "1 = after a level change (e.g. race start) the camera switches on again in the new level (Redout, Gravel)."},

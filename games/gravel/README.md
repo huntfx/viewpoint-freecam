@@ -10,11 +10,8 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 | Key | Does |
 |---|---|
 | R (panel hidden) | reset roll and zoom |
-| **Look** = F | keep / drop the previous camera's look (its post-process) |
 | F7–F11 | console commands from `[Commands]`: F7 / F8 draw distance, F9 / F10 model detail |
 | Print Screen | `HighResShot 1` (`[Commands] PrintScreen`) |
-
-**Look** is in `[Keys]` of `Gravel.ini`.
 
 ## Panel rows
 | Heading | Rows |
@@ -29,7 +26,7 @@ Grey rows: the game's look, unchanged. The panel is its own copy, not the shared
 ## Settings
 `%APPDATA%\viewpoint-cam\Gravel.ini`:
 - `[Camera]` Speed 5000 (cm a second), MouseSensitivity 0.1 (° a mouse count), plus StreamTiles (load the track tiles around the camera while paused) and HideFades.
-- `[Display]` ForceBorderless: the game switches itself to exclusive fullscreen, where the panel can't show.
+- `[Display]` ForceBorderless: the game switches itself to exclusive fullscreen; this gives it borderless fullscreen instead.
 - `[Commands]` F7–F11 and PrintScreen: console commands, read again on every press.
 - Every shared setting applies.
 - Read again each time the camera goes on, so the files can be edited while the game runs.

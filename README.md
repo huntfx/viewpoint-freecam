@@ -42,7 +42,8 @@ Nothing is written into game folders.
 | `fc_log.h` | `fc::openLog(game)` from `DllMain`, then `fc::logf(...)` from any thread; `fc::setDir`, `fc::envDir` |
 | `fc_settings.h` | settings files (above): `fc::K` = the shared settings, `fc::Setting` lists for a game's own, `fc::loadSettings(game, list, n)` (can be called again: values go back to their defaults first), `fc::readSettingNow(setting)`, key names (`keyFromName`, `keyName`) |
 | `fc_input.h` | `fc::down(vk)`, `Press` (edge), `Repeat` (held-key repeat: 0.4 s, then every 60 ms), `zoom` (Z / X, 30° a second, 1..179°), `wheelSpeed` |
-| `fc_panel.h` | the settings panel (GDI overlay window): rows, headings, grey "game's value" rows, hidden rows, a status block, help lines; keys polled (`panelPoll`) or passed in from a window procedure (`panelPress`); shown / hidden with `fc::K.panel` |
+| `fc_panel.h` | the settings panel (painted with GDI, shown by `fc_overlay.h`): rows, headings, grey "game's value" rows, hidden rows, a status block, help lines; keys polled (`panelPoll`) or passed in from a window procedure (`panelPress`); shown / hidden with `fc::K.panel` |
+| `fc_overlay.h` | where a GDI-painted panel shows: drawn into the game's frame from a Direct3D 11 `Present` hook (works in exclusive fullscreen), or its own click-through window over the game (other renderers, `PanelInFrame=0`); `fc::surfaceUpdate` once a frame, `fc::surfaceRedraw` on a change |
 | `proxies/<dll>/` | pass-through stubs for each 64-bit stand-in (`stubs.asm`, `exports.def`, `stub_names.h`), generated once from Windows' copy and committed: `xinput1_3`, `xinput9_1_0` |
 | `gen_stubs.py` | makes `proxies/<dll>/` (`python gen_stubs.py C:\Windows\System32\<dll>.dll`); only needed for a new stand-in name. Keeps exports that have only an ordinal |
 | `install-common.ps1` | install / remove / status for every game's `install.ps1` (never touches a DLL that isn't ours; recognises our DLLs by the text `viewpoint-cam` inside them) |

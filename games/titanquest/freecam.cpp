@@ -1849,7 +1849,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-cam TitanQuest dinput8.dll build 62 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-cam TitanQuest dinput8.dll build 63 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         g_iniS = S;
         panelInit();

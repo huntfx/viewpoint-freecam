@@ -1,9 +1,7 @@
 // Shared free-camera code: the on-screen settings panel (Tab). Header-only; 32- and 64-bit; needs gdi32.lib.
 //
-// An owned popup window over the game window's top-left: layered (220/255 opaque), click-through, never takes focus,
-// painted with GDI into a memory bitmap. Create / move it from the game thread (panelUpdate each frame); the game's
-// own message pump then dispatches its paint messages. A separate window, so it shows in windowed / borderless mode
-// only, not in exclusive fullscreen.
+// Painted with GDI over the game window's top-left, either into the game's own frame or as a separate window
+// (fc_overlay.h decides). Call panelUpdate from the game thread once a frame.
 //
 // The game supplies the rows through PanelDef callbacks:
 //   rows / rowName / rowCat   row list; a heading is drawn wherever rowCat changes
@@ -19,6 +17,7 @@
 #pragma once
 #include "fc_input.h"
 #include "fc_settings.h"
+#include "fc_overlay.h"
 #include <wchar.h>
 
 namespace fc {
@@ -56,16 +55,14 @@ struct PanelState {
     bool visible = false;
     int sel = 0;
     float frameMs = 0;           // smoothed frame time (panelPoll / panelFrame)
-    HWND wnd = nullptr, owner = nullptr;
     HFONT font = nullptr, bold = nullptr;
     int fontH = 0;
-    RECT at = {};
     DWORD lastRefresh = 0;
 };
 inline PanelState P;
 
 inline bool panelRowShown(int i) { return !P.def.shown || P.def.shown(i); }
-inline void panelRedraw() { if (P.wnd && IsWindowVisible(P.wnd)) InvalidateRect(P.wnd, nullptr, FALSE); }
+inline void panelRedraw() { surfaceRedraw(); }
 
 inline void panelKeyName(wchar_t* out, int n) {
     char k[32];
@@ -73,15 +70,9 @@ inline void panelKeyName(wchar_t* out, int n) {
     swprintf(out, n, L"%S", k);
 }
 
-inline void panelPaint(HWND h) {
+inline void panelPaint(HDC mem, int w, int h) {
     const PanelDef& d = P.def;
-    PAINTSTRUCT ps;
-    HDC dc = BeginPaint(h, &ps);
-    RECT rc;
-    GetClientRect(h, &rc);
-    HDC mem = CreateCompatibleDC(dc);
-    HBITMAP bmp = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
-    HGDIOBJ oldBmp = SelectObject(mem, bmp);
+    RECT rc = {0, 0, w, h};
     HBRUSH bg = CreateSolidBrush(col::back);
     FillRect(mem, &rc, bg);
     DeleteObject(bg);
@@ -143,21 +134,6 @@ inline void panelPaint(HWND h) {
         DrawTextW(mem, help[i], -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         y += lh;
     }
-    BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
-    SelectObject(mem, oldBmp);
-    DeleteObject(bmp);
-    DeleteDC(mem);
-    EndPaint(h, &ps);
-}
-
-inline LRESULT CALLBACK panelProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    switch (msg) {
-    case WM_PAINT: panelPaint(h); return 0;
-    case WM_ERASEBKGND: return 1;
-    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
-    case WM_NCHITTEST: return HTTRANSPARENT;
-    }
-    return DefWindowProcW(h, msg, wp, lp);
 }
 
 inline int panelHeight() {
@@ -178,50 +154,24 @@ inline int panelHeight() {
 // Shows / hides / moves the panel to `game`'s client top-left. Game thread, once per frame. `want` = the camera is on
 // (the panel also needs P.visible).
 inline void panelUpdate(HWND game, bool want) {
-    want = want && P.visible && game && !IsIconic(game);
-    if (!want) {
-        if (P.wnd && IsWindowVisible(P.wnd)) ShowWindow(P.wnd, SW_HIDE);
-        return;
+    want = want && P.visible && game;
+    if (want) {
+        RECT cr;
+        GetClientRect(game, &cr);
+        int fh = cr.bottom / 48;
+        if (fh < 13) fh = 13;
+        if (fh > 32) fh = 32;
+        if (!P.font || fh != P.fontH) {
+            if (P.font) DeleteObject(P.font);
+            if (P.bold) DeleteObject(P.bold);
+            P.fontH = fh;
+            P.font = CreateFontW(-fh, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+            P.bold = CreateFontW(-fh, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+            surfaceRedraw();
+        }
     }
-    RECT cr;
-    GetClientRect(game, &cr);
-    int fh = cr.bottom / 48;
-    if (fh < 13) fh = 13;
-    if (fh > 32) fh = 32;
-    if (!P.wnd || fh != P.fontH) {
-        if (P.font) DeleteObject(P.font);
-        if (P.bold) DeleteObject(P.bold);
-        P.fontH = fh;
-        P.font = CreateFontW(-fh, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-        P.bold = CreateFontW(-fh, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    }
-    if (P.wnd && P.owner != game) { DestroyWindow(P.wnd); P.wnd = nullptr; }   // game made a new window
-    if (!P.wnd) {
-        WNDCLASSW wc = {};
-        wc.lpfnWndProc = panelProc;
-        wc.hInstance = GetModuleHandleW(nullptr);
-        wc.lpszClassName = L"FreecamPanel";
-        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-        RegisterClassW(&wc);
-        P.wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-                                L"FreecamPanel", P.def.title, WS_POPUP, 0, 0, 10, 10, game, nullptr, wc.hInstance,
-                                nullptr);
-        if (!P.wnd) { logf("settings panel: CreateWindowEx failed (%lu)", GetLastError()); P.visible = false; return; }
-        P.owner = game;
-        P.at = {};
-        SetLayeredWindowAttributes(P.wnd, 0, 220, LWA_ALPHA);
-        logf("settings panel window %p created", P.wnd);
-    }
-    POINT o = {0, 0};
-    ClientToScreen(game, &o);
     int m = P.fontH;
-    RECT at = {o.x + m, o.y + m, o.x + m + P.fontH * P.def.widthEm, o.y + m + panelHeight()};
-    if (memcmp(&at, &P.at, sizeof at) != 0 || !IsWindowVisible(P.wnd)) {
-        P.at = at;
-        SetWindowPos(P.wnd, HWND_TOP, at.left, at.top, at.right - at.left, at.bottom - at.top,
-                     SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        InvalidateRect(P.wnd, nullptr, FALSE);
-    }
+    surfaceUpdate(game, want, m, m, P.fontH * P.def.widthEm, want ? panelHeight() : 0, panelPaint);
 }
 
 inline void panelToggle() {

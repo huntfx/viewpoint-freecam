@@ -26,12 +26,12 @@ Keys in **bold** are in `[Keys]` of `%APPDATA%\viewpoint-cam\settings.ini` and c
 | Print Screen | screenshot | if the engine has a screenshot command |
 
 ## Settings
-- **Shared** (`settings.ini`): `[Keys]` Open, Exit, Panel, Pause, Hud; `[Camera]` PanelOnStart, WheelSpeedStep, MouseLook, KeepOnLevelChange, PauseOnOpen, HideHud, HideMenus, KeepLook. A setting belongs here only if it means the same in at least two games. A game that has no use for one ignores it; its README says which.
+- **Shared** (`settings.ini`): `[Keys]` Open, Exit, Panel, Pause, Hud; `[Camera]` PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, KeepOnLevelChange, PauseOnOpen, HideHud, HideMenus, KeepLook. A setting belongs here only if it means the same in at least two games. A game that has no use for one ignores it; its README says which.
 - **The game's own** (`<Game>.ini`): every camera has `[Camera] Speed` (start speed, in the game's units a second) and `[Camera] MouseSensitivity`. Anything else goes under a section named for what it's about.
 - Every setting is written into its file with a description, so a game's README needn't repeat them: list the sections and what they cover.
 
 ## Panel
-- It's a window on top of the game's, so it shows only in windowed or borderless mode.
+- It's drawn into the game's own picture, so it shows in exclusive fullscreen too (Direct3D 11 games). Where that isn't possible (other renderers, or `PanelInFrame=0`), it's a window on top of the game's and shows only in windowed or borderless mode.
 - Rows sit under headings (Camera, Lens / view, Depth of field, Picture, Effects, ...).
 - A grey row shows the game's own value, left unchanged. Changing it takes it over; R hands it back.
 - Read-only numbers (loading, memory, frame time) go in a status block below the rows.
