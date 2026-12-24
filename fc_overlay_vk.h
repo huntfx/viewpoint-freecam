@@ -4,7 +4,7 @@
 // Vulkan instance.
 //
 // How: the camera DLL becomes a Vulkan layer in the game's own process. arm() writes a layer manifest (JSON) naming
-// this DLL to %LOCALAPPDATA%\viewpoint-cam\vulkan\<Game>\ and adds that folder and the layer to VK_ADD_LAYER_PATH /
+// this DLL to %LOCALAPPDATA%\viewpoint-freecam\vulkan\<Game>\ and adds that folder and the layer to VK_ADD_LAYER_PATH /
 // VK_INSTANCE_LAYERS in the process's environment, which the Vulkan loader reads when the game makes its instance.
 // Nothing is registered system-wide and nothing goes into the game's folder. The layer
 //   - adds TRANSFER_DST to the usage of the game's swapchain images (if the surface allows it; PanelInFrame=1 only), and
@@ -93,7 +93,7 @@ struct SubmitInfo {
 };
 
 // ------------------------------------------------------------------ layer state
-constexpr char kLayer[] = "VK_LAYER_viewpoint_cam_panel";
+constexpr char kLayer[] = "VK_LAYER_viewpoint_freecam_panel";
 constexpr int kMaxImages = 16;
 
 struct Inst {
@@ -612,7 +612,7 @@ inline void arm(const char* game, HMODULE self) {
     wchar_t dir[MAX_PATH], sub[MAX_PATH], dll[MAX_PATH], file[MAX_PATH];
     // PanelInFrame=0 keeps the layer out altogether (settings aren't loaded yet: read the two files directly, game's
     // own first, as loadSettings does)
-    if (envDir(L"APPDATA", L"viewpoint-cam", dir, MAX_PATH)) {
+    if (envDir(L"APPDATA", L"viewpoint-freecam", dir, MAX_PATH)) {
         swprintf(file, MAX_PATH, L"%s\\%S.ini", dir, game);
         int v = (int)GetPrivateProfileIntW(L"Camera", L"PanelInFrame", -1, file);
         swprintf(file, MAX_PATH, L"%s\\settings.ini", dir);
@@ -620,7 +620,7 @@ inline void arm(const char* game, HMODULE self) {
         if (v == 0) { logf("settings panel: PanelInFrame=0, no Vulkan layer"); return; }
     }
     g_self = self;
-    swprintf(sub, MAX_PATH, L"viewpoint-cam\\vulkan\\%S", game);
+    swprintf(sub, MAX_PATH, L"viewpoint-freecam\\vulkan\\%S", game);
     if (!envDir(L"LOCALAPPDATA", sub, dir, MAX_PATH) || !GetModuleFileNameW(self, dll, MAX_PATH)) {
         logf("settings panel: no folder for the Vulkan layer manifest");
         return;
@@ -639,7 +639,7 @@ inline void arm(const char* game, HMODULE self) {
         "    \"library_path\": \"%s\",\n"
         "    \"api_version\": \"1.4.999\",\n"
         "    \"implementation_version\": \"1\",\n"
-        "    \"description\": \"viewpoint-cam settings panel (written by the camera DLL each time the game starts)\",\n"
+        "    \"description\": \"viewpoint-freecam settings panel (written by the camera DLL each time the game starts)\",\n"
         "    \"functions\": { \"vkNegotiateLoaderLayerInterfaceVersion\": \"fcvkNegotiate\" }\n"
         "  }\n"
         "}\n", kLayer, esc);
@@ -667,12 +667,12 @@ inline void arm(const char* game, HMODULE self) {
     k = GetEnvironmentVariableW(L"VK_INSTANCE_LAYERS", cur, 8192);
     if (k >= 8192) k = 0;
     cur[k] = 0;
-    if (!wcsstr(cur, L"VK_LAYER_viewpoint_cam_panel")) {
+    if (!wcsstr(cur, L"VK_LAYER_viewpoint_freecam_panel")) {
         swprintf(val, 8192 + MAX_PATH, k ? L"%s;%S" : L"%s%S", cur, kLayer);
         SetEnvironmentVariableW(L"VK_INSTANCE_LAYERS", val);
     }
     ov::O.vulkan = true;
-    logf("settings panel: Vulkan layer %s set up (manifest in %%LOCALAPPDATA%%\\viewpoint-cam\\vulkan\\%s)", kLayer, game);
+    logf("settings panel: Vulkan layer %s set up (manifest in %%LOCALAPPDATA%%\\viewpoint-freecam\\vulkan\\%s)", kLayer, game);
 }
 
 }  // namespace vk

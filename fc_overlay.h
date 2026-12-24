@@ -370,7 +370,7 @@ inline DWORD WINAPI installThread(void*) {
     WNDCLASSW wc = {};
     wc.lpfnWndProc = DefWindowProcW;
     wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"viewpoint-cam-d3d";
+    wc.lpszClassName = L"viewpoint-freecam-d3d";
     RegisterClassW(&wc);
     HWND wnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP, 0, 0, 8, 8, nullptr, nullptr, wc.hInstance, nullptr);
     DXGI_SWAP_CHAIN_DESC sd = {};
@@ -542,7 +542,7 @@ inline void surfaceUpdate(HWND game, bool show, int x, int y, int w, int h, Surf
         wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
         RegisterClassW(&wc);
         S.wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"FreecamPanel",
-                                L"viewpoint-cam", WS_POPUP, 0, 0, 10, 10, game, nullptr, wc.hInstance, nullptr);
+                                L"viewpoint-freecam", WS_POPUP, 0, 0, 10, 10, game, nullptr, wc.hInstance, nullptr);
         if (!S.wnd) { logf("settings panel: CreateWindowEx failed (%lu)", GetLastError()); return; }
         S.owner = game;
         S.at = {};

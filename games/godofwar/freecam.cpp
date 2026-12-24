@@ -1,4 +1,4 @@
-// God of War (2018, PC): viewpoint-cam free camera. Stand-in xinput1_4.dll (same scheme as games/redout).
+// God of War (2018, PC): viewpoint-freecam free camera. Stand-in xinput1_4.dll (same scheme as games/redout).
 //
 // Loaded as xinput1_4.dll next to GoW.exe (install.ps1 puts it there; the game imports that Windows DLL, and Windows
 // looks in the exe's folder first). Every export jumps to the original (stubs from proxies/xinput1_4/, fc_proxy.h).
@@ -18,7 +18,7 @@
 //  - Input: the game reads keyboard and mouse as raw input (WM_INPUT) in its window procedure. The window is
 //    subclassed: while the camera is on, the camera's keys and all mouse input don't reach the game, and the mouse
 //    movement and wheel are read from the same messages.
-// Settings: %APPDATA%\viewpoint-cam\settings.ini + GodOfWar.ini; log: %LOCALAPPDATA%\viewpoint-cam\logs\GodOfWar.log.
+// Settings: %APPDATA%\viewpoint-freecam\settings.ini + GodOfWar.ini; log: %LOCALAPPDATA%\viewpoint-freecam\logs\GodOfWar.log.
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
@@ -35,7 +35,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 3;
+static const int BUILD = 4;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -509,7 +509,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog("GodOfWar");
-    logf("---- viewpoint-cam %s xinput1_4.dll build %d loaded (common code v%d)", "GodOfWar", BUILD, FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_4.dll build %d loaded (common code v%d)", "GodOfWar", BUILD, FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_4");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

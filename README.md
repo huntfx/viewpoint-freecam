@@ -1,4 +1,4 @@
-# viewpoint-cam
+# Viewpoint Freecam
 
 Free cameras for several games: press F5 to leave the character and fly around the world, with an on-screen settings panel. Each game's camera is a small DLL dropped next to the game's exe, named after a Windows input DLL the game loads (so nothing of the game's is renamed or replaced); it changes nothing on disk except its own settings and log files.
 
@@ -28,9 +28,9 @@ Nothing is written into game folders.
 
 | File | What |
 |---|---|
-| `%APPDATA%\viewpoint-cam\settings.ini` | shared by every game: `[Keys]` Open / Exit / Panel / Pause / Hud, and `[Camera]` settings that mean the same in every game |
-| `%APPDATA%\viewpoint-cam\<Game>.ini` | one game's own settings (the name is in the game's README). Any shared setting can be set here too (same section and name); it wins for that game |
-| `%LOCALAPPDATA%\viewpoint-cam\logs\<Game>.log` | log of the current game session; the one before is kept as `<Game>.prev.log` |
+| `%APPDATA%\viewpoint-freecam\settings.ini` | shared by every game: `[Keys]` Open / Exit / Panel / Pause / Hud, and `[Camera]` settings that mean the same in every game |
+| `%APPDATA%\viewpoint-freecam\<Game>.ini` | one game's own settings (the name is in the game's README). Any shared setting can be set here too (same section and name); it wins for that game |
+| `%LOCALAPPDATA%\viewpoint-freecam\logs\<Game>.log` | log of the current game session; the one before is kept as `<Game>.prev.log` |
 
 - Every setting is written into its file as a **commented-out default** (`;Open=F5`) with a description above it. Removing the `;` makes it active. A commented default is rewritten when a newer build changes it, so the file always shows the current default; active lines are never touched. Missing files, sections and settings are added on each start.
 - Lookup: the game's file (active line) > `settings.ini` (active line, shared settings only) > built-in default. Every value that differs from its default is logged with where it came from.
@@ -48,10 +48,10 @@ Nothing is written into game folders.
 | `fc_input.h` | `fc::down(vk)`, `Press` (edge), `Repeat` (held-key repeat: 0.4 s, then every 60 ms), `zoom` (Z / X, 30° a second, 1..179°), `wheelSpeed` |
 | `fc_panel.h` | the settings panel (painted with GDI, shown by `fc_overlay.h`): rows, headings, grey "game's value" rows, hidden rows, a status block, help lines; keys polled (`panelPoll`) or passed in from a window procedure (`panelPress`); shown / hidden with `fc::K.panel` |
 | `fc_overlay.h` | where a GDI-painted panel shows: drawn into the game's frame from a Direct3D 11 `Present` hook (works in exclusive fullscreen), by `fc_overlay_vk.h` in a Vulkan game, or its own click-through window over the game (other renderers, `PanelInFrame=0`); `fc::surfaceUpdate` once a frame, `fc::surfaceRedraw` on a change |
-| `fc_overlay_vk.h` | Vulkan games only: the panel drawn into the game's frame by a Vulkan layer of the game's own process (`fc::vk::arm(game, inst)` from `DllMain` writes the layer manifest to `%LOCALAPPDATA%\viewpoint-cam\vulkan\<Game>\` and sets `VK_ADD_LAYER_PATH` / `VK_INSTANCE_LAYERS` for the process). The panel is copied into the swapchain image, so it's opaque; 8- / 10-bit sRGB formats only, otherwise the window |
+| `fc_overlay_vk.h` | Vulkan games only: the panel drawn into the game's frame by a Vulkan layer of the game's own process (`fc::vk::arm(game, inst)` from `DllMain` writes the layer manifest to `%LOCALAPPDATA%\viewpoint-freecam\vulkan\<Game>\` and sets `VK_ADD_LAYER_PATH` / `VK_INSTANCE_LAYERS` for the process). The panel is copied into the swapchain image, so it's opaque; 8- / 10-bit sRGB formats only, otherwise the window |
 | `proxies/<dll>/` | pass-through stubs for each 64-bit stand-in (`stubs.asm`, `exports.def`, `stub_names.h`), generated once from Windows' copy and committed: `xinput1_3`, `xinput1_4`, `xinput9_1_0` |
 | `gen_stubs.py` | makes `proxies/<dll>/` (`python gen_stubs.py C:\Windows\System32\<dll>.dll`); only needed for a new stand-in name. Keeps exports that have only an ordinal |
-| `install-common.ps1` | install / remove / status for every game's `install.ps1` (never touches a DLL that isn't ours; recognises our DLLs by the text `viewpoint-cam` inside them) |
+| `install-common.ps1` | install / remove / status for every game's `install.ps1` (never touches a DLL that isn't ours; recognises our DLLs by the text `viewpoint-freecam` inside them) |
 | `.gitignore` | `build/` and `dist/` |
 
 All headers are header-only (C++17 `inline` variables), build as 32-bit and 64-bit (VS 2022 `cl`), and need `user32.lib` + `gdi32.lib`.
@@ -60,7 +60,7 @@ All headers are header-only (C++17 `inline` variables), build as 32-bit and 64-b
 1. Pick the stand-in: a Windows DLL the game's exe imports directly (not delay-loaded; `dumpbin /dependents`) that Windows doesn't always load from System32 (not in `KnownDLLs`). Prefer the input DLLs (`xinput*`, `dinput8`), so gamepad input can be taken over later; avoid graphics DLLs (`dxgi`, `d3d*`) and `dwmapi` (ReShade, UE4SS). If `proxies/<dll>/` doesn't exist yet, run `gen_stubs.py` on Windows' copy.
 2. Make `games/<game>/` with `build.bat`, `install.ps1` and `README.md` (copy another game's and change the names; `install.ps1` checks for the game's exe, then calls `Invoke-ProxyInstall` from `install-common.ps1`).
 3. `#include "freecam_common.h"` and `"proxies/<dll>/stub_names.h"`, then `using fc::logf;` (and `using fc::down;`) if the code calls them unqualified.
-4. `DllMain`: `fc::setDir(inst)`, `fc::openLog("<Game>")`, log a loaded line with `FC_COMMON_VERSION`, then `fc::fillStubs(fc::loadOriginal("<dll>"), g_real, STUB_NAMES, STUB_COUNT)` (copy another game's). A Vulkan game also includes `fc_overlay_vk.h`, returns at once from `DllMain` if `!fc::vk::besideExe(inst)` (a process the game started, loading the layer), and calls `fc::vk::arm("<Game>", inst)` after the log is open. Any DLL built with the shared code contains the text `viewpoint-cam`, which is how `install.ps1` recognises it.
+4. `DllMain`: `fc::setDir(inst)`, `fc::openLog("<Game>")`, log a loaded line with `FC_COMMON_VERSION`, then `fc::fillStubs(fc::loadOriginal("<dll>"), g_real, STUB_NAMES, STUB_COUNT)` (copy another game's). A Vulkan game also includes `fc_overlay_vk.h`, returns at once from `DllMain` if `!fc::vk::besideExe(inst)` (a process the game started, loading the layer), and calls `fc::vk::arm("<Game>", inst)` after the log is open. Any DLL built with the shared code contains the text `viewpoint-freecam`, which is how `install.ps1` recognises it.
 5. Settings: a list of `fc::Setting {section, key, type, &variable, size, description}` for the game's own settings (the variables' initial values are the defaults), then `fc::loadSettings("<Game>", list, n)` once the game is starting (not before the log is open). Use `fc::K` for the shared keys and settings; add a setting to `kShared` only if it means the same in at least two games.
 6. Panel: fill `fc::P.def` once (rows, callbacks, status block); every frame on the game thread `fc::panelUpdate(gameWindow, cameraOn)`; while the camera is on and the game has focus `fc::panelPoll(dt)` (or `fc::panelPress(vk, shift)` from a window-message filter, plus `fc::panelFrame(dt)`). At camera on: `fc::P.visible = fc::K.panelOnStart != 0`.
 7. Keys, settings and panel: follow [conventions.md](conventions.md), and list where the camera differs in the game's `README.md` (its parts are in `conventions.md`). Add a row to the Games table above.

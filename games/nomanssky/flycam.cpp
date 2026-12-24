@@ -1,4 +1,4 @@
-// No Man's Sky: viewpoint-cam free camera. Stand-in xinput9_1_0.dll (same scheme as games/redout).
+// No Man's Sky: viewpoint-freecam free camera. Stand-in xinput9_1_0.dll (same scheme as games/redout).
 //
 // Loaded as xinput9_1_0.dll next to the game's exe (install.ps1 puts it there; the game imports that Windows DLL,
 // and Windows looks in the exe's folder first). Every export jumps to the original (stubs from
@@ -23,14 +23,14 @@
 //    the fly camera's look reads axes 0x0A / 0x0B.
 //  - The game draws with Vulkan, so the Tab panel goes into its frames through fc_overlay_vk.h's layer (set up in
 //    DllMain, before the game makes its Vulkan instance).
-// Settings: %APPDATA%\viewpoint-cam\settings.ini + NoMansSky.ini; log: %LOCALAPPDATA%\viewpoint-cam\logs\NoMansSky.log
-// (common/viewpoint-cam/fc_settings.h, fc_log.h).
+// Settings: %APPDATA%\viewpoint-freecam\settings.ini + NoMansSky.ini; log: %LOCALAPPDATA%\viewpoint-freecam\logs\NoMansSky.log
+// (common/viewpoint-freecam/fc_settings.h, fc_log.h).
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
 #include "proxies/xinput9_1_0/stub_names.h"
-#include "freecam_common.h"   // common/viewpoint-cam: log, settings files, key helpers
+#include "freecam_common.h"   // common/viewpoint-freecam: log, settings files, key helpers
 #include "fc_overlay_vk.h"    // the settings panel drawn into the game's Vulkan frames (a layer of this process)
 using fc::logf;
 
@@ -42,7 +42,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void flycam_update_thunk();
 
-static const int BUILD = 13;
+static const int BUILD = 14;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -523,7 +523,7 @@ static void fly_update(void* fly, float dt, u8* state) {
     g_origFlyUpdate(fly, dt, state);
 }
 
-// ---- settings panel (Tab while the camera is on; common/viewpoint-cam/fc_panel.h) ----
+// ---- settings panel (Tab while the camera is on; common/viewpoint-freecam/fc_panel.h) ----
 // No Man's Sky draws with Vulkan, so the shared code shows the panel as its own window over the game (windowed /
 // borderless only). Keys are polled; the window procedure keeps Tab and the arrows from the game.
 enum { R_SPEED, R_SENS, R_FOV, R_HUD, NROWS };
@@ -742,7 +742,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     if (!fc::vk::besideExe(inst)) return TRUE;   // loaded as a Vulkan layer by a process the game started: do nothing
     fc::setDir(inst);
     fc::openLog("NoMansSky");
-    logf("---- viewpoint-cam %s xinput9_1_0.dll build %d loaded (common code v%d)", "NoMansSky", BUILD, FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput9_1_0.dll build %d loaded (common code v%d)", "NoMansSky", BUILD, FC_COMMON_VERSION);
     fc::vk::arm("NoMansSky", inst);
     HMODULE h = fc::loadOriginal("xinput9_1_0");
     if (!h) return FALSE;

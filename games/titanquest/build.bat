@@ -1,5 +1,5 @@
 @echo off
-rem Builds viewpoint-cam for Titan Quest Anniversary Edition into dist\titanquest\dinput8.dll (32-bit; intermediate
+rem Builds viewpoint-freecam for Titan Quest Anniversary Edition into dist\titanquest\dinput8.dll (32-bit; intermediate
 rem files: build\titanquest\). Needs VS 2022 Build Tools (x86 tools).
 call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars32.bat" >nul
 set "B=%~dp0..\..\build\titanquest"

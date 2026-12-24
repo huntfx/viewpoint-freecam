@@ -33,7 +33,7 @@ The bold keys are in `[Keys]` of `TitanQuest.ini`.
 Grey rows: the game's own field of view and near plane.
 
 ## Settings
-`%APPDATA%\viewpoint-cam\TitanQuest.ini`:
+`%APPDATA%\viewpoint-freecam\TitanQuest.ini`:
 - `[Camera]` Speed 32 (game units, about metres, a second), MouseSensitivity 0.15 (° a pixel), plus InvertY, FastMultiplier, FieldOfView (0 = the game's), BlockGameKeys, EyeDistance.
 - `[View]` near and far plane, shadow distance, cave light.
 - `[Loading]` how areas load and unload while flying.

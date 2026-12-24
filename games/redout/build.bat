@@ -1,5 +1,5 @@
 @echo off
-rem Builds viewpoint-cam for Redout 1 and 2 into dist\redout\xinput1_3.dll (intermediate files: build\redout\).
+rem Builds viewpoint-freecam for Redout 1 and 2 into dist\redout\xinput1_3.dll (intermediate files: build\redout\).
 rem Needs VS 2022 Build Tools. The export stubs are in proxies\xinput1_3\ (gen_stubs.py; committed).
 call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul
 set "B=%~dp0..\..\build\redout"

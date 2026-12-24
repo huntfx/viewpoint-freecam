@@ -3,7 +3,7 @@
 What every camera does the same way, so the games feel alike. Each game's own README (`games/<game>/README.md`) lists only where that camera differs from this page and what it adds. When adding a game, follow this page; where the game can't, say so in its README.
 
 ## Keys
-Keys in **bold** are in `[Keys]` of `%APPDATA%\viewpoint-cam\settings.ini` and can be remapped there for every game, or in the game's own file for that game alone ([README](README.md#settings-and-logs)).
+Keys in **bold** are in `[Keys]` of `%APPDATA%\viewpoint-freecam\settings.ini` and can be remapped there for every game, or in the game's own file for that game alone ([README](README.md#settings-and-logs)).
 
 | Key | Does | Notes |
 |---|---|---|

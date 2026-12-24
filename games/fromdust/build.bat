@@ -1,5 +1,5 @@
 @echo off
-rem Builds viewpoint-cam for From Dust into dist\fromdust\dinput8.dll (32-bit; intermediate
+rem Builds viewpoint-freecam for From Dust into dist\fromdust\dinput8.dll (32-bit; intermediate
 rem files: build\fromdust\). Needs VS 2022 Build Tools (x86 tools).
 call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars32.bat" >nul
 set "B=%~dp0..\..\build\fromdust"

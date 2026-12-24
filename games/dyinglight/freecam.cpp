@@ -1,4 +1,4 @@
-// Dying Light (2015, PC, v1.55): viewpoint-cam free camera. Stand-in xinput1_3.dll (same scheme as games/redout).
+// Dying Light (2015, PC, v1.55): viewpoint-freecam free camera. Stand-in xinput1_3.dll (same scheme as games/redout).
 //
 // Loaded as xinput1_3.dll next to DyingLightGame.exe (install.ps1 puts it there): the engine (engine_x64_rwdi.dll)
 // imports that Windows DLL, and Windows looks in the exe's folder first. Every export jumps to the original (stubs
@@ -26,7 +26,7 @@
 //    GetProcAddress is pointed at ours, which hands back our DirectInput8Create; that one patches the created objects'
 //    shared method tables in place (as games/titanquest): while the camera is on the game's keyboard and mouse
 //    devices report nothing pressed, and the mouse movement / wheel goes to the camera. F5 never reaches the game.
-// Settings: %APPDATA%\viewpoint-cam\settings.ini + DyingLight.ini; log: %LOCALAPPDATA%\viewpoint-cam\logs\DyingLight.log.
+// Settings: %APPDATA%\viewpoint-freecam\settings.ini + DyingLight.ini; log: %LOCALAPPDATA%\viewpoint-freecam\logs\DyingLight.log.
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
@@ -42,7 +42,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 7;
+static const int BUILD = 8;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -812,7 +812,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog("DyingLight");
-    logf("---- viewpoint-cam %s xinput1_3.dll build %d loaded (common code v%d)", "DyingLight", BUILD, FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build %d loaded (common code v%d)", "DyingLight", BUILD, FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

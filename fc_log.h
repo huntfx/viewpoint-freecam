@@ -1,5 +1,5 @@
 // Shared free-camera code: log file. Header-only; 32- and 64-bit.
-// Log: %LOCALAPPDATA%\viewpoint-cam\logs\<Game>.log, started fresh each game session (the previous one is kept as
+// Log: %LOCALAPPDATA%\viewpoint-freecam\logs\<Game>.log, started fresh each game session (the previous one is kept as
 // <Game>.prev.log). Nothing is written to the game's folder.
 #pragma once
 #define WIN32_LEAN_AND_MEAN
@@ -36,7 +36,7 @@ inline bool envDir(const wchar_t* var, const wchar_t* sub, wchar_t* out, int n) 
 // Call from DllMain (DLL_PROCESS_ATTACH) before anything logs. `game` names the log file (e.g. "TitanQuest").
 inline void openLog(const char* game) {
     wchar_t dir[MAX_PATH], prev[MAX_PATH];
-    if (!envDir(L"LOCALAPPDATA", L"viewpoint-cam\\logs", dir, MAX_PATH)) return;
+    if (!envDir(L"LOCALAPPDATA", L"viewpoint-freecam\\logs", dir, MAX_PATH)) return;
     swprintf(g_logPath, MAX_PATH, L"%s\\%S.log", dir, game);
     swprintf(prev, MAX_PATH, L"%s\\%S.prev.log", dir, game);
     MoveFileExW(g_logPath, prev, MOVEFILE_REPLACE_EXISTING);   // last session's log

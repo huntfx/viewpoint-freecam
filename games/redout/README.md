@@ -26,7 +26,7 @@ One DLL for both games. Keys and settings not listed here follow [the convention
 Grey rows show "(scene)": the level's own value. The panel has no speed or mouse rows. It is its own copy, not the shared panel.
 
 ## Settings
-`%APPDATA%\viewpoint-cam\Redout2.ini` / `Redout.ini`:
+`%APPDATA%\viewpoint-freecam\Redout2.ini` / `Redout.ini`:
 - `[Camera]` Speed 3000 (cm a second), MouseSensitivity 0.1 (° a mouse count).
 - `[Commands]` F7–F11 and PrintScreen: console commands, read again on every press.
 - Every shared setting applies.

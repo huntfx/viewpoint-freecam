@@ -3,13 +3,13 @@
 # A camera is a stand-in for a Windows DLL the game imports (<Name>.dll), copied next to the game's exe. Nothing of the
 # game's is renamed or replaced: "on" copies our DLL in, "off" deletes it. If another mod's <Name>.dll is already
 # there, it is left alone; the player can rename it to <Name>.orig.dll and run "on" again, and the camera then passes
-# every call on to it, so both run. Our DLLs are recognised by the text "viewpoint-cam" inside them.
+# every call on to it, so both run. Our DLLs are recognised by the text "viewpoint-freecam" inside them.
 
 $Orig = '.orig.dll'   # FC_ORIG_SUFFIX in fc_proxy.h
 
-function Test-ViewpointCam([string]$Path) {
+function Test-ViewpointFreecam([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $false }
-    [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Path)).Contains('viewpoint-cam')
+    [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Path)).Contains('viewpoint-freecam')
 }
 
 # Mode       on | off | status
@@ -28,23 +28,23 @@ function Invoke-ProxyInstall {
     switch ($Mode) {
         'on' {
             if (-not (Test-Path -LiteralPath $Ours)) { throw "$Ours isn't built yet: run build.bat first" }
-            if ((Test-Path -LiteralPath $dll) -and -not (Test-ViewpointCam $dll)) {
+            if ((Test-Path -LiteralPath $dll) -and -not (Test-ViewpointFreecam $dll)) {
                 throw ("another mod's $Name.dll is already in $Dir; left alone. To run both, rename it to " +
-                       "$Name$Orig (viewpoint-cam passes every call on to it) and run this again.")
+                       "$Name$Orig (viewpoint-freecam passes every call on to it) and run this again.")
             }
             Copy-Item -LiteralPath $Ours -Destination $dll -Force
         }
         'off' {
-            if (Test-ViewpointCam $dll) { Remove-Item -LiteralPath $dll }
+            if (Test-ViewpointFreecam $dll) { Remove-Item -LiteralPath $dll }
             if (Test-Path -LiteralPath $orig) { "$Name$Orig is still there: rename it back to $Name.dll if its mod should keep running" }
         }
     }
 
-    if (-not (Test-Path -LiteralPath $dll)) { "viewpoint-cam not installed (no $Name.dll in $Dir)" }
-    elseif (-not (Test-ViewpointCam $dll)) { "viewpoint-cam not installed ($Name.dll in $Dir is another mod's)" }
+    if (-not (Test-Path -LiteralPath $dll)) { "viewpoint-freecam not installed (no $Name.dll in $Dir)" }
+    elseif (-not (Test-ViewpointFreecam $dll)) { "viewpoint-freecam not installed ($Name.dll in $Dir is another mod's)" }
     else {
         $same = (Get-FileHash -LiteralPath $dll).Hash -eq (Get-FileHash -LiteralPath $Ours -ErrorAction SilentlyContinue).Hash
-        $line = 'viewpoint-cam installed (' + $(if ($same) { 'same build as dist\' } else { 'a different build from the one in dist\' }) + ')'
+        $line = 'viewpoint-freecam installed (' + $(if ($same) { 'same build as dist\' } else { 'a different build from the one in dist\' }) + ')'
         $line + $(if (Test-Path -LiteralPath $orig) { "; calls go on to $Name$Orig" } else { "; calls go on to Windows' $Name.dll" })
     }
 }

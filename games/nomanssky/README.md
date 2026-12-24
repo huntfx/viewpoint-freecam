@@ -28,11 +28,11 @@ No **Pause** (F6) yet.
 Grey field of view: the game's value, unchanged.
 
 ## Settings
-`%APPDATA%\viewpoint-cam\NoMansSky.ini`:
+`%APPDATA%\viewpoint-freecam\NoMansSky.ini`:
 - `[Camera]` Speed 50 (metres a second), MouseSensitivity 5 (° a mouse step, as the game reads the mouse), MouseInvertY.
 - Shared settings it ignores: Pause, MouseLook (the mouse always looks), KeepOnLevelChange, PauseOnOpen, HideMenus, KeepLook.
 - Read when the game starts.
-- The panel is drawn into the game's Vulkan frames by a Vulkan layer of the game's own process. At start the DLL writes the layer's description to `%LOCALAPPDATA%\viewpoint-cam\vulkan\NoMansSky\` and points the game's Vulkan loader at it, in the game's process environment only. `PanelInFrame=0` leaves the layer out.
+- The panel is drawn into the game's Vulkan frames by a Vulkan layer of the game's own process. At start the DLL writes the layer's description to `%LOCALAPPDATA%\viewpoint-freecam\vulkan\NoMansSky\` and points the game's Vulkan loader at it, in the game's process environment only. `PanelInFrame=0` leaves the layer out.
 
 ## Limits
 - The panel is opaque in the game's frame: it's copied in, not blended.

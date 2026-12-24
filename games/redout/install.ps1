@@ -1,9 +1,9 @@
-# Install / remove viewpoint-cam for Redout 2 or Redout: copies dist\redout\xinput1_3.dll (made by build.bat) next to the game's exe.
+# Install / remove viewpoint-freecam for Redout 2 or Redout: copies dist\redout\xinput1_3.dll (made by build.bat) next to the game's exe.
 #   powershell -File install.ps1 on|off|status "<game's install folder>"
 #   e.g. install.ps1 on "C:\Program Files (x86)\Steam\steamapps\common\Redout2"
 # Redout 2 and Redout 1 use the same DLL: run it once for each game's folder.
-# Nothing of the game's is renamed or replaced; "off" deletes our DLL. Settings: %APPDATA%\viewpoint-cam\ (created on
-# first run); log: %LOCALAPPDATA%\viewpoint-cam\logs\.
+# Nothing of the game's is renamed or replaced; "off" deletes our DLL. Settings: %APPDATA%\viewpoint-freecam\ (created on
+# first run); log: %LOCALAPPDATA%\viewpoint-freecam\logs\.
 param(
     [Parameter(Mandatory)][ValidateSet('on', 'off', 'status')][string]$Mode,
     [Parameter(Mandatory)][string]$GameDir

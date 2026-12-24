@@ -17,15 +17,15 @@
 //      the Fixed style.
 // All addresses were read from gravel-Win64-Shipping.exe (2022-07-27, 72,370,688 bytes); the DLL checks the bytes of
 // every fixed address at start-up and turns the camera off if they don't match.
-// Settings: %APPDATA%\viewpoint-cam\settings.ini (shared keys) + <game>.ini; log: %LOCALAPPDATA%\viewpoint-cam\logs\<game>.log
-// (common/viewpoint-cam/fc_settings.h, fc_log.h).
+// Settings: %APPDATA%\viewpoint-freecam\settings.ini (shared keys) + <game>.ini; log: %LOCALAPPDATA%\viewpoint-freecam\logs\<game>.log
+// (common/viewpoint-freecam/fc_settings.h, fc_log.h).
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
 #include <intrin.h>
 #include "proxies/xinput1_3/stub_names.h"
-#include "freecam_common.h"   // common/viewpoint-cam: log, settings files
+#include "freecam_common.h"   // common/viewpoint-freecam: log, settings files
 using fc::logf;
 
 typedef unsigned char u8;
@@ -286,9 +286,9 @@ static void toggle_pause() {
     }
 }
 
-// ---- settings: %APPDATA%\viewpoint-cam\Gravel.ini (this game's) + the shared settings.ini ----
+// ---- settings: %APPDATA%\viewpoint-freecam\Gravel.ini (this game's) + the shared settings.ini ----
 // Keys Open / Exit / Panel / Pause / Hud and the camera-on behaviour (pause, HUD, menus, previous look, panel) are
-// shared (fc::K, common/viewpoint-cam/fc_settings.h). Read when the game starts and each time the camera goes on.
+// shared (fc::K, common/viewpoint-freecam/fc_settings.h). Read when the game starts and each time the camera goes on.
 static struct {
     float speed = 5000, mouse = 0.1f;
     int streamTiles = 1, hideFades = 1, borderless = 1;
@@ -1675,7 +1675,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-cam %s xinput1_3.dll build 11 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 12 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

@@ -24,7 +24,7 @@
 #include <stdlib.h>
 #include <float.h>
 
-// ---------------------------------------------------------------- shared code (common/viewpoint-cam: log, ini, keys, panel)
+// ---------------------------------------------------------------- shared code (common/viewpoint-freecam: log, ini, keys, panel)
 #include "freecam_common.h"
 using fc::logf;
 using fc::down;
@@ -73,8 +73,8 @@ static struct {
     char hideRegions[256] = "";  // while flying, areas whose file path starts with one of these
                                                       // folders aren't drawn (';'-separated, case ignored; empty = none)
 } S;
-// Settings: %APPDATA%\viewpoint-cam\TitanQuest.ini (this game's), plus the shared settings.ini (keys Open / Exit /
-// Panel, PanelOnStart, WheelSpeedStep: fc::K). Defaults are the values above; see common/viewpoint-cam/fc_settings.h.
+// Settings: %APPDATA%\viewpoint-freecam\TitanQuest.ini (this game's), plus the shared settings.ini (keys Open / Exit /
+// Panel, PanelOnStart, WheelSpeedStep: fc::K). Defaults are the values above; see common/viewpoint-freecam/fc_settings.h.
 #define SET(sec, key, type, field, help) {sec, key, type, &S.field, 0, help}
 static fc::Setting kSettings[] = {
     SET("Keys", "Shadows", fc::ST_KEY, shadowKey, "Shadows on / off while flying."),
@@ -1511,7 +1511,7 @@ static void flyFrame(void* cam, float dt, const RECT& rc) {
 }
 
 // ---------------------------------------------------------------- settings panel (Tab while flying)
-// Settings panel (Tab while flying): the shared panel (common/viewpoint-cam/fc_panel.h, ported from Redout's camera) with
+// Settings panel (Tab while flying): the shared panel (common/viewpoint-freecam/fc_panel.h, ported from Redout's camera) with
 // this game's rows and a loading / memory status block. Keys are polled (the game's DirectInput keyboard is already
 // held back while flying): Up / Down select, Left / Right change (Shift: 5 steps), R resets the row to its ini value,
 // Shift+R all rows.
@@ -1849,7 +1849,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-cam TitanQuest dinput8.dll build 63 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 64 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         g_iniS = S;
         panelInit();

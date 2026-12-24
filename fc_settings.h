@@ -1,4 +1,4 @@
-// Shared free-camera code: settings files under %APPDATA%\viewpoint-cam. Header-only; 32- and 64-bit.
+// Shared free-camera code: settings files under %APPDATA%\viewpoint-freecam. Header-only; 32- and 64-bit.
 //
 //   settings.ini     shared by every game: key bindings ([Keys]) and settings that mean the same everywhere ([Camera])
 //   <Game>.ini       one game's own settings; may also set any shared key in the same section, for that game only
@@ -14,7 +14,7 @@
 // A named mutex guards the read-modify-write, so two games starting together can't clash; files are replaced whole
 // (temp file + rename), so a crash can't leave half a file.
 //
-// Nothing is written to game folders: logs go to %LOCALAPPDATA%\viewpoint-cam\logs (fc_log.h).
+// Nothing is written to game folders: logs go to %LOCALAPPDATA%\viewpoint-freecam\logs (fc_log.h).
 #pragma once
 #include "fc_log.h"
 #include <stdlib.h>
@@ -67,7 +67,7 @@ inline void keyName(int vk, char* out, int n) {
 }
 
 // ------------------------------------------------------------------ paths
-inline wchar_t g_settingsDir[MAX_PATH];   // %APPDATA%\viewpoint-cam
+inline wchar_t g_settingsDir[MAX_PATH];   // %APPDATA%\viewpoint-freecam
 
 // ------------------------------------------------------------------ ini file kept as lines
 struct IniText {
@@ -255,7 +255,7 @@ inline Setting kShared[] = {
 constexpr int kSharedCount = sizeof kShared / sizeof *kShared;
 
 inline const char kSharedHeader[] =
-    "; viewpoint-cam: settings shared by every game's free camera.\r\n"
+    "; viewpoint-freecam: settings shared by every game's free camera.\r\n"
     "; Each setting is listed with its default, commented out (';'). Remove the ';' to use your own value; a\r\n"
     "; commented default is updated when a newer build changes it. Any setting here can also be set in a game's own\r\n"
     "; file (same section), which wins for that game. Settings are read when the game starts (Redout, Gravel: also\r\n"
@@ -282,12 +282,12 @@ inline void loadSettings(const char* game, Setting* own, int nOwn) {
         if (first) settingText(own[i], own[i].def, sizeof own[i].def); else settingParse(own[i], own[i].def);
     }
     first = false;
-    if (!g_settingsDir[0] && !envDir(L"APPDATA", L"viewpoint-cam", g_settingsDir, MAX_PATH)) {
+    if (!g_settingsDir[0] && !envDir(L"APPDATA", L"viewpoint-freecam", g_settingsDir, MAX_PATH)) {
         g_settingsDir[0] = 0;
         logf("settings: no %%APPDATA%% folder; built-in defaults used");
         return;
     }
-    HANDLE mx = CreateMutexW(nullptr, FALSE, L"Local\\viewpoint-cam-settings");
+    HANDLE mx = CreateMutexW(nullptr, FALSE, L"Local\\viewpoint-freecam-settings");
     if (mx) WaitForSingleObject(mx, 5000);
     wchar_t ps[MAX_PATH], pg[MAX_PATH];
     settingsPaths(ps, pg);
@@ -297,7 +297,7 @@ inline void loadSettings(const char* game, Setting* own, int nOwn) {
     if (!sh.existed) sh.insert(0, kSharedHeader);
     if (!gm.existed) {
         char h[600];
-        snprintf(h, sizeof h, "; viewpoint-cam: %s settings. Defaults are listed commented out (';'); remove the ';' to\r\n"
+        snprintf(h, sizeof h, "; viewpoint-freecam: %s settings. Defaults are listed commented out (';'); remove the ';' to\r\n"
                  "; use your own value. Settings from settings.ini can also be set here (same section and name), for\r\n"
                  "; this game only.", game);
         gm.insert(0, h);
