@@ -15,6 +15,7 @@ The shared code sits at the top of this folder. Each game has its own folder und
 | [God of War (2018)](games/godofwar/README.md) | `xinput1_4.dll` (64-bit) |
 | [From Dust](games/fromdust/README.md) | `dinput8.dll` (32-bit) |
 | [No Man's Sky](games/nomanssky/README.md) | `xinput9_1_0.dll` (64-bit) |
+| [Dying Light](games/dyinglight/README.md) | `xinput1_3.dll` (64-bit) |
 
 ## Building and installing
 - `games/<game>/build.bat` builds the DLL into `dist/<game>/`, with intermediate files in `build/<game>/`. Needs only VS 2022 Build Tools: no game, no Python.
