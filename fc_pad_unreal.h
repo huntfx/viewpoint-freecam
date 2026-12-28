@@ -42,11 +42,7 @@ inline void sawInput(void* from) {
     static bool said;
     if (said) return;
     said = true;
-    HMODULE mod = nullptr;
-    char path[MAX_PATH] = "?";
-    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)from, &mod)) GetModuleFileNameA(mod, path, MAX_PATH);
-    const char* name = strrchr(path, '\\');
-    logf("controller: the engine's controller input comes from %s+0x%llx", name ? name + 1 : path, (ULONGLONG)((BYTE*)from - (BYTE*)mod));
+    logf("controller: the engine's controller input comes from %s", Where(from).text);
 }
 
 inline bool hookAnalog(void* self, ULONGLONG key, int user, float value) {
@@ -104,8 +100,8 @@ inline void cameraOn() {   // game thread
         g_analog = (AnalogFn)vt[g_place];
         g_pressed = (ButtonFn)vt[g_place + 1];
         g_released = (ButtonFn)vt[g_place + 2];
-        bool ok = steam::replace(&vt[g_place], (void*)&hookAnalog) && steam::replace(&vt[g_place + 1], (void*)&hookPressed) &&
-                  steam::replace(&vt[g_place + 2], (void*)&hookReleased);
+        bool ok = replacePointer(&vt[g_place], (void*)&hookAnalog) && replacePointer(&vt[g_place + 1], (void*)&hookPressed) &&
+                  replacePointer(&vt[g_place + 2], (void*)&hookReleased);
         g_vt = vt;
         logf("controller: the engine's message handler %s (vtable exe+0x%llx)", ok ? "hooked" : "NOT hooked", (ULONGLONG)((BYTE*)vt - (BYTE*)GetModuleHandleW(nullptr)));
     } __except (EXCEPTION_EXECUTE_HANDLER) { logf("controller: exception 0x%08lx while looking for the engine's message handler", GetExceptionCode()); }

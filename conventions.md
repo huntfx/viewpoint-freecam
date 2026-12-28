@@ -45,7 +45,7 @@ Works in every camera. The buttons (bold) are in `[Pad]` of `settings.ini` (or t
 | **Open** = none | camera on / off | off by default, because the game sees the buttons that open the camera; e.g. `Open=LS+RS` for both sticks clicked |
 
 - Works with XInput controllers (Xbox, most others, and anything Steam Input turns into one); with none connected, a DualShock 4 or DualSense is read directly.
-- While the camera is on the game sees a controller with nothing pressed. Buttons still held when the camera goes off stay hidden until they are let go. This covers Unreal Engine games however they read it, and others that read it through XInput or Steam Input; another way isn't held back.
+- While the camera is on the game sees a controller with nothing pressed. Buttons still held when the camera goes off stay hidden until they are let go. This covers Unreal Engine games however they read it, and others that read it through XInput (directly or through a library such as SDL) or Steam Input, whether or not the game runs through Steam; another way isn't held back.
 
 ## Settings
 - **Shared** (`settings.ini`): `[Keys]` Open, Exit, Panel, Pause; `[Camera]` PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, InvertY, RollSpeed, FreeRotation, KeepOnLevelChange, PauseOnOpen, KeepLook; `[Pad]` (Controller, above). A setting belongs here only if it means the same in at least two games. A game that has no use for one ignores it; its README says which.

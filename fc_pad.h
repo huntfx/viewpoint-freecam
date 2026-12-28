@@ -1,13 +1,16 @@
 // Shared free-camera code: controllers. Reads them, and holds them back from the game while the camera is on.
 // Header-only; 32- and 64-bit. What the buttons do is in fc_controls.h.
 //
-// Holding back: hookImports points the game's own XInput imports (exe and the DLLs in its folder) at functions here.
-// That has to happen at the game's end: Steam's overlay patches the start of XInputGetState in the loaded DLL to put
-// Steam Input in, and answers without going any further, so a filter inside a stand-in DLL is never reached (seen in
-// Redout 2). The import is in front of that. While the camera is on the game sees a connected controller with nothing
-// pressed; afterwards whatever is still held stays hidden until it is let go, so the button that closed the camera
-// does nothing in the game. Games that read it through Steam Input's own interface are held back in
-// fc_pad_steam.h, Unreal games inside the engine (fc_pad_unreal.h), whatever they read it through. Other ways (Sony's library, XInput looked up while running) aren't covered.
+// Holding back: hookImports points the XInput imports of the game (its exe and the DLLs in its folder) at functions
+// here, and does the same for games that look XInput up while running (GetProcAddress). While the camera is on the game
+// sees a connected controller with nothing pressed; afterwards whatever is still held stays hidden until it is let go,
+// so the button that closed the camera does nothing in the game.
+//   - It is done at the game's end because other programs sit further along: Steam's overlay patches the start of
+//     XInputGetState in the loaded DLL and answers without going on, so a filter inside a stand-in DLL isn't reached.
+//   - Others replace the import itself (Epic's overlay does). So it is looked at again every second and whenever the
+//     camera goes on: ours goes back in front, and calls what it found there.
+// Games that read controllers through Steam Input's own interface are held back in fc_pad_steam.h, Unreal games inside
+// the engine (fc_pad_unreal.h), whatever they read them through. Other ways (Sony's library) aren't covered.
 //
 // Reading, whatever the game itself supports:
 //   - XInput, all four slots, through the function the game would have called: Xbox controllers, most others in their
@@ -18,6 +21,7 @@
 // Use: hookImports from DllMain, start once the settings are loaded; fc::controls does the rest.
 #pragma once
 #include "fc_settings.h"
+#include "fc_import.h"
 #include "fc_pad_steam.h"
 #include <math.h>
 #include <hidsdi.h>
@@ -35,8 +39,13 @@ typedef DWORD(WINAPI* XGetStateFn)(DWORD slot, XState* s);
 typedef DWORD(WINAPI* XGetKeystrokeFn)(DWORD slot, DWORD reserved, void* key);
 constexpr DWORD kXSlots = 4, kXEmpty = 4306;   // ERROR_EMPTY: no keystroke waiting
 
-inline XGetStateFn g_xGet, g_xGetEx;     // what the game's imports pointed at
-inline XGetKeystrokeFn g_xKey;
+typedef FARPROC(WINAPI* GetProcFn)(HMODULE mod, LPCSTR name);
+
+// A function that is replaced: XInput's own, and what the game would have called (another program's, if one is in front).
+template <class Fn> struct Call { Fn real, next; };
+inline Call<XGetStateFn> g_xGet, g_xGetEx;
+inline Call<XGetKeystrokeFn> g_xKey;
+inline Call<GetProcFn> g_getProc;
 inline volatile LONG g_gameReads;        // the game has asked for a controller's state through us
 inline volatile LONG g_holding;          // the camera is on...
 inline volatile LONG g_heldAt;           // ...as of this GetTickCount
@@ -95,63 +104,100 @@ inline void filter(DWORD slot, XState* s) {
 inline void sawRead() {
     if (!InterlockedExchange(&g_gameReads, 1)) logf("controller: the game reads it through XInput: held back from it while flying");
 }
+
+// On its way out. What `next` calls may lead back here, if that program had kept our function as the original: then the
+// real one answers, unfiltered.
+inline __declspec(thread) bool g_inside;
+template <class Fn, class... A> auto pass(const Call<Fn>& f, A... a) {
+    bool nested = g_inside;
+    g_inside = true;
+    auto r = (nested ? f.real : f.next)(a...);
+    g_inside = nested;
+    return r;
+}
 inline DWORD WINAPI hookGetState(DWORD slot, XState* s) {
-    DWORD r = g_xGet(slot, s);
-    if (r == 0 && s) { sawRead(); filter(slot, s); }
+    DWORD r = pass(g_xGet, slot, s);
+    if (r == 0 && s && !g_inside) { sawRead(); filter(slot, s); }
     return r;
 }
 inline DWORD WINAPI hookGetStateEx(DWORD slot, XState* s) {   // ordinal 100: the same with the Guide button
-    DWORD r = g_xGetEx(slot, s);
-    if (r == 0 && s) { sawRead(); filter(slot, s); }
+    DWORD r = pass(g_xGetEx, slot, s);
+    if (r == 0 && s && !g_inside) { sawRead(); filter(slot, s); }
     return r;
 }
 inline DWORD WINAPI hookGetKeystroke(DWORD slot, DWORD reserved, void* key) {
-    DWORD r = g_xKey(slot, reserved, key);   // asked even while holding, so presses don't pile up for later
-    return r == 0 && holding() ? kXEmpty : r;
+    DWORD r = pass(g_xKey, slot, reserved, key);   // asked even while holding, so presses don't pile up for later
+    return r == 0 && !g_inside && holding() ? kXEmpty : r;
 }
 
-// Points one module's XInput imports at the functions above. Which function a slot holds is found from its address:
-// imports by number mean different functions in different XInput versions.
-inline int hookModule(HMODULE mod) {
-    BYTE* b = (BYTE*)mod;
-    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(b + ((IMAGE_DOS_HEADER*)b)->e_lfanew);
-    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    if (!dir.VirtualAddress) return 0;
-    int n = 0;
-    for (IMAGE_IMPORT_DESCRIPTOR* d = (IMAGE_IMPORT_DESCRIPTOR*)(b + dir.VirtualAddress); d->Name; d++) {
-        if (_strnicmp((const char*)(b + d->Name), "xinput", 6) != 0) continue;
-        for (void** slot = (void**)(b + d->FirstThunk); *slot; slot++) {
-            void* fn = *slot;
-            if (fn == (void*)&hookGetState || fn == (void*)&hookGetStateEx || fn == (void*)&hookGetKeystroke) continue;
-            HMODULE owner = nullptr;
-            if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)fn, &owner)) continue;
-            void* ours;
-            if (fn == (void*)GetProcAddress(owner, "XInputGetState")) { if (!g_xGet) g_xGet = (XGetStateFn)fn; ours = (void*)&hookGetState; }
-            else if (fn == (void*)GetProcAddress(owner, (const char*)100)) { if (!g_xGetEx) g_xGetEx = (XGetStateFn)fn; ours = (void*)&hookGetStateEx; }
-            else if (fn == (void*)GetProcAddress(owner, "XInputGetKeystroke")) { if (!g_xKey) g_xKey = (XGetKeystrokeFn)fn; ours = (void*)&hookGetKeystroke; }
-            else continue;
-            DWORD old;
-            if (!VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) continue;
-            InterlockedExchangePointer(slot, ours);
-            VirtualProtect(slot, sizeof *slot, old, &old);
-            n++;
-        }
-    }
-    return n;
+template <class Fn> void* note(Call<Fn>* f, void* real, void* found, Fn ours) {
+    if (!f->real) f->real = (Fn)real;
+    if (!f->next || found != real) f->next = (Fn)found;
+    return (void*)ours;
 }
-// Every module from the game's folder (fc::setDir first). Cheap to call again: only does something once a module was
-// loaded or unloaded since.
+// Ours for one of XInput's functions, or null if it isn't one we filter. real: XInput's own; found: what the game would
+// have called. Told apart by address: imports by number mean different functions in different XInput versions.
+inline void* oursFor(HMODULE xinput, void* real, void* found) {
+    if (!real) return nullptr;
+    if (real == (void*)GetProcAddress(xinput, "XInputGetState")) return note(&g_xGet, real, found, &hookGetState);
+    if (real == (void*)GetProcAddress(xinput, (const char*)100)) return note(&g_xGetEx, real, found, &hookGetStateEx);
+    if (real == (void*)GetProcAddress(xinput, "XInputGetKeystroke")) return note(&g_xKey, real, found, &hookGetKeystroke);
+    return nullptr;
+}
+inline bool isOurs(void* fn) { return fn == (void*)&hookGetState || fn == (void*)&hookGetStateEx || fn == (void*)&hookGetKeystroke; }
+inline bool isXInput(HMODULE mod) { return mod && GetProcAddress(mod, "XInputGetState"); }
+
+// The game looks a function up while running.
+inline FARPROC WINAPI hookGetProc(HMODULE mod, LPCSTR name) {
+    FARPROC found = pass(g_getProc, mod, name);
+    bool byNumber = (ULONG_PTR)name < 0x10000;
+    if (!found || g_inside || (byNumber ? (ULONG_PTR)name > 100 : strncmp(name, "XInput", 6) != 0) || isOurs((void*)found) || !isXInput(mod)) return found;
+    void* ours = oursFor(mod, (void*)GetProcAddress(mod, name), (void*)found);
+    if (!ours) return found;
+    static LONG said;
+    if (!InterlockedExchange(&said, 1)) logf("controller: the game looks XInput up while running: hooked");
+    return (FARPROC)ours;
+}
+
+inline void hookModule(HMODULE mod, const char* modName) {
+    int n = 0;
+    forEachImport(mod, [&](const char* dll, const char* fn, void** slot) {
+        if ((ULONG_PTR)fn >= 0x10000 && strcmp(fn, "GetProcAddress") == 0) {
+            if (*slot == (void*)&hookGetProc) return;
+            note(&g_getProc, (void*)&GetProcAddress, *slot, &hookGetProc);
+            replacePointer(slot, (void*)&hookGetProc);
+            return;
+        }
+        if (_strnicmp(dll, "xinput", 6) != 0 || isOurs(*slot)) return;
+        HMODULE xinput = moduleAt(*slot);
+        bool taken = !isXInput(xinput);   // it leads to another program
+        if (taken) xinput = GetModuleHandleA(dll);
+        void* found = *slot;
+        void* ours = oursFor(xinput, taken ? (void*)GetProcAddress(xinput, fn) : found, found);
+        if (!ours || !replacePointer(slot, ours)) return;
+        n++;
+        static void* last;
+        if (taken && last != found) logf("controller: %s's XInput import led to %s: the filter is in front of it", modName, Where(last = found).text);
+    });
+    static int times;
+    if (n && times++ < 20) logf("controller: %d XInput import(s) of %s hooked", n, modName);
+}
+// Every module from the game's folder (fc::setDir first), except this DLL and other XInput stand-ins: those are what the
+// calls go on to. Again and again: DLLs are loaded later, and other programs replace imports too.
 inline void hookImports() {
-    static DWORD lastBytes;
-    HMODULE mods[1024];
+    HMODULE mods[1024], self = moduleAt((void*)&hookGetState);
     DWORD bytes = 0;
-    if (!EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &bytes) || bytes == lastBytes) return;
-    lastBytes = bytes;
+    if (!EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &bytes)) return;
     if (bytes > sizeof mods) bytes = sizeof mods;
     for (DWORD i = 0; i < bytes / sizeof *mods; i++) {
         char path[MAX_PATH];
-        if (!GetModuleFileNameA(mods[i], path, MAX_PATH) || _strnicmp(path, g_dir, strlen(g_dir)) != 0) continue;
-        if (int n = hookModule(mods[i])) logf("controller: %d XInput import(s) of %s hooked", n, path + strlen(g_dir));
+        if (mods[i] == self || !GetModuleFileNameA(mods[i], path, MAX_PATH) || _strnicmp(path, g_dir, strlen(g_dir)) != 0) continue;
+        const char* name = strrchr(path, '\\') + 1;
+        if (_strnicmp(name, "xinput", 6) == 0) continue;
+        HMODULE keep;   // not unloaded while it is looked at
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)mods[i], &keep)) continue;
+        hookModule(keep, name);
+        FreeLibrary(keep);
     }
 }
 
@@ -174,6 +220,7 @@ inline void holdBack(bool cameraOn) {
             AcquireSRWLockExclusive(&g_heldLock);
             for (Held& h : g_held) h.hidden = ~0u;
             ReleaseSRWLockExclusive(&g_heldLock);
+            hookImports();
             if (g_engineCameraOn) g_engineCameraOn();
 #ifdef _WIN64
             else steam::cameraOn();
@@ -247,10 +294,10 @@ inline bool g_sonyOn;
 
 inline bool findSlots() {
     bool any = false;
-    for (DWORD i = 0; i < kXSlots && g_xGet; i++) {
+    for (DWORD i = 0; i < kXSlots && g_xGet.next; i++) {
         if (!g_slotOn[i]) {
             XState s = {};
-            if (g_xGet(i, &s) == 0) { InterlockedExchange(&g_slotOn[i], 1); logf("controller: XInput controller in slot %lu", i); }
+            if (pass(g_xGet, i, &s) == 0) { InterlockedExchange(&g_slotOn[i], 1); logf("controller: XInput controller in slot %lu", i); }
         }
         any |= g_slotOn[i] != 0;
     }
@@ -326,9 +373,9 @@ inline void runSony(const SonyPad& d) {
 
 inline DWORD WINAPI scanThread(void*) {
     for (;; Sleep(1000)) {
-        hookImports();   // DLLs loaded since
-        if (!g_xGet)     // the game doesn't import XInput: read it ourselves
-            if (HMODULE x = LoadLibraryA("xinput1_4.dll")) g_xGet = (XGetStateFn)GetProcAddress(x, "XInputGetState");
+        hookImports();
+        if (!g_xGet.next)     // the game doesn't import XInput: read it ourselves
+            if (HMODULE x = LoadLibraryA("xinput1_4.dll")) g_xGet.real = g_xGet.next = (XGetStateFn)GetProcAddress(x, "XInputGetState");
         if (!K.padOn || findSlots()) continue;
         SonyPad d;
         if (openSony(&d)) { runSony(d); CloseHandle(d.h); }
@@ -353,7 +400,7 @@ inline State read() {
     for (DWORD i = 0; i < kXSlots; i++) {
         if (!g_slotOn[i]) continue;
         XState s = {};
-        if (g_xGet(i, &s) != 0) { InterlockedExchange(&g_slotOn[i], 0); logf("controller: slot %lu disconnected", i); continue; }
+        if (pass(g_xGet, i, &s) != 0) { InterlockedExchange(&g_slotOn[i], 0); logf("controller: slot %lu disconnected", i); continue; }
         merge(&all, fromXInput(s.pad));
         xinput = true;
     }

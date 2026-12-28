@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include "fc_log.h"
+#include "fc_import.h"
 
 namespace fc { namespace pad {
 inline bool holding();   // fc_pad.h
@@ -69,13 +70,6 @@ inline int slotOf(const BYTE* p) {
     }
     return -1;
 }
-inline bool replace(void** at, void* fn) {
-    DWORD old;
-    if (!VirtualProtect(at, sizeof *at, PAGE_READWRITE, &old)) return false;
-    InterlockedExchangePointer(at, fn);
-    VirtualProtect(at, sizeof *at, old, &old);
-    return true;
-}
 
 template <int I> void hookOne(HMODULE api) {
     Interface& f = g_if[I];
@@ -97,7 +91,7 @@ template <int I> void hookOne(HMODULE api) {
     if (I == 1 && f.vt == g_if[0].vt) return;
     f.digital = (DigitalFn)f.vt[d];
     f.analog = (AnalogFn)f.vt[a];
-    bool ok = replace(&f.vt[d], (void*)&hookDigital<I>) && replace(&f.vt[a], (void*)&hookAnalog<I>);
+    bool ok = replacePointer(&f.vt[d], (void*)&hookDigital<I>) && replacePointer(&f.vt[a], (void*)&hookAnalog<I>);
     logf("controller: Steam %s v%03d (functions %d and %d) %s", f.name, version, d, a, ok ? "hooked" : "NOT hooked");
 }
 

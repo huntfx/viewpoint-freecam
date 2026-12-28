@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 24
+#define BUILD 25
 
 #include <d3d9.h>
 
