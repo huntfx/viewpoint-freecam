@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 18
+#define BUILD 20
 
 #include <d3d9.h>
 
@@ -405,6 +405,8 @@ static DWORD WINAPI d3dHookThread(void*) {
 // ---------------------------------------------------------------- camera state
 static Vec3 g_pos;
 static float g_yaw, g_pitch, g_roll;    // radians; yaw from +x towards +y, pitch up from the horizontal
+static bool g_fr;                       // FreeRotation: the view is g_frame (yaw / pitch / roll are filled in from it)
+static fc::Frame g_frame;
 static float g_speed;
 static float g_gameFocal;               // the game's focal this frame (radians, inferred)
 static BYTE* g_mgr;                     // camera manager seen last
@@ -493,6 +495,22 @@ static void forward(Vec3& f) {
     f = {cp * cosf(g_yaw), cp * sinf(g_yaw), sinf(g_pitch)};
 }
 
+// The level view (yaw / pitch / roll) as a frame: z up, roll turns up towards the level right (E = +).
+static fc::Frame levelFrame() {
+    double cp = cos(g_pitch), sp = sin(g_pitch), cy = cos(g_yaw), sy = sin(g_yaw), cr = cos(g_roll), sr = sin(g_roll);
+    fc::D3 f = {cp * cy, cp * sy, sp}, rt = {sy, -cy, 0}, up0 = {-sp * cy, -sp * sy, cp};   // up0 = right x forward
+    return {f, rt * cr - up0 * sr, up0 * cr + rt * sr};
+}
+// yaw / pitch / roll from the frame, except within 1 degree of straight up / down (they keep their last values).
+static void levelFromFrame() {
+    fc::D3 f = g_frame.f;
+    double yaw = atan2(f.y, f.x), roll;
+    if (!fc::levelRoll(g_frame, {0, 0, 1}, {sin(yaw), -cos(yaw), 0}, 1.0, &roll)) return;
+    g_yaw = (float)yaw;
+    g_pitch = (float)atan2(f.z, sqrt(f.x * f.x + f.y * f.y));
+    g_roll = (float)(roll * 3.14159265358979 / 180.0);
+}
+
 static bool gameFocused(RECT* client) {
     HWND w = GetForegroundWindow();
     DWORD pid = 0;
@@ -543,6 +561,7 @@ static void enterFly(BYTE* m) {
     g_yaw = atan2f(s.y, s.x);
     g_pitch = atan2f(s.z, sqrtf(s.x * s.x + s.y * s.y));
     g_roll = 0;
+    g_fr = false;
     InterlockedExchange(&g_mdx, 0); InterlockedExchange(&g_mdy, 0); InterlockedExchange(&g_wheel, 0);
     fc::P.visible = fc::K.panelOnStart != 0;
     g_hudWanted = fc::K.hideMenus != 0;
@@ -615,9 +634,22 @@ static void flyFrame(float dt, const RECT& rc) {
     if (!lookSeen && (dx != 0 || dy != 0)) { lookSeen = true; logf("first mouse look input (%.0f, %.0f)", dx, dy); }
     bool hold = _stricmp(fc::K.mouseLook, "hold") == 0;
     if (hold && !down(VK_RBUTTON)) dx = dy = 0;
+    if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
+        if (g_fr) g_roll = (float)(fc::uprightRoll(g_roll * 180.0 / 3.14159265358979) * 3.14159265358979 / 180.0);
+        g_fr = false;
+    }
+    else if (!g_fr) { g_frame = levelFrame(); g_fr = true; }
+    if (g_fr) {   // FreeRotation: about the camera's own axes (degrees: right, up, up towards right)
+        float a = fc::P.visible ? 0 : S.arrowSpeed * dt;
+        g_frame.look(dx * S.sens + (down(VK_RIGHT) - down(VK_LEFT)) * a,
+                     -(fc::K.invertY ? -dy : dy) * S.sens + (down(VK_UP) - down(VK_DOWN)) * a,
+                     (down('E') - down('Q')) * fc::K.rollSpeed * dt);
+        levelFromFrame();
+        dx = dy = 0;
+    }
     g_yaw -= dx * S.sens * rad;                                   // mouse right = turn right
     g_pitch -= (fc::K.invertY ? -dy : dy) * S.sens * rad;             // mouse down = look down
-    if (!fc::P.visible) {
+    if (!fc::P.visible && !g_fr) {
         float a = S.arrowSpeed * rad * dt;
         if (down(VK_LEFT)) g_yaw += a;
         if (down(VK_RIGHT)) g_yaw -= a;
@@ -625,12 +657,14 @@ static void flyFrame(float dt, const RECT& rc) {
         if (down(VK_DOWN)) g_pitch -= a;
     }
     const float lim = 89.5f * rad;
-    if (g_pitch > lim) g_pitch = lim;
-    if (g_pitch < -lim) g_pitch = -lim;
+    if (!g_fr) {
+        if (g_pitch > lim) g_pitch = lim;
+        if (g_pitch < -lim) g_pitch = -lim;
+    }
     g_yaw = fmodf(g_yaw, 2 * 3.14159265f);
     // roll (Q / E) and zoom (Z / X)
-    if (down('Q')) g_roll -= fc::K.rollSpeed * rad * dt;
-    if (down('E')) g_roll += fc::K.rollSpeed * rad * dt;
+    if (down('Q') && !g_fr) g_roll -= fc::K.rollSpeed * rad * dt;
+    if (down('E') && !g_fr) g_roll += fc::K.rollSpeed * rad * dt;
     if (fc::zoomHeld()) S.fov = fc::zoom(S.fov > 0 ? S.fov : g_gameFocal / rad, dt);
     // speed: wheel
     LONG w = InterlockedExchange(&g_wheel, 0);
@@ -652,6 +686,11 @@ static void flyFrame(float dt, const RECT& rc) {
     float v = g_speed * dt;
     if (down(VK_SHIFT)) v *= 4;
     if (down(VK_MENU)) v *= 0.25f;
+    if (g_fr) {   // Space / Ctrl along the screen's up
+        fc::D3 d = g_frame.f * f + g_frame.r * r + g_frame.u * u;
+        g_pos.x += (float)d.x * v; g_pos.y += (float)d.y * v; g_pos.z += (float)d.z * v;
+        return;
+    }
     Vec3 fw; forward(fw);
     Vec3 rt = {sinf(g_yaw), -cosf(g_yaw), 0};                     // forward x up (z up)
     g_pos.x += (fw.x * f + rt.x * r) * v;
@@ -679,11 +718,8 @@ static bool ownHandOver(BYTE* m) {
         }
         return false;
     }
-    Vec3 fw; forward(fw);
-    Vec3 rt = {sinf(g_yaw), -cosf(g_yaw), 0};
-    Vec3 up0 = {rt.y * fw.z - rt.z * fw.y, rt.z * fw.x - rt.x * fw.z, rt.x * fw.y - rt.y * fw.x};   // right x forward
-    float cr = cosf(g_roll), sr = sinf(g_roll);
-    Vec3 up = {up0.x * cr + rt.x * sr, up0.y * cr + rt.y * sr, up0.z * cr + rt.z * sr};
+    fc::Frame v = g_fr ? g_frame : levelFrame();
+    Vec3 fw = {(float)v.f.x, (float)v.f.y, (float)v.f.z}, up = {(float)v.u.x, (float)v.u.y, (float)v.u.z};
     ((SetPosFn)vt[SLOT_SETPOS])(obj, nullptr, &g_pos);
     ((SetSightFn)vt[SLOT_SETSIGHT])(obj, nullptr, &fw, &up);
     rectSet(0, 0.0f, 0.0f, 1.0f, 1.0f);
@@ -703,15 +739,16 @@ static bool ownHandOver(BYTE* m) {
 }
 
 // ---------------------------------------------------------------- settings panel
-enum { R_SPEED, R_SENS, R_FOV, NROWS };
-static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Field of view"};
-static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera"};
+enum { R_SPEED, R_SENS, R_FOV, R_FREE, NROWS };
+static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Field of view", L"Free rotation"};
+static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera"};
 static bool rowIsGame(int i) { return i == R_FOV && S.fov <= 0; }
 static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
     case R_SPEED: swprintf(v, n, L"%.3g", g_speed); break;
     case R_SENS: swprintf(v, n, L"%.3g", S.sens); break;
     case R_FOV: swprintf(v, n, L"%.0f\u00b0", S.fov > 0 ? S.fov : g_gameFocal * 57.29578f); break;
+    case R_FREE: swprintf(v, n, L"%ls", fc::K.freeRotation ? L"On" : L"Off"); break;
     }
 }
 static void rowChange(int i, int dir, bool big) {
@@ -724,6 +761,7 @@ static void rowChange(int i, int dir, bool big) {
         S.fov = f < 1 ? 1 : f > 179 ? 179 : f;   // a projection needs 0 < fov < 180
         break;
     }
+    case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; break;
     }
 }
 static void rowReset(int i) {
@@ -731,6 +769,7 @@ static void rowReset(int i) {
     case R_SPEED: g_speed = g_iniS.speed; break;
     case R_SENS: S.sens = g_iniS.sens; break;
     case R_FOV: S.fov = g_iniS.fov; break;
+    case R_FREE: fc::readSharedNow(&fc::K.freeRotation); break;
     }
 }
 static int panelStatus(fc::PanelLine* o, int max) {

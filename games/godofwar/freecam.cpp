@@ -18,6 +18,8 @@
 //  - Input: the game reads keyboard and mouse as raw input (WM_INPUT) in its window procedure. The window is
 //    subclassed: while the camera is on, the camera's keys and all mouse input don't reach the game, and the mouse
 //    movement and wheel are read from the same messages.
+//  - FreeRotation (shared setting, panel row): turns about the camera's own axes (fc_frame.h); yaw / pitch / roll
+//    follow it.
 // Settings: %APPDATA%\viewpoint-freecam\settings.ini + GodOfWar.ini; log: %LOCALAPPDATA%\viewpoint-freecam\logs\GodOfWar.log.
 #include <windows.h>
 #include <stdio.h>
@@ -35,7 +37,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 6;
+static const int BUILD = 9;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -107,6 +109,8 @@ static struct {
     bool needInit;
     V3 pos;
     double yaw, pitch, roll;   // degrees; forward = (cos p sin y, sin p, cos p cos y)
+    bool fr;            // FreeRotation: the view is the frame below (yaw / pitch / roll are filled in from it)
+    fc::Frame F;
     double hand;        // +1 if right x up = back (right-handed rows), else -1
     double yawSign;     // +1 if a growing yaw turns towards the right row
     float w[4];         // w components of the four rows at the start
@@ -219,6 +223,26 @@ static V3 forward_of(double yaw, double pitch) {
     return {cp * sin(yaw * kRad), sin(pitch * kRad), cp * cos(yaw * kRad)};
 }
 static V3 level_right(V3 f) { return norm(cross(f, kUp)) * C.hand; }
+static fc::D3 d3(V3 a) { return {a.x, a.y, a.z}; }
+static V3 v3(fc::D3 a) { return {a.x, a.y, a.z}; }
+
+// The level view as a frame {forward, right row, up row}. Roll (E = +) turns up towards the right row (build 7 had it
+// the other way, and Q / E were reversed in game).
+static fc::Frame level_frame() {
+    V3 f = forward_of(C.yaw, C.pitch);
+    V3 rn = level_right(f), un = cross(rn, f) * C.hand;
+    double cr = cos(C.roll * kRad), sr = sin(C.roll * kRad);
+    return {d3(f), d3(rn * cr - un * sr), d3(un * cr + rn * sr)};
+}
+// yaw / pitch / roll from the frame, except within 1 degree of straight up / down (they keep their last values).
+static void level_from_frame() {
+    V3 f = v3(C.F.f);
+    double roll;
+    if (!fc::levelRoll(C.F, d3(kUp), d3(level_right(f)), 1.0, &roll)) return;
+    C.pitch = asin(fmax(-1.0, fmin(1.0, f.y))) / kRad;
+    C.yaw = atan2(f.x, f.z) / kRad;
+    C.roll = roll;
+}
 
 static void init_from_rows() {
     const float* r = at<float>(G_ROWS);
@@ -230,7 +254,8 @@ static void init_from_rows() {
     C.pitch = asin(fmax(-1.0, fmin(1.0, f.y))) / kRad;
     C.yaw = atan2(f.x, f.z) / kRad;
     V3 rn = level_right(f), un = cross(rn, f) * C.hand;
-    C.roll = atan2(dot(R, un), dot(R, rn)) / kRad;
+    C.roll = atan2(-dot(R, un), dot(R, rn)) / kRad;
+    C.fr = false;
     V3 dfdy = {cos(C.yaw * kRad), 0, -sin(C.yaw * kRad)};
     C.yawSign = dot(dfdy, rn) >= 0 ? 1.0 : -1.0;
     C.fovGame = focal_to_fov(*at<float>(G_FOCAL));
@@ -250,10 +275,8 @@ static void init_from_rows() {
 }
 
 static void write_view(void* cam) {
-    V3 f = forward_of(C.yaw, C.pitch);
-    V3 rn = level_right(f), un = cross(rn, f) * C.hand;
-    double cr = cos(C.roll * kRad), sr = sin(C.roll * kRad);
-    V3 R = rn * cr + un * sr, U = un * cr - rn * sr;
+    fc::Frame v = C.fr ? C.F : level_frame();
+    V3 f = v3(v.f), R = v3(v.r), U = v3(v.u);
     alignas(16) float rows[16];
     put(rows, R); put(rows + 4, U); put(rows + 8, -f); put(rows + 12, C.pos);
     for (int i = 0; i < 4; i++) rows[4 * i + 3] = C.w[i];
@@ -288,14 +311,27 @@ static void move(float dt, bool focused) {
     bool look = _stricmp(fc::K.mouseLook, "hold") != 0 || down(VK_RBUTTON);
     bool arrows = !fc::P.visible;
     if (!look) mx = my = 0;
+    float mult = down(VK_SHIFT) ? 4.0f : down(VK_MENU) ? 0.25f : 1.0f;
+    if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
+        if (C.fr) C.roll = fc::uprightRoll(C.roll);
+        C.fr = false;
+    }
+    else if (!C.fr) { C.F = level_frame(); C.fr = true; }
+    if (C.fr) {   // FreeRotation: about the camera's own axes; right = towards the right row, roll sign as above
+        C.F.look(mx * S.mouse + (arrows ? (down(VK_RIGHT) - down(VK_LEFT)) * 90.0f * dt : 0),
+                 (fc::K.invertY ? my : -my) * S.mouse + (arrows ? (down(VK_UP) - down(VK_DOWN)) * 60.0f * dt : 0),
+                 (down('E') - down('Q')) * fc::K.rollSpeed * mult * dt);
+        level_from_frame();
+        mx = my = 0;
+        arrows = false;
+    }
     C.yaw += C.yawSign * (mx * S.mouse + (arrows ? (down(VK_RIGHT) - down(VK_LEFT)) * 90.0f * dt : 0));
     C.pitch += (fc::K.invertY ? my : -my) * S.mouse + (arrows ? (down(VK_UP) - down(VK_DOWN)) * 60.0f * dt : 0);
     if (C.pitch > 89) C.pitch = 89;
     if (C.pitch < -89) C.pitch = -89;
     if (C.yaw > 180) C.yaw -= 360;
     if (C.yaw < -180) C.yaw += 360;
-    float mult = down(VK_SHIFT) ? 4.0f : down(VK_MENU) ? 0.25f : 1.0f;
-    C.roll += (down('E') - down('Q')) * fc::K.rollSpeed * mult * dt;   // E = clockwise
+    if (!C.fr) C.roll += (down('E') - down('Q')) * fc::K.rollSpeed * mult * dt;   // E = clockwise
     if (C.roll > 180) C.roll -= 360;
     if (C.roll < -180) C.roll += 360;
     if (fc::zoomHeld()) {
@@ -304,21 +340,23 @@ static void move(float dt, bool focused) {
         fc::panelRedraw();
     }
     double step = (double)C.speed * mult * dt;
+    int fw = down('W') - down('S'), sd = down('D') - down('A'), ud = down(VK_SPACE) - down(VK_CONTROL);
+    if (C.fr) { C.pos = C.pos + (v3(C.F.f) * fw + v3(C.F.r) * sd + v3(C.F.u) * ud) * step; return; }   // Space / Ctrl: screen up
     V3 f = forward_of(C.yaw, C.pitch);
     V3 side = level_right(f);
-    int fw = down('W') - down('S'), sd = down('D') - down('A'), ud = down(VK_SPACE) - down(VK_CONTROL);
     C.pos = C.pos + (f * fw + side * sd + kUp * ud) * step;
 }
 
 // ---- settings panel (Tab) ----
-enum { R_SPEED, R_FOV, R_ROLL, R_MOUSE, ROWS };
-static const wchar_t* const kRowName[ROWS] = {L"Speed", L"Field of view", L"Roll", L"Mouse"};
-static const wchar_t* const kRowCat[ROWS] = {L"Camera", L"Camera", L"Camera", L"Camera"};
+enum { R_SPEED, R_FOV, R_ROLL, R_FREE, R_MOUSE, ROWS };
+static const wchar_t* const kRowName[ROWS] = {L"Speed", L"Field of view", L"Roll", L"Free rotation", L"Mouse"};
+static const wchar_t* const kRowCat[ROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
 static void row_text(int r, wchar_t* v, int n) {
     switch (r) {
     case R_SPEED: swprintf(v, n, L"%.2f m/s", C.speed); break;
     case R_FOV: swprintf(v, n, L"%.1f\u00B0", C.fovSet ? C.fov : C.fovGame); break;
     case R_ROLL: swprintf(v, n, L"%.1f\u00B0", C.roll); break;
+    case R_FREE: swprintf(v, n, L"%ls", fc::K.freeRotation ? L"On" : L"Off"); break;
     case R_MOUSE: swprintf(v, n, L"%.3f\u00B0", S.mouse); break;
     }
 }
@@ -327,7 +365,8 @@ static void row_change(int r, int dir, bool big) {
     switch (r) {
     case R_SPEED: C.speed *= powf(fc::K.wheelStep, (float)(dir * k)); break;
     case R_FOV: C.fov = fmaxf(1, fminf(179, (C.fovSet ? C.fov : C.fovGame) + dir * k)); C.fovSet = true; break;
-    case R_ROLL: C.roll += dir * k; break;
+    case R_ROLL: if (C.fr) { C.F.look(0, 0, dir * k); level_from_frame(); } else C.roll += dir * k; break;
+    case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; break;
     case R_MOUSE: S.mouse *= powf(1.1f, (float)(dir * k)); break;
     }
 }
@@ -335,7 +374,8 @@ static void row_reset(int r) {
     switch (r) {
     case R_SPEED: C.speed = S.speed; break;
     case R_FOV: C.fov = C.fovGame; C.fovSet = false; break;
-    case R_ROLL: C.roll = 0; break;
+    case R_ROLL: C.roll = 0; C.fr = false; break;   // free: the frame is built again with no roll
+    case R_FREE: fc::readSharedNow(&fc::K.freeRotation); break;
     case R_MOUSE: fc::readSettingNow(kSettings[1]); break;
     }
 }
@@ -438,7 +478,7 @@ static void after_controller() {
         float dt = frame_dt();
         if (focused) {
             fc::panelPoll(dt);
-            if (!fc::P.visible && g_resetKey('R', true)) { C.roll = 0; C.fov = C.fovGame; C.fovSet = false; logf("roll and zoom reset"); }
+            if (!fc::P.visible && g_resetKey('R', true)) { C.roll = 0; C.fr = false; C.fov = C.fovGame; C.fovSet = false; logf("roll and zoom reset"); }
             if (g_hudKey(fc::K.hud, true)) { C.hideUi = !C.hideUi; logf("game UI %s", C.hideUi ? "hidden" : "shown"); }
         }
         move(dt, focused);

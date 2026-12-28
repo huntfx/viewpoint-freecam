@@ -23,6 +23,10 @@
 //    the fly camera's look reads axes 0x0A / 0x0B.
 //  - The game draws with Vulkan, so the Tab panel goes into its frames through fc_overlay_vk.h's layer (set up in
 //    DllMain, before the game makes its Vulkan instance).
+//  - FreeRotation (shared setting; this game's default 1, as before): 0 = level turning about the planet's up at the
+//    camera (normalize(camera - planet centre)) while the camera is inside a planet's atmosphere: the nearest planet in
+//    the game's planet table (PLANETS_PATTERN) with distance from its centre < radius + AtmosphereHeight. Elsewhere
+//    (space) turning stays free.
 // Settings: %APPDATA%\viewpoint-freecam\settings.ini + NoMansSky.ini; log: %LOCALAPPDATA%\viewpoint-freecam\logs\NoMansSky.log
 // (common/viewpoint-freecam/fc_settings.h, fc_log.h).
 #include <windows.h>
@@ -42,7 +46,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void flycam_update_thunk();
 
-static const int BUILD = 16;
+static const int BUILD = 18;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -54,6 +58,13 @@ static const char STATE_PATTERN[] = "83 3D ?? ?? ?? ?? 05 66 44 0F 6F 2D";
 // settings at app+0x307C68, field +0x6D68). The settings save clears it before writing, so it never reaches the save.
 static const char HUD_PATTERN[] = "80 78 4C 00 75 0F 48 8B 05 ?? ?? ?? ?? 0F B6 80 ?? ?? ?? ?? C3";
 // expected start of manager vtable +0xE8 (apply debug camera mode); the disp32 after it is the mode offset
+// The game's planet table: an object passed as `this` to a position query (lea rcx,[table] in two copies of the same
+// code, both the same address: exe+0x724A030 in the 2026-12-21 exe). From +0x10, 0x30-byte slots per planet of the
+// current system: centre (3 floats, the same coordinates as the camera's absolute position), +0x10 radius. Unused
+// slots have radius 0. Live reads 2026-12-24: 6 planets; the one the player stood on had radius 130,048 with the
+// player 130,050..130,280 from its centre; the other five read 98,304 (real or a placeholder until loaded: unchecked).
+static const char PLANETS_PATTERN[] = "4C 8D 44 24 20 41 B9 03 00 00 00 48 8D 54 24 40 48 8D 0D ?? ?? ?? ?? 0F 10 88 C0 03 00 00";
+const int PLANET_SLOTS = 16, PLANET_STRIDE = 0x30;
 static const u8 APPLY_START[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x44, 0x8B, 0x81};
 // at apply+0x99: mov rcx,[inputManager]
 static const int APPLY_INPUT_AT = 0x99;
@@ -73,6 +84,7 @@ static float kAtSign = -1.0f;
 
 static u8* g_base;
 static void** g_mgrGlobal;
+static u8* g_planets;   // PLANETS_PATTERN
 static volatile int* g_appState;
 static void** g_inputGlobal;
 static void** g_appGlobal;   // application object pointer (HUD_PATTERN)
@@ -87,15 +99,20 @@ static FlyUpdateFn g_origFlyUpdate;
 static struct {
     float speed = 50.0f;   // metres a second
     float mouse = 5.0f;    // degrees per mouse step (the game's axis units)
+    float atmosphere = 1276.0f;   // height above a planet's radius where level turning stops (game: AtmosphereEndHeight)
 } S;
 static fc::Setting kSettings[] = {
     {"Camera", "Speed", fc::ST_FLOAT, &S.speed, 0, "Flying speed at the start, in metres per second. The mouse wheel changes it."},
     {"Camera", "MouseSensitivity", fc::ST_FLOAT, &S.mouse, 0, "Mouse look: degrees per mouse step (as the game reads the mouse)."},
+    {"Camera", "AtmosphereHeight", fc::ST_FLOAT, &S.atmosphere, 0,
+     "With FreeRotation=0: turning stays level (about the planet's up) up to this height above a planet's surface\n"
+     "radius, and is free above it (space). 1276 = the game's own top of the atmosphere on normal planets\n"
+     "(AtmosphereEndHeight; gas giants: 2476)."},
 };
 static const int kSettingCount = sizeof kSettings / sizeof *kSettings;
 static decltype(S) g_iniS;   // as read from the ini (the panel's R puts these back)
 
-static u8* find_pattern(u8* start, size_t size, const char* pat) {
+static u8* find_pattern(u8* start, size_t size, const char* pat, bool first = false) {
     int bytes[128], n = 0;
     for (const char* p = pat; *p;) {
         while (*p == ' ') p++;
@@ -108,6 +125,7 @@ static u8* find_pattern(u8* start, size_t size, const char* pat) {
         int k = 0;
         while (k < n && (bytes[k] < 0 || start[i + k] == bytes[k])) k++;
         if (k == n) {
+            if (first) return start + i;
             if (hit) return (u8*)1;  // not unique
             hit = start + i;
         }
@@ -116,6 +134,21 @@ static u8* find_pattern(u8* start, size_t size, const char* pat) {
 }
 
 static u8* rip_target(u8* insn, int dispOff, int len) { return insn + len + *(int*)(insn + dispOff); }
+
+// The planet table from PLANETS_PATTERN: the pattern is in two copies of the same code, so every hit must give the
+// same address.
+static u8* find_planets(u8* t, size_t n) {
+    u8* table = nullptr;
+    for (size_t at = 0; at < n;) {
+        u8* hit = find_pattern(t + at, n - at, PLANETS_PATTERN, true);
+        if (!hit) break;
+        u8* tgt = rip_target(hit + 16, 3, 7);
+        if (table && tgt != table) return nullptr;
+        table = tgt;
+        at = (size_t)(hit - t) + 1;
+    }
+    return table;
+}
 
 static bool find_code() {
     g_base = (u8*)GetModuleHandleW(nullptr);
@@ -136,6 +169,9 @@ static bool find_code() {
         } else {
             logf("HUD setting not found: the HUD stays on");
         }
+        g_planets = find_planets(t, n);
+        if (g_planets) logf("planet table exe+0x%llx", (u64)(g_planets - g_base));
+        else logf("planet table not found: FreeRotation=0 stays free");
         if (!a || a == (u8*)1) return false;
         g_mgrGlobal = (void**)rip_target(a + 7, 3, 7);
         if (b && b != (u8*)1) g_appState = (volatile int*)rip_target(b, 2, 7);
@@ -181,6 +217,12 @@ static struct {
     // The view's own directions (forward = kAtSign * at row, right row, up row = at x right). Mouse / arrows / Q / E
     // turn them about the camera's own axes (six degrees of freedom: no fixed "up", as in a spaceship).
     V3 F, R, Up;
+    // FreeRotation=0 (level): view direction + roll (degrees, up towards right, E = +) against the planet's up W,
+    // which follows the camera; F / R / Up are built from them each update.
+    bool lvl;
+    V3 fwdL, Wprev;
+    double roll;
+    int planet;         // slot in the planet table whose atmosphere the camera is in; -1 = none (free); -2 = not yet known
     float speed;
     float fov;          // degrees; only written once Z / X or the panel changes it
     bool fovSet;
@@ -261,8 +303,9 @@ static void log_floats(const char* name, const u8* p, int bytes) {
 // On foot the game camera is level, so the planet's up is one of them; two F9 presses at different places on a
 // planet show which offset keeps matching.
 const u64 APP_TO_MGR = 0x92CE40, APP_SIZE = 0x986A30;
-// The planet's up at the player: the same unit vector is kept in ~17 places in the application object (F9 scan,
-// 2026-12-24, on foot); this is one of them (16-byte aligned).
+// The planet's up at the player (F9 searches only): the same unit vector is kept in ~17 places in the application
+// object (F9 scan, 2026-12-24, on foot); this is one of them (16-byte aligned). Build 17's level mode used it with a
+// planet centre copy at app+0x57AAE0, which stayed on the first planet; build 18 reads the planet table instead.
 const u64 APP_PLANET_UP = 0x57A820;
 static int scan_up(u8* app, V3 right, V3 up, u32* offs, float (*vals)[3], int maxN) {
     int n = 0;
@@ -309,6 +352,7 @@ static int scan_centre(u8* app, V3 P, V3 U, u32* offs, double (*vals)[4], int ma
     return n;
 }
 
+static void log_planets();
 static void dump(u8* m) {
     logf("---- F9 dump: mode %d, detached %d, our camera %d, game fly camera %d, active cameras 0x%08x",
          *(int*)(m + g_offMode), m[OFF_DETACHED], C.on, C.gameFly, *(u32*)(m + OFF_ACTIVE_BITS));
@@ -329,6 +373,8 @@ static void dump(u8* m) {
     int n = scan_up(m - APP_TO_MGR, right, up, offs, vals, 400);
     bool fault = n < 0;
     if (fault) n = -1 - n;
+    logf("planet table (exe+0x%llx):", g_planets ? (u64)(g_planets - g_base) : 0);
+    log_planets();
     logf("planet-up search: game camera right %.4f %.4f %.4f, up %.4f %.4f %.4f; %d unit vectors at right angles to right%s",
          right.x, right.y, right.z, up.x, up.y, up.z, n, fault ? " (stopped at an unreadable address)" : "");
     for (int i = 0; i < n; i++)
@@ -405,11 +451,85 @@ static void tidy() {
     C.Up = cross(norm(C.F * kAtSign), C.R);   // up row = at x right, as in the game's own state
 }
 
+// ---- FreeRotation=0: level turning about the planet's up ----
+// The planet whose atmosphere the camera is in: the one in the game's planet table with the lowest height above its
+// radius, if that is below AtmosphereHeight (50 units more to leave the planet it is already on, so the edge doesn't
+// flicker). W = the up at the camera there. Returns the planet's slot, or -1 (space, no table, unreadable).
+// g_nearH / g_nearR / g_nearI: height above the radius, radius and slot of the nearest planet (for the log).
+static double g_nearH, g_nearR;
+static int g_nearI = -1;
+static int planet_up(V3 camPos, V3* W) {
+    g_nearI = -1;
+    if (!g_planets) return -1;
+    __try {
+        int best = -1;
+        double bestH = 0;
+        V3 bestD = {0, 0, 0};
+        for (int i = 0; i < PLANET_SLOTS; i++) {
+            const float* e = (const float*)(g_planets + 0x10 + i * PLANET_STRIDE);
+            double r = e[4];
+            if (!(r > 1000 && r < 1e7)) continue;
+            V3 c = {e[0], e[1], e[2]};
+            if (!(c.x == c.x && c.y == c.y && c.z == c.z)) continue;
+            V3 d = camPos - c;
+            double h = sqrt(dot(d, d)) - r;
+            if (g_nearI < 0 || h < g_nearH) { g_nearI = i; g_nearH = h; g_nearR = r; }
+            if (h < S.atmosphere + (i == C.planet ? 50 : 0) && (best < 0 || h < bestH)) { best = i; bestH = h; bestD = d; }
+        }
+        if (best < 0 || dot(bestD, bestD) < 1) return -1;
+        *W = norm(bestD);
+        return best;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+static void log_planets() {
+    if (!g_planets) { logf("planet table: not found"); return; }
+    __try {
+        for (int i = 0; i < PLANET_SLOTS; i++) {
+            const float* e = (const float*)(g_planets + 0x10 + i * PLANET_STRIDE);
+            if (!(e[4] > 0)) continue;
+            V3 d = C.pos - V3{e[0], e[1], e[2]};
+            logf("  planet %d: centre %.0f %.0f %.0f, radius %.1f, +0x0C %.3f, +0x14 %.3f; camera height %.1f", i,
+                 e[0], e[1], e[2], e[4], e[3], e[5], sqrt(dot(d, d)) - e[4]);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        logf("  planet table unreadable");
+    }
+}
+static V3 lvl_up(V3 f, V3 W) { return norm(W - f * dot(f, W)); }
+static V3 lvl_right(V3 f, V3 un) { return norm(cross(un, f * kAtSign)); }   // up row = at x right, so right = up x at
+// v turned by the rotation that takes unit A to unit B (about A x B).
+static V3 rotate_between(V3 v, V3 A, V3 B) {
+    V3 k = cross(A, B);
+    double s = sqrt(dot(k, k)), c = dot(A, B);
+    if (s < 1e-12) return v;
+    k = k * (1.0 / s);
+    return v * c + cross(k, v) * s + k * (dot(k, v) * (1 - c));
+}
+// Level state from the current view (F / R / Up); within 1 degree of straight up / down, tipped back to 89 degrees.
+static void lvl_enter(V3 W) {
+    V3 f = C.F;
+    double fw = dot(f, W);
+    if (fabs(fw) > cos(1.0 * kRad)) {
+        double sg = fw > 0 ? 1 : -1;
+        V3 h = norm((C.Up - W * dot(C.Up, W)) * -sg);   // looking up, the top of the screen points back
+        f = norm(h * cos(89 * kRad) + W * (sg * sin(89 * kRad)));
+        C.roll = 0;
+    } else {
+        V3 un = lvl_up(f, W), rn = lvl_right(f, un);
+        C.roll = atan2(dot(C.Up, rn), dot(C.Up, un)) / kRad;
+    }
+    C.fwdL = f;
+}
+
 static void init_from_state(u8* m, u8* st) {
     V3 r0 = v3((float*)st), r1 = norm(v3((float*)(st + 0x10))), at = v3((float*)(st + 0x20));
     C.F = at * kAtSign;
     C.R = r0;
     tidy();
+    C.lvl = false;
+    C.planet = -2;
     double match = dot(C.Up, r1);   // should be 1: the start view is the game's
     for (int r = 0; r < 4; r++) C.w[r] = ((float*)(st + 0x10 * r))[3];
     C.pos = v3((float*)(st + 0x30)) + v3((float*)(st + 0x40));
@@ -422,6 +542,7 @@ static void init_from_state(u8* m, u8* st) {
          "up %.4f %.4f %.4f (up row match %.6f), state fov %.4f, speed %.2f",
          C.pos.x, C.pos.y, C.pos.z, ((float*)(st + 0x40))[0], ((float*)(st + 0x40))[1], ((float*)(st + 0x40))[2],
          o[0], o[1], o[2], C.F.x, C.F.y, C.F.z, C.Up.x, C.Up.y, C.Up.z, match, C.fov, C.speed);
+    log_planets();
 }
 
 static void write_state(u8* m, u8* st) {
@@ -491,16 +612,54 @@ static void own_update(u8* m, u8* st) {
         double pitch = my * S.mouse * (fc::K.invertY ? -1 : 1) + ay * 60.0f * dt;
         float rmult = down(VK_SHIFT) ? 2.0f : down(VK_MENU) ? 0.25f : 1.0f;
         double roll = (down('Q') - down('E')) * fc::K.rollSpeed * rmult * dt;   // E = clockwise
-        if (yaw) turn(C.F, C.R, yaw);        // forward towards right
-        if (pitch) turn(C.F, C.Up, pitch);   // forward towards up
-        if (roll) turn(C.R, C.Up, roll);     // right towards up (Q)
-        tidy();
-
         float mult = down(VK_SHIFT) ? 4.0f : down(VK_MENU) ? 0.25f : 1.0f;
         double step = (double)C.speed * mult * dt;
-        // W / S along the view, A / D along the right row, Space / Ctrl along the up row (top of the screen).
         int fw = down('W') - down('S'), sd = down('D') - down('A'), ud = down(VK_SPACE) - down(VK_CONTROL);
-        C.pos = C.pos + (C.F * fw + C.R * sd + C.Up * ud) * step;
+        V3 W;
+        int src = fc::K.freeRotation ? -1 : planet_up(C.pos, &W);
+        if (!fc::K.freeRotation && src != C.planet) {
+            if (src >= 0) logf("level turning: in planet %d's atmosphere (height %.0f above its radius %.0f)", src, g_nearH, g_nearR);
+            else if (g_nearI >= 0) logf("level turning: outside every atmosphere, turning stays free (nearest: planet %d, height %.0f above its radius %.0f)", g_nearI, g_nearH, g_nearR);
+            else logf("level turning: no planet table: turning stays free");
+        }
+        if (src >= 0) {
+            // FreeRotation=0: about the planet's up, as Dying Light does about world up. The level view follows W as
+            // the camera moves round the planet (turned by W's own change).
+            if (!C.lvl || src != C.planet) lvl_enter(W);
+            else C.fwdL = norm(rotate_between(C.fwdL, C.Wprev, W));
+            C.lvl = true;
+            C.Wprev = W;
+            V3 f = C.fwdL;
+            if (yaw) {   // turn about W: horizontal part towards the level right
+                V3 vert = W * dot(f, W), h = f - vert;
+                double hl = sqrt(dot(h, h));
+                if (hl > 1e-6) f = norm(vert + h * cos(yaw * kRad) + lvl_right(f, lvl_up(f, W)) * (hl * sin(yaw * kRad)));
+            }
+            if (pitch) {   // towards the level up; kept 1 degree away from straight up / down
+                V3 nf = norm(f * cos(pitch * kRad) + lvl_up(f, W) * sin(pitch * kRad));
+                if (fabs(dot(nf, W)) < cos(1.0 * kRad)) f = nf;
+            }
+            C.roll -= roll;   // E = + (up towards right)
+            if (C.roll > 180) C.roll -= 360;
+            if (C.roll < -180) C.roll += 360;
+            C.fwdL = f;
+            V3 un = lvl_up(f, W), rn = lvl_right(f, un);
+            double cr = cos(C.roll * kRad), sr = sin(C.roll * kRad);
+            C.F = f;
+            C.Up = un * cr + rn * sr;
+            C.R = rn * cr - un * sr;
+            // W / S along the view, A / D along the level right, Space / Ctrl along the planet's up.
+            C.pos = C.pos + (f * fw + rn * sd + W * ud) * step;
+        } else {
+            C.lvl = false;
+            if (yaw) turn(C.F, C.R, yaw);        // forward towards right
+            if (pitch) turn(C.F, C.Up, pitch);   // forward towards up
+            if (roll) turn(C.R, C.Up, roll);     // right towards up (Q)
+            tidy();
+            // W / S along the view, A / D along the right row, Space / Ctrl along the up row (top of the screen).
+            C.pos = C.pos + (C.F * fw + C.R * sd + C.Up * ud) * step;
+        }
+        if (!fc::K.freeRotation) C.planet = src;
 
         if (fc::zoomHeld()) {
             if (!C.fovSet && !(C.fov > 1 && C.fov < 179)) C.fov = 75.0f;  // not a degree value: start from 75
@@ -524,9 +683,9 @@ static void fly_update(void* fly, float dt, u8* state) {
 // ---- settings panel (Tab while the camera is on; common/viewpoint-freecam/fc_panel.h) ----
 // No Man's Sky draws with Vulkan, so the shared code shows the panel as its own window over the game (windowed /
 // borderless only). Keys are polled; the window procedure keeps Tab and the arrows from the game.
-enum { R_SPEED, R_SENS, R_FOV, R_HUD, NROWS };
-static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Field of view", L"Hide HUD"};
-static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Lens", L"Screen"};
+enum { R_SPEED, R_SENS, R_FREE, R_FOV, R_HUD, NROWS };
+static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Free rotation", L"Field of view", L"Hide HUD"};
+static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Lens", L"Screen"};
 static bool rowIsGame(int i) { return i == R_FOV && !C.fovSet; }
 static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
@@ -534,6 +693,7 @@ static void rowText(int i, wchar_t* v, int n) {
     case R_SENS: swprintf(v, n, L"%.3g", S.mouse); break;
     case R_FOV: swprintf(v, n, L"%.0f\u00b0", C.fovSet ? C.fov : C.gameFov); break;
     case R_HUD: wcscpy_s(v, n, C.hudOurs ? L"On" : L"Off"); break;
+    case R_FREE: wcscpy_s(v, n, fc::K.freeRotation ? L"On" : (C.planet == -1 ? L"Off (free in space)" : L"Off")); break;
     }
 }
 static void hud_hide();
@@ -552,6 +712,7 @@ static void rowChange(int i, int dir, bool big) {
         break;
     }
     case R_HUD: if (C.hudOurs) hud_restore(); else hud_hide(); break;
+    case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; C.planet = -2; break;
     }
 }
 static void rowReset(int i) {
@@ -560,6 +721,7 @@ static void rowReset(int i) {
     case R_SENS: S.mouse = g_iniS.mouse; break;
     case R_FOV: if (C.fovSet) { C.fovSet = false; C.fovRestore = true; } break;
     case R_HUD: if (fc::K.hideHud) hud_hide(); else hud_restore(); break;
+    case R_FREE: fc::readSharedNow(&fc::K.freeRotation); C.planet = -2; break;
     }
 }
 static void panelInit() {
@@ -675,6 +837,7 @@ extern "C" void flycam_on_frame(void* mgr) {
 
 // ---- setup thread ----
 static DWORD WINAPI worker(void*) {
+    fc::gameDefault(&fc::K.freeRotation, "1");   // this camera has always turned about its own axes
     fc::loadSettings("NoMansSky", kSettings, kSettingCount);
     g_iniS = S;
     panelInit();

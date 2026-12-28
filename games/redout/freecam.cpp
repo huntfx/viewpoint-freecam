@@ -399,6 +399,9 @@ static struct {
     void* restoreTarget;  // what the game wants as view target (given back at switch-off)
     u64 restoreStyle;
     float x, y, z, pitch, yaw, fov, startFov;
+    bool fr;              // FreeRotation: the view's directions are F (pitch / yaw / P.roll written from it each frame)
+    fc::Frame F;
+    float frP, frY, frR;  // the rotator last taken from F (anything else changed it: F is built again from it)
     float gameLockedFov;  // the game's LockedFOV (0 = none), given back at switch-off
     float speed, mouse;
     LARGE_INTEGER last;
@@ -732,7 +735,7 @@ const int OFF_POV_PP = 0x40;
 const int OFF_PP_SENSORWIDTH = 0x480, OFF_PP_MINFSTOP = 0x30C;  // DepthOfFieldSensorWidth (bit 0x16/0x80), MinFstop
 const int PP_BITS = 0x20;  // bOverride_ bits: bytes 0..0x1F (0x20: one other bit, 0x21.. BloomMethod, AutoExposureMethod)
 
-enum RowKind { K_FOV, K_ROLL, K_DOF, K_PP, K_VEC, K_APERTURE, K_SENSOR, K_AF, K_KL, K_KLI, K_MB, K_MBS };
+enum RowKind { K_FOV, K_ROLL, K_FREE, K_DOF, K_PP, K_VEC, K_APERTURE, K_SENSOR, K_AF, K_KL, K_KLI, K_MB, K_MBS };
 struct Row {
     const wchar_t* cat;
     const wchar_t* name;
@@ -745,9 +748,10 @@ struct Row {
     bool mul;
 };
 static const float APERTURES[] = {0.5f, 0.7f, 0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.4f, 1.6f, 1.8f, 2.0f, 2.2f, 2.5f, 2.8f, 4.0f, 5.6f, 8.0f, 11.0f, 16.0f, 22.0f, 32.0f, 45.0f, 64.0f};
-static const Row ROWS[] = {
+static constexpr Row ROWS[] = {
     {L"Lens", L"Field of view", K_FOV, 0, 0, 0, 1, 179, 1, 90, L"%.0f\u00b0"},
     {L"Lens", L"Roll", K_ROLL, 0, 0, 0, -180, 180, 1, 0, L"%.0f\u00b0"},
+    {L"Lens", L"Free rotation", K_FREE, 0, 0, 0, 0, 1, 1, 0, nullptr},
     {L"Depth of field", L"Depth of field", K_DOF, 0x484, 0x16, 0x08, 0, 1, 1, 0, nullptr},
     // build 7: autofocus = focal distance follows the camera's distance to the ship (not in photo mode)
     {L"Depth of field", L"Focus on ship", K_AF, 0, 0, 0, 0, 1, 1, 0, nullptr},
@@ -774,8 +778,11 @@ static const Row ROWS[] = {
     {L"Motion blur", L"Motion blur", K_MB, 0, 0, 0, 0, 1, 1, 0, nullptr},
     {L"Motion blur", L"Shutter speed", K_MBS, 0, 0, 0, 0, 100, 0.05f, 1, L"%.2f"},
 };
-const int R_DOF = 2, R_AF = 3, R_FD = 4, R_AP = 5, R_SW = 6, R_KL = 18, R_KLI = 19, R_MB = 20, R_MBS = 21;
+const int R_DOF = 3, R_AF = 4, R_FD = 5, R_AP = 6, R_SW = 7, R_KL = 19, R_KLI = 20, R_MB = 21, R_MBS = 22;
 const int NROWS = sizeof ROWS / sizeof ROWS[0];
+static_assert(ROWS[2].kind == K_FREE && ROWS[R_DOF].kind == K_DOF && ROWS[R_AF].kind == K_AF && ROWS[R_AP].kind == K_APERTURE &&
+              ROWS[R_SW].kind == K_SENSOR && ROWS[R_KL].kind == K_KL && ROWS[R_KLI].kind == K_KLI && ROWS[R_MB].kind == K_MB &&
+              ROWS[R_MBS].kind == K_MBS, "row indices");
 
 static struct {
     bool set[NROWS];       // changed here (kept across F5 off / on; Shift+R clears all)
@@ -886,6 +893,7 @@ static float base_value(int i) {
     const Row& r = ROWS[i];
     if (r.kind == K_FOV) return C.fov;
     if (r.kind == K_ROLL) return P.roll;
+    if (r.kind == K_FREE) return fc::K.freeRotation ? 1.0f : 0.0f;
     if (is_fx_row(i)) return r.def;
     if (r.kind == K_SENSOR && P.set[R_DOF] && P.val[R_DOF] != 0) return r.def;  // our depth of field: engine default
     if (r.kind == K_DOF) return ((C.keepPP && snap_bit(i) && P.snapF[i][0] > 0) || (SC.touched[i] && SC.val[i][0] > 0)) ? 1.0f : 0.0f;
@@ -895,7 +903,7 @@ static float base_value(int i) {
 }
 static float row_value(int i) {
     if (i == R_FD && af_on()) return AF.dist;
-    return (ROWS[i].kind == K_FOV || ROWS[i].kind == K_ROLL || !P.set[i]) ? base_value(i) : P.val[i]; }
+    return (ROWS[i].kind == K_FOV || ROWS[i].kind == K_ROLL || ROWS[i].kind == K_FREE || !P.set[i]) ? base_value(i) : P.val[i]; }
 static bool row_active(int i) {  // drawn bright: changed here, or inherited
     const Row& r = ROWS[i];
     if (r.kind == K_AF || (i == R_FD && af_on())) return af_on() || P.set[i];
@@ -904,7 +912,7 @@ static bool row_active(int i) {  // drawn bright: changed here, or inherited
         int sw = (r.kind == K_KLI) ? R_KL : (r.kind == K_MBS) ? R_MB : i;
         return FX.avail && P.set[sw] && P.val[sw] != 0;
     }
-    return r.kind == K_FOV || r.kind == K_ROLL || P.set[i] || (C.keepPP && snap_bit(i));
+    return r.kind == K_FOV || r.kind == K_ROLL || r.kind == K_FREE || P.set[i] || (C.keepPP && snap_bit(i));
 }
 
 // Is `obj` one of photo mode's own blendables (its filter / kinetic lines)? Only those are inherited (build 11):
@@ -1142,7 +1150,7 @@ static void row_change(int dir, bool big) {
     float v = row_value(i);
     int n = big ? 5 : 1;
     switch (r.kind) {
-    case K_DOF: case K_AF: case K_KL: case K_MB: v = v ? 0.0f : 1.0f; break;
+    case K_DOF: case K_AF: case K_KL: case K_MB: case K_FREE: v = v ? 0.0f : 1.0f; break;
     case K_APERTURE: {
         int k = 0, cnt = (int)(sizeof APERTURES / sizeof APERTURES[0]);
         for (int j = 0; j < cnt; j++) if (fabsf(APERTURES[j] - v) < fabsf(APERTURES[k] - v)) k = j;
@@ -1158,6 +1166,7 @@ static void row_change(int dir, bool big) {
     }
     if (r.kind == K_FOV) C.fov = v;
     else if (r.kind == K_ROLL) P.roll = v;
+    else if (r.kind == K_FREE) { fc::K.freeRotation = v != 0; logf("free rotation %s", v != 0 ? "on" : "off"); }
     else { P.val[i] = v; P.set[i] = true; }
     // changing the distance or aperture of a depth of field that's off switches it on (as in photo mode)
     if ((i == R_FD || i == R_AP || i == R_SW) && row_value(R_DOF) == 0) { P.val[R_DOF] = 1; P.set[R_DOF] = true; }
@@ -1172,6 +1181,7 @@ static void row_change(int dir, bool big) {
 static void row_reset(int i) {
     if (ROWS[i].kind == K_FOV) C.fov = C.startFov;
     else if (ROWS[i].kind == K_ROLL) P.roll = 0;
+    else if (ROWS[i].kind == K_FREE) fc::readSharedNow(&fc::K.freeRotation);
     else P.set[i] = false;
 }
 
@@ -1218,13 +1228,13 @@ static void panel_paint(HDC mem, int w, int h) {
         wchar_t v[48];
         float x = row_value(i);
         RowKind kind = ROWS[i].kind;
-        if (kind == K_DOF || kind == K_AF || kind == K_KL || kind == K_MB) wcscpy(v, x ? L"On" : L"Off");
+        if (kind == K_DOF || kind == K_AF || kind == K_KL || kind == K_MB || kind == K_FREE) wcscpy(v, x ? L"On" : L"Off");
         else swprintf(v, 48, ROWS[i].fmt, x);
         if (kind == K_AF) { if (x && !AF.avail) wcscat(v, L"  (no ship)"); }
         else if (i == R_FD && af_on()) wcscat(v, L"  (auto)");
         else if (is_fx_row(i) && !FX.avail) wcscat(v, L"  (race only)");
         else if (!act && !is_fx_row(i)) wcscat(v, L"  (scene)");
-        else if (P.set[i] && ROWS[i].kind != K_FOV && ROWS[i].kind != K_ROLL) wcscat(v, L" \u2022");
+        else if (P.set[i] && ROWS[i].kind != K_FOV && ROWS[i].kind != K_ROLL && ROWS[i].kind != K_FREE) wcscat(v, L" \u2022");
         if (i == P.sel) { wchar_t w[64]; swprintf(w, 64, L"\u25C2 %s \u25B8", v); wcscpy(v, w); }
         DrawTextW(mem, v, -1, &t, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
         y += lh;
@@ -1504,6 +1514,7 @@ static void freecam_on(bool afterLevelChange = false) {
         pp_snapshot((u8*)cache + OFF_POV_PP, pc);
         scene_update();
         P.roll = 0;
+        C.fr = false;
         if (!afterLevelChange) P.visible = fc::K.panelOnStart != 0;
         if (C.pitch > 180) C.pitch -= 360;
         C.speed = RS.speed;
@@ -1629,39 +1640,60 @@ static void freecam_frame() {
         C.last = now;
         if (dt > 0.1f) dt = 0.1f;
 
+        if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
+            if (C.fr) P.roll = (float)fc::uprightRoll(P.roll);
+            C.fr = false;
+        }
         if (GetForegroundWindow() == g_hwnd) {
             const float rad = 3.14159265f / 180.0f;
-            float cp = cosf(C.pitch * rad), sp = sinf(C.pitch * rad), cy = cosf(C.yaw * rad), sy = sinf(C.yaw * rad);
-            float mult = key(VK_SHIFT) ? 4.0f : key(VK_MENU) ? 0.25f : 1.0f;
-            float step = C.speed * mult * dt;
-            float f = (float)(key('W') - key('S')), r = (float)(key('D') - key('A'));
-            float u = (float)(key(VK_SPACE) - key(VK_CONTROL));
+            float lookR = 0, lookU = 0;   // degrees: right, up
             // Q / E roll (build 10; were down / up). fc::K.rollSpeed, Shift x2, Alt x0.25
-            P.roll += (float)(key('E') - key('Q')) * fc::K.rollSpeed * (key(VK_SHIFT) ? 2.0f : key(VK_MENU) ? 0.25f : 1.0f) * dt;
-            if (P.roll > 180) P.roll -= 360;
-            if (P.roll < -180) P.roll += 360;
-            C.x += (cp * cy * f - sy * r) * step;
-            C.y += (cp * sy * f + cy * r) * step;
-            C.z += (sp * f + u) * step;
+            float roll = (float)(key('E') - key('Q')) * fc::K.rollSpeed * (key(VK_SHIFT) ? 2.0f : key(VK_MENU) ? 0.25f : 1.0f) * dt;
             if (!P.visible) {  // with the panel shown the arrow keys work the panel
-                C.yaw += (float)(key(VK_RIGHT) - key(VK_LEFT)) * 90.0f * dt;
-                C.pitch += (float)(key(VK_UP) - key(VK_DOWN)) * 60.0f * dt;
+                lookR += (float)(key(VK_RIGHT) - key(VK_LEFT)) * 90.0f * dt;
+                lookU += (float)(key(VK_UP) - key(VK_DOWN)) * 60.0f * dt;
             }
             C.fov += (float)(key('X') - key('Z')) * 30.0f * dt;  // Z zoom in, X zoom out (build 11; were Z / C, X reset)
             bool wantLook = C.lookAlways ? !C.lookPaused : key(VK_RBUTTON);
             if (wantLook && !C.looking) start_looking();
             if (!wantLook && C.looking) stop_looking();
             if (C.looking) {
-                C.yaw += C.dx * C.mouse;
-                C.pitch -= (fc::K.invertY ? -C.dy : C.dy) * C.mouse;
+                lookR += C.dx * C.mouse;
+                lookU -= (fc::K.invertY ? -C.dy : C.dy) * C.mouse;
                 SetCursorPos(C.anchor.x, C.anchor.y);
+            }
+            if (fc::K.freeRotation) {   // about the camera's own axes; the rotator is written from the frame
+                if (!C.fr || C.pitch != C.frP || C.yaw != C.frY || P.roll != C.frR) { C.F = fc::ueFrame(C.pitch, C.yaw, P.roll); C.fr = true; }
+                C.F.look(lookR, lookU, roll);
+                double pt, yw, rl;
+                fc::ueRotator(C.F, &pt, &yw, &rl);
+                C.pitch = C.frP = (float)pt; C.yaw = C.frY = (float)yw; P.roll = C.frR = (float)rl;
+            } else {
+                C.yaw += lookR;
+                C.pitch += lookU;
+                P.roll += roll;
+                if (P.roll > 180) P.roll -= 360;
+                if (P.roll < -180) P.roll += 360;
+            }
+            float mult = key(VK_SHIFT) ? 4.0f : key(VK_MENU) ? 0.25f : 1.0f;
+            float step = C.speed * mult * dt;
+            float f = (float)(key('W') - key('S')), r = (float)(key('D') - key('A'));
+            float u = (float)(key(VK_SPACE) - key(VK_CONTROL));
+            if (C.fr) {   // Space / Ctrl along the screen's up
+                fc::D3 d = C.F.f * f + C.F.r * r + C.F.u * u;
+                C.x += (float)d.x * step; C.y += (float)d.y * step; C.z += (float)d.z * step;
+            } else {
+                float cp = cosf(C.pitch * rad), sp = sinf(C.pitch * rad), cy = cosf(C.yaw * rad), sy = sinf(C.yaw * rad);
+                C.x += (cp * cy * f - sy * r) * step;
+                C.y += (cp * sy * f + cy * r) * step;
+                C.z += (sp * f + u) * step;
             }
         } else {
             stop_looking();
         }
         C.dx = C.dy = 0;
-        if (C.pitch > 89) C.pitch = 89;
-        if (C.pitch < -89) C.pitch = -89;
+        if (C.pitch > 89 && !fc::K.freeRotation) C.pitch = 89;
+        if (C.pitch < -89 && !fc::K.freeRotation) C.pitch = -89;
         if (C.yaw > 180) C.yaw -= 360;
         if (C.yaw < -180) C.yaw += 360;
         if (C.fov < 1) C.fov = 1;
@@ -1858,7 +1890,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 22 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 24 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

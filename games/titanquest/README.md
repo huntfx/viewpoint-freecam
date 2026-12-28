@@ -39,7 +39,7 @@ Grey rows: the game's own field of view and near plane.
 - `[Loading]` how areas load and unload while flying.
 - `[Memory]` the memory guard.
 - `[Caves and doors]` what is drawn through doors and cave entrances.
-- Shared settings it ignores: MouseLook, RollSpeed (no roll), KeepOnLevelChange, HideHud, HideMenus, KeepLook.
+- Shared settings it ignores: MouseLook, RollSpeed and FreeRotation (the game's free-fly mode takes only yaw / pitch), KeepOnLevelChange, HideHud, HideMenus, KeepLook.
 
 ## Limits
 - The game is 32-bit and runs out of address space if too much of the world is loaded. The memory guard stops new areas loading near that point, so distant areas can wait a while.

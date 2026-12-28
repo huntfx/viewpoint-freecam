@@ -21,14 +21,14 @@ F5 does nothing while the game's own menu has it paused.
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Speed, Field of view, Roll, Mouse |
+| Camera | Speed, Field of view, Roll, Free rotation, Mouse |
 
 Grey row: the game's field of view when the camera went on, unchanged.
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\DyingLight.ini`:
 - `[Camera]` Speed 10 (metres a second), MouseSensitivity 0.1 (° a mouse count).
-- Shared settings used: the keys, PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, InvertY, RollSpeed, HideHud (1 = the HUD is hidden when the camera goes on), PauseOnOpen. Not used: KeepOnLevelChange (the camera goes off on a level change), HideMenus (menus go with the HUD), KeepLook.
+- Shared settings used: the keys, PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, InvertY, RollSpeed, FreeRotation, HideHud (1 = the HUD is hidden when the camera goes on), PauseOnOpen. Not used: KeepOnLevelChange (the camera goes off on a level change), HideMenus (menus go with the HUD), KeepLook.
 
 ## Limits
 - Only the current area is loaded.

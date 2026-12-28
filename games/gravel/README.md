@@ -16,7 +16,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Speed, Field of view, Roll, Mouse |
+| Camera | Speed, Field of view, Roll, Free rotation, Mouse |
 | Depth of field | On / off, Focal distance, Aperture |
 | Picture | Exposure, Contrast, Saturation, Temperature, Tint |
 | Effects | Bloom, Vignette, Chromatic aberration, Grain |

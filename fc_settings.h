@@ -235,6 +235,7 @@ struct SharedSettings {
     char mouseLook[16] = "always";
     int invertY = 0;
     float rollSpeed = 45.0f;   // Q / E, degrees a second (E = clockwise)
+    int freeRotation = 0;      // 1 = turns about the camera's own axes (no fixed up)
     int keepOnLevelChange = 1, pauseOnOpen = 1, hideHud = 1, hideMenus = 1, keepLook = 1;
 };
 inline SharedSettings K;
@@ -242,7 +243,7 @@ inline Setting kShared[] = {
     {"Keys", "Open", ST_KEY, &K.open, 0, "Camera on / off."},
     {"Keys", "Exit", ST_KEY, &K.exit, 0, "Camera off."},
     {"Keys", "Panel", ST_KEY, &K.panel, 0, "Settings panel on / off while the camera is on."},
-    {"Keys", "Pause", ST_KEY, &K.pause, 0, "Game paused / running (Redout, Gravel, From Dust, Titan Quest)."},
+    {"Keys", "Pause", ST_KEY, &K.pause, 0, "Game paused / running (Redout, Gravel, From Dust, Dying Light, Titan Quest)."},
     {"Keys", "Hud", ST_KEY, &K.hud, 0, "Game menus / race HUD shown / hidden while the camera is on (Redout, Gravel, From Dust)."},
     {"Camera", "PanelOnStart", ST_INT, &K.panelOnStart, 0, "1 = the settings panel shows when the camera goes on."},
     {"Camera", "PanelInFrame", ST_INT, &K.panelInFrame, 0, "1 = the settings panel is drawn into the game's picture, so it also shows in exclusive fullscreen\n(Direct3D 11 games; others use 0 anyway); 0 = its own window over the game (windowed / borderless only)."},
@@ -250,6 +251,7 @@ inline Setting kShared[] = {
     {"Camera", "MouseLook", ST_STR, K.mouseLook, sizeof K.mouseLook, "always = the mouse looks around without a button (Redout: right click pauses it); hold = only while the\nright button is held (Redout, Gravel)."},
     {"Camera", "InvertY", ST_INT, &K.invertY, 0, "1 = mouse up / down flipped (mouse forward looks down)."},
     {"Camera", "RollSpeed", ST_FLOAT, &K.rollSpeed, 0, "Q / E roll: degrees a second while held, before Shift / Alt (not Titan Quest: its camera can't roll)."},
+    {"Camera", "FreeRotation", ST_INT, &K.freeRotation, 0, "1 = turns about the camera's own axes, as in a spaceship: no limit looking up / down, mouse up always\nlooks towards the top of the screen, Q / E rolls about the view, Space / Ctrl move along the screen's up.\n0 = turns about the world's up (No Man's Sky: the planet's), with Q / E tilting the picture (not Titan Quest: its\ncamera can't roll; No Man's Sky's own default is 1)."},
     {"Camera", "KeepOnLevelChange", ST_INT, &K.keepOnLevelChange, 0, "1 = after a level change (e.g. race start) the camera switches on again in the new level (Redout, Gravel)."},
     {"Camera", "PauseOnOpen", ST_INT, &K.pauseOnOpen, 0, "1 = the game pauses while the camera is on (unless it was paused already) (Redout, Gravel, Dying Light, From Dust, Titan Quest)."},
     {"Camera", "HideHud", ST_INT, &K.hideHud, 0, "1 = the engine HUD is hidden while the camera is on (Redout, Gravel)."},
@@ -268,6 +270,22 @@ inline const char kSharedHeader[] =
     "; code (0x74).";
 
 inline char g_game[48];   // this game's settings / log name, e.g. "TitanQuest"
+
+// A game's own default for a shared setting (e.g. No Man's Sky's FreeRotation=1): call before loadSettings. Its
+// commented default goes into the game's file; lookup: game file > settings.ini > this > the built-in default.
+struct GameDefault { const void* var; char text[40]; };
+inline GameDefault g_gameDefaults[8];
+inline int g_gameDefaultN;
+inline void gameDefault(const void* var, const char* text) {
+    if (g_gameDefaultN >= 8) return;
+    g_gameDefaults[g_gameDefaultN].var = var;
+    snprintf(g_gameDefaults[g_gameDefaultN].text, sizeof g_gameDefaults[0].text, "%s", text);
+    g_gameDefaultN++;
+}
+inline const char* gameDefaultFor(const void* var) {
+    for (int i = 0; i < g_gameDefaultN; i++) if (g_gameDefaults[i].var == var) return g_gameDefaults[i].text;
+    return nullptr;
+}
 
 inline void settingsPaths(wchar_t* shared, wchar_t* game) {
     swprintf(shared, MAX_PATH, L"%s\\settings.ini", g_settingsDir);
@@ -310,9 +328,12 @@ inline void loadSettings(const char* game, Setting* own, int nOwn) {
     for (int i = 0; i < kSharedCount; i++) {
         Setting& s = kShared[i];
         sh.ensureDefault(s.section, s.key, s.def, s.help);
+        const char* gd = gameDefaultFor(s.ptr);
+        if (gd) gm.ensureDefault(s.section, s.key, gd, "This game's own default for a setting from settings.ini (an active line there also applies here).");
         const char* from = nullptr;
         if (gm.get(s.section, s.key, v, sizeof v)) from = "game file";
         else if (sh.get(s.section, s.key, v, sizeof v)) from = "settings.ini";
+        else if (gd) { snprintf(v, sizeof v, "%s", gd); from = "this game's default"; }
         if (!from) continue;
         if (!settingParse(s, v)) { logf("settings: [%s] %s=%s (%s) not understood; default %s kept", s.section, s.key, v, from, s.def); continue; }
         logf("settings: [%s] %s=%s (%s; default %s)", s.section, s.key, v, from, s.def);
@@ -345,6 +366,29 @@ inline void readSettingNow(Setting& s) {
     char v[600];
     if (gm.get(s.section, s.key, v, sizeof v) && !settingParse(s, v))
         logf("settings: [%s] %s=%s not understood; default %s used", s.section, s.key, v, s.def);
+}
+
+// Re-reads one shared setting (given by its variable, e.g. &K.freeRotation) now: the game's file wins over settings.ini,
+// as at start-up; falls back to the default. Call loadSettings first.
+inline void readSharedNow(const void* var) {
+    for (int i = 0; i < kSharedCount; i++) {
+        Setting& s = kShared[i];
+        if (s.ptr != var) continue;
+        settingParse(s, s.def);
+        if (!g_settingsDir[0]) return;
+        wchar_t ps[MAX_PATH], pg[MAX_PATH];
+        settingsPaths(ps, pg);
+        IniText sh, gm;
+        sh.load(ps);
+        gm.load(pg);
+        char v[600];
+        const char* gd = gameDefaultFor(var);
+        bool got = gm.get(s.section, s.key, v, sizeof v) || sh.get(s.section, s.key, v, sizeof v);
+        if (!got && gd) { snprintf(v, sizeof v, "%s", gd); got = true; }
+        if (got && !settingParse(s, v))
+            logf("settings: [%s] %s=%s not understood; default %s used", s.section, s.key, v, s.def);
+        return;
+    }
 }
 
 }  // namespace fc
