@@ -1084,6 +1084,7 @@ static void setSeeThrough(bool flying) {
 }
 
 static float g_gameNear, g_curNear = 1, g_gameFov;
+static float g_flyFar;                  // free-fly's own far plane (750), used while FarPlane is 0
 // Resource eviction (read 2026-12-23): unloading an area frees little at once (16:35: 66 areas loaded at 3.2 GB
 // committed, 209 at about the same earlier); its textures / meshes stay in the resource managers. Engine::Update
 // (call at Engine.dll 0x1446FE) runs Engine::EvictOldResources (0x1418A0) each frame, which calls
@@ -1141,6 +1142,7 @@ static void enterFly(void* cam) {
     float d = GetDist(cam, 0), y = GetYaw(cam, 0), p = GetPitch(cam, 0), far0 = GetFar(cam, 0);
     FreeFlyMode(cam, 0);                            // flag on; freezes target, far plane 750
     float far1 = GetFar(cam, 0);
+    g_flyFar = far1;
     g_gameNear = GetNear(cam, 0);
     g_curNear = g_gameNear;
     g_gameFov = GetFov(cam, 0);
@@ -1474,7 +1476,7 @@ static void flyFrame(void* cam, float dt, const RECT& rc, const fc::Controls& in
     // FarPlane is set in the panel (build 55; builds 40..54 used near plane x NearFarRatio, with [ / ] keys). Areas
     // flash invisible past ~12,000 units whatever the near plane (2026-12-23), hence the default.
     {
-        float baseFar = S.farPlane > 0 ? S.farPlane : 0;
+        float baseFar = S.farPlane > 0 ? S.farPlane : g_flyFar;
         static float cutFar;                        // 0 = no cut
         static DWORD lastStep;
         DWORD t = GetTickCount();
@@ -1880,7 +1882,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 71 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 72 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         g_iniS = S;
         fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game

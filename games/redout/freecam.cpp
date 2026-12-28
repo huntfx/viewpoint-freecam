@@ -687,6 +687,7 @@ static struct {
     bool avail;         // this frame: a race ship with a photo-mode component
     void* comp;
     void* mid;          // kinetic-lines material instance in use
+    bool klWrote;       // the Kinetic lines row has written its blendable weight since F5
     float midFor;       // intensity its parameters were set for (-1 = not yet)
     void* blur;         // our spawned BP_GlobalMotionBlur
     void* blurWorld;
@@ -813,6 +814,7 @@ static struct {
     bool visible;          // Tab
     u8 snapBits[PP_BITS];  // previous camera's override bits and the managed fields, at switch-on
     float snapF[NROWS][4];
+    float snapMinFstop;    // not a row, but lowered with the aperture
     Blendable snapBlend[16];
     int snapBlendN;
     float roll;
@@ -959,6 +961,7 @@ static void pp_snapshot(u8* pp, void* pc) {
          pp[0x16], *(float*)(pp + 0x484), *(float*)(pp + 0x308), *(float*)(pp + OFF_PP_MINFSTOP), *(float*)(pp + OFF_PP_SENSORWIDTH));
     for (int i = 0; i < NROWS; i++)
         if (is_pp_row(i)) memcpy(P.snapF[i], pp + ROWS[i].off, ROWS[i].kind == K_VEC ? 16 : 4);
+    P.snapMinFstop = *(float*)(pp + OFF_PP_MINFSTOP);
     // previous camera's blendables (photo-mode filter / kinetic lines ...): their weights are put back with
     // inherit on and set to 0 with inherit off (only matters once the view's post-process weight is 1)
     BlendArray* a = (BlendArray*)(pp + OFF_PP_BLENDABLES);
@@ -982,6 +985,7 @@ static void pp_apply(u8* pov) {
     u8* pp = pov + OFF_POV_PP;
     for (int i = 0; i < NROWS; i++)
         if (is_pp_row(i)) memcpy(pp + ROWS[i].off, P.snapF[i], ROWS[i].kind == K_VEC ? 16 : 4);
+    *(float*)(pp + OFF_PP_MINFSTOP) = P.snapMinFstop;
     if (C.keepPP) memcpy(pp, P.snapBits, PP_BITS);
     else memset(pp, 0, PP_BITS);
     for (int i = 0; i < NROWS; i++) {
@@ -1027,7 +1031,14 @@ static void pp_apply(u8* pov) {
     // (left alone while the Kinetic lines row hasn't been touched)
     for (int k = 0; k < P.snapBlendN; k++)
         if (P.snapBlend[k].obj != FX.mid || !P.set[R_KL]) blend_set(pp, P.snapBlend[k].obj, C.keepPP ? P.snapBlend[k].w : 0.0f);
-    if (FX.avail && FX.mid && P.set[R_KL]) blend_set(pp, FX.mid, P.val[R_KL] != 0 ? 1.0f : 0.0f);
+    if (FX.avail && FX.mid && P.set[R_KL]) {
+        blend_set(pp, FX.mid, P.val[R_KL] != 0 ? 1.0f : 0.0f);
+        FX.klWrote = true;
+    } else if (FX.klWrote && FX.mid && !P.set[R_KL]) {   // row reset: the lines we added go again (the view keeps its list)
+        bool inherited = false;
+        for (int k = 0; k < P.snapBlendN; k++) inherited |= P.snapBlend[k].obj == FX.mid;
+        if (!inherited) blend_set(pp, FX.mid, 0);
+    }
 }
 
 static void panel_redraw();
@@ -1500,6 +1511,7 @@ static void freecam_off(const char* why) {
         FX.avail = false;
         FX.comp = nullptr;
         FX.mid = nullptr;
+        FX.klWrote = false;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         logf("exception 0x%08lx switching the free camera off", GetExceptionCode());
     }
@@ -1927,7 +1939,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 29 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 30 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

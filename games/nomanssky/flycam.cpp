@@ -46,7 +46,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void flycam_update_thunk();
 
-static const int BUILD = 23;
+static const int BUILD = 24;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -707,6 +707,10 @@ static void rowChange(int i, int dir, bool big) {
     case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; C.planet = -2; break;
     }
 }
+static void resetFov() {
+    if (C.fovSet) { C.fovSet = false; C.fovRestore = true; }
+    C.fov = C.gameFov;   // the next zoom starts from here
+}
 static void resetView() {   // upright about the planet's up, inside an atmosphere; in space there is no "level" to go back to
     V3 W;
     if (planet_up(C.pos, &W) >= 0) {
@@ -716,13 +720,13 @@ static void resetView() {   // upright about the planet's up, inside an atmosphe
         C.Up = lvl_up(C.F, W);
         C.R = lvl_right(C.F, C.Up);
     }
-    if (C.fovSet) { C.fovSet = false; C.fovRestore = true; }
+    resetFov();
 }
 static void rowReset(int i) {
     switch (i) {
     case R_SPEED: C.speed = g_iniS.speed; break;
     case R_SENS: S.mouse = g_iniS.mouse; break;
-    case R_FOV: if (C.fovSet) { C.fovSet = false; C.fovRestore = true; } break;
+    case R_FOV: resetFov(); break;
     case R_FREE: fc::readSharedNow(&fc::K.freeRotation); C.planet = -2; break;
     }
 }

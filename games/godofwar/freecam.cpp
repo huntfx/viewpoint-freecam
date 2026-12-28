@@ -37,7 +37,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 14;
+static const int BUILD = 15;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -120,7 +120,8 @@ static struct {
     float w[4];         // w components of the four rows at the start
     float speed;
     float fov, fovGame; // degrees: ours (once Z / X / the panel changed it) and the game's at the start
-    bool fovSet;
+    bool fovSet, fovRestore;   // fovRestore: put the start lens back once (nothing else rewrites it, so just stopping keeps ours)
+    float focalGame;           // the lens at the start
     float tetherSaved;
     LARGE_INTEGER last;
     volatile LONG mx, my, wheel;   // raw mouse counts and wheel units since the last frame (window procedure)
@@ -262,10 +263,11 @@ static void init_from_rows() {
     C.fr = false;
     V3 dfdy = {cos(C.yaw * kRad), 0, -sin(C.yaw * kRad)};
     C.yawSign = dot(dfdy, rn) >= 0 ? 1.0 : -1.0;
-    C.fovGame = focal_to_fov(*at<float>(G_FOCAL));
+    C.focalGame = *at<float>(G_FOCAL);
+    C.fovGame = focal_to_fov(C.focalGame);
     if (!(C.fovGame > 1 && C.fovGame < 179)) C.fovGame = 60.0f;
     C.fov = C.fovGame;
-    C.fovSet = false;
+    C.fovSet = C.fovRestore = false;
     C.speed = S.speed;
     C.tetherSaved = *at<float>(G_TETHER);
     *at<float>(G_TETHER) = 1e7f;
@@ -286,8 +288,9 @@ static void write_view(void* cam) {
     for (int i = 0; i < 4; i++) rows[4 * i + 3] = C.w[i];
     memcpy(at<float>(G_ROWS), rows, sizeof rows);
     ((SetTransformFn)(g_base + F_SET_TRANSFORM))(cam, rows);
-    if (C.fovSet) {
-        float focal = fov_to_focal(C.fov);
+    if (C.fovSet || C.fovRestore) {
+        float focal = C.fovSet ? fov_to_focal(C.fov) : C.focalGame;
+        C.fovRestore = false;
         *at<float>(G_FOCAL) = focal;
         ((SetFocalFn)(g_base + F_SET_FOCAL))(cam, focal);
     }
@@ -369,11 +372,16 @@ static void row_change(int r, int dir, bool big) {
     case R_MOUSE: S.mouse *= powf(1.1f, (float)(dir * k)); break;
     }
 }
-static void reset_view() { C.roll = 0; C.fr = false; C.fov = C.fovGame; C.fovSet = false; }
+static void reset_fov() {
+    C.fov = C.fovGame;
+    if (C.fovSet) C.fovRestore = true;
+    C.fovSet = false;
+}
+static void reset_view() { C.roll = 0; C.fr = false; reset_fov(); }
 static void row_reset(int r) {
     switch (r) {
     case R_SPEED: C.speed = S.speed; break;
-    case R_FOV: C.fov = C.fovGame; C.fovSet = false; break;
+    case R_FOV: reset_fov(); break;
     case R_ROLL: C.roll = 0; C.fr = false; break;   // free: the frame is built again with no roll
     case R_FREE: fc::readSharedNow(&fc::K.freeRotation); break;
     case R_MOUSE: fc::readSettingNow(kSettings[1]); break;

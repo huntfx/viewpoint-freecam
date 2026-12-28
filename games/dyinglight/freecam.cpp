@@ -43,7 +43,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 16;
+static const int BUILD = 17;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -129,7 +129,7 @@ static struct {
     fc::Frame F;
     float speed;
     float fov, fovGame;
-    bool fovSet;
+    bool fovSet, fovRestore;   // fovRestore: put the start value back once (just stopping could keep ours)
     float wrote[3];     // position written last tick (to spot other writers)
     bool haveWrote;
     u64 foreignWrites;
@@ -389,7 +389,7 @@ static bool init_from(void* level, void* cam) {
     C.fovGame = E.getFov(cam);
     if (!(C.fovGame > 1 && C.fovGame < 179)) C.fovGame = 60.0f;
     C.fov = C.fovGame;
-    C.fovSet = false;
+    C.fovSet = C.fovRestore = false;
     C.speed = S.speed;
     C.haveWrote = false;
     C.foreignWrites = 0;
@@ -426,7 +426,8 @@ static void write_view(void* cam) {
     alignas(16) float f[4], u[4], p[4];
     put(f, v3(v.f) * -1.0); put(u, v3(v.u)); put(p, C.pos);   // the engine takes the back vector
     E.fromForwardUpPos(cam, f, u, p);
-    if (C.fovSet) E.setFov(cam, C.fov);
+    if (C.fovSet || C.fovRestore) E.setFov(cam, C.fovSet ? C.fov : C.fovGame);
+    C.fovRestore = false;
     memcpy(C.wrote, p, sizeof C.wrote);
     C.haveWrote = true;
 }
@@ -514,11 +515,16 @@ static void row_change(int r, int dir, bool big) {
     case R_MOUSE: S.mouse *= powf(1.1f, (float)(dir * k)); break;
     }
 }
-static void reset_view() { C.roll = 0; C.fr = false; C.fov = C.fovGame; C.fovSet = false; }
+static void reset_fov() {
+    C.fov = C.fovGame;
+    if (C.fovSet) C.fovRestore = true;
+    C.fovSet = false;
+}
+static void reset_view() { C.roll = 0; C.fr = false; reset_fov(); }
 static void row_reset(int r) {
     switch (r) {
     case R_SPEED: C.speed = S.speed; break;
-    case R_FOV: C.fov = C.fovGame; C.fovSet = false; break;
+    case R_FOV: reset_fov(); break;
     case R_ROLL: C.roll = 0; C.fr = false; break;   // free: the frame is built again from fwd with no roll
     case R_FREE: fc::readSharedNow(&fc::K.freeRotation); break;
     case R_MOUSE: fc::readSettingNow(kSettings[1]); break;
@@ -611,6 +617,7 @@ static void before_update(void* level, void* cam, bool focused, const fc::Contro
     if (!in.open && !in.exit) return;
     if (C.on) {
         if (!in.open) InterlockedExchange64(&g_exitAtMs, (LONG64)GetTickCount64());
+        if ((C.fovSet || C.fovRestore) && cam == C.cam) E.setFov(cam, C.fovGame);   // before the game's own update
         turn_off(in.open ? "F5" : "Esc");
         return;
     }
