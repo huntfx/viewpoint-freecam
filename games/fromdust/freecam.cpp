@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 20
+#define BUILD 24
 
 #include <d3d9.h>
 
@@ -460,7 +460,6 @@ static const int kHudOpt[] = {0x2E /*Display InGame Hud*/, 0x2F /*Timeline*/, 0x
 static const int NHUD = sizeof kHudOpt / sizeof *kHudOpt;
 static int g_hudSaved[NHUD];
 static bool g_hudOff;                   // the flags are 0 now (our doing)
-static bool g_hudWanted;                // the player wants the HUD hidden while flying (HideMenus, H toggles)
 static int* hudFlags() {
     __try {
         return *(int**)(dustManager() + DM_OPTIONS);
@@ -564,7 +563,6 @@ static void enterFly(BYTE* m) {
     g_fr = false;
     InterlockedExchange(&g_mdx, 0); InterlockedExchange(&g_mdy, 0); InterlockedExchange(&g_wheel, 0);
     fc::P.visible = fc::K.panelOnStart != 0;
-    g_hudWanted = fc::K.hideMenus != 0;
     logf("camera on: position (%.1f %.1f %.1f), sight (%.3f %.3f %.3f) = yaw %.1f pitch %.1f, game focal %.3f",
          g_pos.x, g_pos.y, g_pos.z, s.x, s.y, s.z, g_yaw * 57.29578f, g_pitch * 57.29578f, g_gameFocal);
     InterlockedExchange(&g_flying, 1);
@@ -617,9 +615,9 @@ static int trackMode() {
     return mode;
 }
 
-static void flyFrame(float dt, const RECT& rc) {
+static void flyFrame(float dt, const RECT& rc, const fc::Controls& in) {
     const float rad = 3.14159265f / 180.0f;
-    // look: mouse (DirectInput counts, or the cursor's offset from the window centre), arrows with the panel hidden
+    // look: mouse (DirectInput counts, or the cursor's offset from the window centre)
     float dx, dy;
     if (g_diMouse) {
         dx = (float)InterlockedExchange(&g_mdx, 0);
@@ -634,59 +632,40 @@ static void flyFrame(float dt, const RECT& rc) {
     if (!lookSeen && (dx != 0 || dy != 0)) { lookSeen = true; logf("first mouse look input (%.0f, %.0f)", dx, dy); }
     bool hold = _stricmp(fc::K.mouseLook, "hold") == 0;
     if (hold && !down(VK_RBUTTON)) dx = dy = 0;
+    float right = dx * S.sens + in.lookRight * dt, up = (fc::K.invertY ? dy : -dy) * S.sens + in.lookUp * dt, roll = in.roll * dt;   // degrees
     if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
         if (g_fr) g_roll = (float)(fc::uprightRoll(g_roll * 180.0 / 3.14159265358979) * 3.14159265358979 / 180.0);
         g_fr = false;
     }
     else if (!g_fr) { g_frame = levelFrame(); g_fr = true; }
     if (g_fr) {   // FreeRotation: about the camera's own axes (degrees: right, up, up towards right)
-        float a = fc::P.visible ? 0 : S.arrowSpeed * dt;
-        g_frame.look(dx * S.sens + (down(VK_RIGHT) - down(VK_LEFT)) * a,
-                     -(fc::K.invertY ? -dy : dy) * S.sens + (down(VK_UP) - down(VK_DOWN)) * a,
-                     (down('E') - down('Q')) * fc::K.rollSpeed * dt);
+        g_frame.look(right, up, roll);
         levelFromFrame();
-        dx = dy = 0;
+        right = up = roll = 0;
     }
-    g_yaw -= dx * S.sens * rad;                                   // mouse right = turn right
-    g_pitch -= (fc::K.invertY ? -dy : dy) * S.sens * rad;             // mouse down = look down
-    if (!fc::P.visible && !g_fr) {
-        float a = S.arrowSpeed * rad * dt;
-        if (down(VK_LEFT)) g_yaw += a;
-        if (down(VK_RIGHT)) g_yaw -= a;
-        if (down(VK_UP)) g_pitch += a;
-        if (down(VK_DOWN)) g_pitch -= a;
-    }
+    g_yaw -= right * rad;
+    g_pitch += up * rad;
+    g_roll += roll * rad;
     const float lim = 89.5f * rad;
     if (!g_fr) {
         if (g_pitch > lim) g_pitch = lim;
         if (g_pitch < -lim) g_pitch = -lim;
     }
     g_yaw = fmodf(g_yaw, 2 * 3.14159265f);
-    // roll (Q / E) and zoom (Z / X)
-    if (down('Q') && !g_fr) g_roll -= fc::K.rollSpeed * rad * dt;
-    if (down('E') && !g_fr) g_roll += fc::K.rollSpeed * rad * dt;
-    if (fc::zoomHeld()) S.fov = fc::zoom(S.fov > 0 ? S.fov : g_gameFocal / rad, dt);
-    // speed: wheel
+    if (in.zoom) S.fov = fc::zoom(S.fov > 0 ? S.fov : g_gameFocal / rad, in.zoom * dt);
+    // speed: wheel, D-pad
     LONG w = InterlockedExchange(&g_wheel, 0);
-    if (w) {
-        g_speed = fc::wheelSpeed(g_speed, (float)w / WHEEL_DELTA, fc::K.wheelStep);
+    if (w || in.notches) {
+        g_speed = fc::wheelSpeed(g_speed, (float)w / WHEEL_DELTA + in.notches, fc::K.wheelStep);
         fc::panelRedraw();
     }
     // move
-    float f = 0, r = 0, u = 0;
-    if (down('W')) f += 1;
-    if (down('S')) f -= 1;
-    if (down('D')) r += 1;
-    if (down('A')) r -= 1;
-    if (down(VK_SPACE)) u += 1;
-    if (down(VK_CONTROL)) u -= 1;
+    float f = in.fwd, r = in.right, u = in.up;
     if (f == 0 && r == 0 && u == 0) return;
     static bool moveSeen;
     if (!moveSeen) { moveSeen = true; logf("first move key (forward %.0f, right %.0f, up %.0f)", f, r, u); }
-    float v = g_speed * dt;
-    if (down(VK_SHIFT)) v *= 4;
-    if (down(VK_MENU)) v *= 0.25f;
-    if (g_fr) {   // Space / Ctrl along the screen's up
+    float v = g_speed * in.speed * dt;
+    if (g_fr) {   // up along the screen's up
         fc::D3 d = g_frame.f * f + g_frame.r * r + g_frame.u * u;
         g_pos.x += (float)d.x * v; g_pos.y += (float)d.y * v; g_pos.z += (float)d.z * v;
         return;
@@ -764,6 +743,7 @@ static void rowChange(int i, int dir, bool big) {
     case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; break;
     }
 }
+static void resetView() { g_roll = 0; g_fr = false; S.fov = g_iniS.fov; }
 static void rowReset(int i) {
     switch (i) {
     case R_SPEED: g_speed = g_iniS.speed; break;
@@ -786,7 +766,7 @@ static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.title = L"Free camera";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
-    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.dim = rowIsGame;
+    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
     d.statusTitle = L"Status"; d.statusMax = 5; d.status = panelStatus;
 }
 
@@ -816,20 +796,16 @@ static void cameraFrame(BYTE* m) {
     bool focused = gameFocused(&rc);
     if (focused) wrapWindow(GetForegroundWindow());
     bool keys = focused && inPlay;
-    static fc::Press openKey, exitKey, hudKey, pauseKey;
-    if (openKey(fc::K.open, keys)) { if (g_flying) leaveFly("Open key"); else enterFly(m); }
-    if (exitKey(fc::K.exit, keys && g_flying) && g_flying) leaveFly("Exit key");
-    if (pauseKey(fc::K.pause, keys && g_flying) && g_flying) setPause(!g_paused, "Pause key");
-    if (hudKey(fc::K.hud, keys && g_flying) && g_flying) {
-        g_hudWanted = !g_hudWanted;
-        logf("HUD %s", g_hudWanted ? "hidden" : "shown");
-    }
+    fc::Controls in = fc::controls(g_flying && inPlay, keys, fc::P.visible);   // in the pause menu the controller is the game's
+    if (in.open) { if (g_flying) leaveFly("Open key"); else enterFly(m); }
+    if (in.exit && g_flying) leaveFly("Exit key");
+    if (in.pause && g_flying) setPause(!g_paused, "Pause key");
     if (g_flying && keys) {
-        flyFrame(dt, rc);
-        fc::panelPoll(dt);
+        flyFrame(dt, rc, in);
+        fc::panelPoll(dt, in);
     }
-    hudApply(g_flying && inPlay && g_hudWanted);
-    InterlockedExchange(&g_uiHide, g_flying && inPlay && g_hudWanted ? 1 : 0);
+    hudApply(g_flying && inPlay);
+    InterlockedExchange(&g_uiHide, g_flying && inPlay ? 1 : 0);
     fc::panelUpdate(g_hwnd, g_flying && inPlay);
 }
 
@@ -1069,6 +1045,9 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::loadSettings("FromDust", kSettings, sizeof kSettings / sizeof *kSettings);
         g_iniS = S;
         g_speed = S.speed;
+        fc::g_controlOptions.arrowYaw = fc::g_controlOptions.arrowPitch = S.arrowSpeed;
+        fc::pad::hookImports();
+        fc::pad::start();
         panelInit();
         CreateThread(nullptr, 0, watcher, nullptr, 0, nullptr);
         CreateThread(nullptr, 0, d3dHookThread, nullptr, 0, nullptr);

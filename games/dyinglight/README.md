@@ -11,11 +11,9 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 | Key | Does |
 |---|---|
 | F6 | game paused / running, time of day included (the game's timers stopped, as its own developer free camera does); paused when the camera goes on |
-| H | HUD and menus hidden / shown (the level's whole UI, as the developer free camera does) |
-| R (panel hidden) | reset roll and zoom |
 | F9 | write the camera's state to the log |
 
-While the camera is on, the game gets no keyboard or mouse input, nor the Esc press that switches the camera off.
+While the camera is on, the HUD and menus are hidden (the whole UI of the level) and the game gets no keyboard or mouse input, nor the Esc press that switches the camera off.
 F5 does nothing while the game's own menu has it paused.
 
 ## Panel rows
@@ -28,7 +26,7 @@ Grey row: the game's field of view when the camera went on, unchanged.
 ## Settings
 `%APPDATA%\viewpoint-freecam\DyingLight.ini`:
 - `[Camera]` Speed 10 (metres a second), MouseSensitivity 0.1 (° a mouse count).
-- Shared settings used: the keys, PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, InvertY, RollSpeed, FreeRotation, HideHud (1 = the HUD is hidden when the camera goes on), PauseOnOpen. Not used: KeepOnLevelChange (the camera goes off on a level change), HideMenus (menus go with the HUD), KeepLook.
+- Shared settings used: the keys, PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, InvertY, RollSpeed, FreeRotation, PauseOnOpen, `[Pad]`. Not used: KeepOnLevelChange (the camera goes off on a level change), KeepLook.
 
 ## Limits
 - Only the current area is loaded.

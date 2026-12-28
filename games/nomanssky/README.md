@@ -11,10 +11,9 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 | Key | Does |
 |---|---|
 | Mouse, arrow keys, Q / E | by default turn about the camera's own axes: six degrees of freedom, no fixed "up" (as in a spaceship). Space / Ctrl move towards the top / bottom of the screen. With `FreeRotation=0` (or the panel row Off): inside a planet's atmosphere, level turning about that planet's up where the camera is, so the horizon stays level all round the planet; Space / Ctrl along that up. Above `AtmosphereHeight` (space), turning stays free (the row shows "Off (free in space)") |
-| Shift / Alt with Q / E | roll ×2 / ×0.25 |
+| R (panel hidden) | resets the zoom; inside an atmosphere also turns the view upright |
 | Ctrl+**Open** (Ctrl+F5) | the game's own debug fly camera instead (its keys: W A S D E Q, ↑ / ↓ speed); its movement is logged |
 | F9 | write the camera state to the log |
-| **Hud** = H | the game's HUD shown / hidden (its own "HUD hidden" option) |
 
 No **Pause** (F6) yet.
 
@@ -23,7 +22,6 @@ No **Pause** (F6) yet.
 |---|---|
 | Camera | Fly speed, Mouse sensitivity, Free rotation |
 | Lens | Field of view |
-| Screen | Hide HUD |
 
 Grey field of view: the game's value, unchanged.
 
@@ -31,7 +29,7 @@ Grey field of view: the game's value, unchanged.
 `%APPDATA%\viewpoint-freecam\NoMansSky.ini`:
 - `[Camera]` Speed 50 (metres a second), MouseSensitivity 5 (° a mouse step, as the game reads the mouse), AtmosphereHeight 1276: with `FreeRotation=0`, the height above a planet's surface radius up to which turning stays level (the game's own top of the atmosphere on normal planets; gas giants 2476). Planets and their radii come from the game's planet table.
 - FreeRotation: this game's own default is 1 (as the camera always worked), written as a commented default into `NoMansSky.ini`; an active line in either file wins.
-- Shared settings it ignores: Pause, MouseLook (the mouse always looks), KeepOnLevelChange, PauseOnOpen, HideMenus, KeepLook.
+- Shared settings it ignores: Pause, MouseLook (the mouse always looks), KeepOnLevelChange, PauseOnOpen, KeepLook.
 - Read when the game starts.
 - The panel is drawn into the game's Vulkan frames by a Vulkan layer of the game's own process. At start the DLL writes the layer's description to `%LOCALAPPDATA%\viewpoint-freecam\vulkan\NoMansSky\` and points the game's Vulkan loader at it, in the game's process environment only. `PanelInFrame=0` leaves the layer out.
 

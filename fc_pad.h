@@ -1,0 +1,408 @@
+// Shared free-camera code: controllers. Reads them, and holds them back from the game while the camera is on.
+// Header-only; 32- and 64-bit. What the buttons do is in fc_controls.h.
+//
+// Holding back: hookImports points the game's own XInput imports (exe and the DLLs in its folder) at functions here.
+// That has to happen at the game's end: Steam's overlay patches the start of XInputGetState in the loaded DLL to put
+// Steam Input in, and answers without going any further, so a filter inside a stand-in DLL is never reached (seen in
+// Redout 2). The import is in front of that. While the camera is on the game sees a connected controller with nothing
+// pressed; afterwards whatever is still held stays hidden until it is let go, so the button that closed the camera
+// does nothing in the game. Games that read it through Steam Input's own interface are held back in
+// fc_pad_steam.h, Unreal games inside the engine (fc_pad_unreal.h), whatever they read it through. Other ways (Sony's library, XInput looked up while running) aren't covered.
+//
+// Reading, whatever the game itself supports:
+//   - XInput, all four slots, through the function the game would have called: Xbox controllers, most others in their
+//     "X" mode, and any controller Steam Input turns into an Xbox one.
+//   - Only while no XInput controller is connected: DualShock 4 / DualSense read directly (HID, USB or Bluetooth).
+//     With both, the same controller would count twice.
+//
+// Use: hookImports from DllMain, start once the settings are loaded; fc::controls does the rest.
+#pragma once
+#include "fc_settings.h"
+#include "fc_pad_steam.h"
+#include <math.h>
+#include <hidsdi.h>
+#include <cfgmgr32.h>
+#include <psapi.h>
+#pragma comment(lib, "hid.lib")
+#pragma comment(lib, "cfgmgr32.lib")
+
+namespace fc { namespace pad {
+
+// ------------------------------------------------------------------ XInput (own declarations: no xinput.h needed)
+struct XGamepad { WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; };
+struct XState { DWORD packet; XGamepad pad; };
+typedef DWORD(WINAPI* XGetStateFn)(DWORD slot, XState* s);
+typedef DWORD(WINAPI* XGetKeystrokeFn)(DWORD slot, DWORD reserved, void* key);
+constexpr DWORD kXSlots = 4, kXEmpty = 4306;   // ERROR_EMPTY: no keystroke waiting
+
+inline XGetStateFn g_xGet, g_xGetEx;     // what the game's imports pointed at
+inline XGetKeystrokeFn g_xKey;
+inline volatile LONG g_gameReads;        // the game has asked for a controller's state through us
+inline volatile LONG g_holding;          // the camera is on...
+inline volatile LONG g_heldAt;           // ...as of this GetTickCount
+
+// Lapses by itself: a camera whose frames stop coming (level change, a menu it doesn't run in) gives the controller back.
+inline bool holding() { return g_holding && GetTickCount() - (DWORD)g_heldAt < 250; }
+
+// Just closed: true until every button was seen let go, so the press that closed the camera can still be kept from a
+// game that hears of it a moment later. Lapses like holding().
+inline volatile LONG g_rested = 1;
+inline volatile LONG g_frameAt;          // the last frame, camera on or off
+inline bool settling() {
+    DWORD now = GetTickCount();
+    if (g_holding || !g_heldAt || now - (DWORD)g_frameAt >= 250) return false;
+    return !g_rested || now - (DWORD)g_heldAt < 100;
+}
+
+// Set by a file that holds the controller back inside the game's engine (fc_pad_unreal.h): called when the camera goes
+// on, instead of looking for Steam Input.
+inline void (*g_engineCameraOn)();
+
+// What the game was given for each slot, and what is still hidden after the camera went off. Bits: the buttons, then
+// one for each trigger and stick.
+constexpr DWORD kHideLT = 0x10000, kHideRT = 0x20000, kHideL = 0x40000, kHideR = 0x80000;
+struct Held { DWORD hidden; XGamepad last; DWORD packet; };
+inline Held g_held[kXSlots];
+inline SRWLOCK g_heldLock = SRWLOCK_INIT;
+
+inline DWORD inUse(const XGamepad& g) {
+    auto far_ = [](SHORT a, SHORT b) { return (double)a * a + (double)b * b > 8000.0 * 8000.0; };
+    return g.buttons | (g.lt > 30 ? kHideLT : 0) | (g.rt > 30 ? kHideRT : 0) | (far_(g.lx, g.ly) ? kHideL : 0) |
+           (far_(g.rx, g.ry) ? kHideR : 0);
+}
+
+// Changes a state on its way to the game. The packet number is ours: it has to change when what we hand out changes,
+// or a game that only looks at new packets would miss the release.
+inline void filter(DWORD slot, XState* s) {
+    if (slot >= kXSlots) return;
+    AcquireSRWLockExclusive(&g_heldLock);
+    Held& h = g_held[slot];
+    if (holding()) {
+        h.hidden = ~0u;
+        s->pad = XGamepad{};
+    } else if (h.hidden) {
+        h.hidden &= inUse(s->pad);
+        s->pad.buttons &= (WORD)~h.hidden;
+        if (h.hidden & kHideLT) s->pad.lt = 0;
+        if (h.hidden & kHideRT) s->pad.rt = 0;
+        if (h.hidden & kHideL) s->pad.lx = s->pad.ly = 0;
+        if (h.hidden & kHideR) s->pad.rx = s->pad.ry = 0;
+    }
+    if (memcmp(&h.last, &s->pad, sizeof h.last) != 0) { h.last = s->pad; h.packet++; }
+    s->packet = h.packet;
+    ReleaseSRWLockExclusive(&g_heldLock);
+}
+inline void sawRead() {
+    if (!InterlockedExchange(&g_gameReads, 1)) logf("controller: the game reads it through XInput: held back from it while flying");
+}
+inline DWORD WINAPI hookGetState(DWORD slot, XState* s) {
+    DWORD r = g_xGet(slot, s);
+    if (r == 0 && s) { sawRead(); filter(slot, s); }
+    return r;
+}
+inline DWORD WINAPI hookGetStateEx(DWORD slot, XState* s) {   // ordinal 100: the same with the Guide button
+    DWORD r = g_xGetEx(slot, s);
+    if (r == 0 && s) { sawRead(); filter(slot, s); }
+    return r;
+}
+inline DWORD WINAPI hookGetKeystroke(DWORD slot, DWORD reserved, void* key) {
+    DWORD r = g_xKey(slot, reserved, key);   // asked even while holding, so presses don't pile up for later
+    return r == 0 && holding() ? kXEmpty : r;
+}
+
+// Points one module's XInput imports at the functions above. Which function a slot holds is found from its address:
+// imports by number mean different functions in different XInput versions.
+inline int hookModule(HMODULE mod) {
+    BYTE* b = (BYTE*)mod;
+    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(b + ((IMAGE_DOS_HEADER*)b)->e_lfanew);
+    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return 0;
+    int n = 0;
+    for (IMAGE_IMPORT_DESCRIPTOR* d = (IMAGE_IMPORT_DESCRIPTOR*)(b + dir.VirtualAddress); d->Name; d++) {
+        if (_strnicmp((const char*)(b + d->Name), "xinput", 6) != 0) continue;
+        for (void** slot = (void**)(b + d->FirstThunk); *slot; slot++) {
+            void* fn = *slot;
+            if (fn == (void*)&hookGetState || fn == (void*)&hookGetStateEx || fn == (void*)&hookGetKeystroke) continue;
+            HMODULE owner = nullptr;
+            if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)fn, &owner)) continue;
+            void* ours;
+            if (fn == (void*)GetProcAddress(owner, "XInputGetState")) { if (!g_xGet) g_xGet = (XGetStateFn)fn; ours = (void*)&hookGetState; }
+            else if (fn == (void*)GetProcAddress(owner, (const char*)100)) { if (!g_xGetEx) g_xGetEx = (XGetStateFn)fn; ours = (void*)&hookGetStateEx; }
+            else if (fn == (void*)GetProcAddress(owner, "XInputGetKeystroke")) { if (!g_xKey) g_xKey = (XGetKeystrokeFn)fn; ours = (void*)&hookGetKeystroke; }
+            else continue;
+            DWORD old;
+            if (!VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) continue;
+            InterlockedExchangePointer(slot, ours);
+            VirtualProtect(slot, sizeof *slot, old, &old);
+            n++;
+        }
+    }
+    return n;
+}
+// Every module from the game's folder (fc::setDir first). Cheap to call again: only does something once a module was
+// loaded or unloaded since.
+inline void hookImports() {
+    static DWORD lastBytes;
+    HMODULE mods[1024];
+    DWORD bytes = 0;
+    if (!EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &bytes) || bytes == lastBytes) return;
+    lastBytes = bytes;
+    if (bytes > sizeof mods) bytes = sizeof mods;
+    for (DWORD i = 0; i < bytes / sizeof *mods; i++) {
+        char path[MAX_PATH];
+        if (!GetModuleFileNameA(mods[i], path, MAX_PATH) || _strnicmp(path, g_dir, strlen(g_dir)) != 0) continue;
+        if (int n = hookModule(mods[i])) logf("controller: %d XInput import(s) of %s hooked", n, path + strlen(g_dir));
+    }
+}
+
+inline bool steamReads() {
+#ifdef _WIN64
+    return steam::g_gameReads != 0;
+#else
+    return false;
+#endif
+}
+
+// The camera is on / off, once a frame.
+inline void holdBack(bool cameraOn) {
+    LONG want = cameraOn && K.padOn;
+    InterlockedExchange(&g_frameAt, (LONG)GetTickCount());
+    if (want) {
+        InterlockedExchange(&g_heldAt, (LONG)GetTickCount());
+        InterlockedExchange(&g_rested, 0);
+        if (!g_holding) {   // hidden from now on, also if the game doesn't ask before the camera goes off again
+            AcquireSRWLockExclusive(&g_heldLock);
+            for (Held& h : g_held) h.hidden = ~0u;
+            ReleaseSRWLockExclusive(&g_heldLock);
+            if (g_engineCameraOn) g_engineCameraOn();
+#ifdef _WIN64
+            else steam::cameraOn();
+#endif
+        }
+    } else if (g_holding && !g_engineCameraOn && !g_gameReads && !steamReads()) {
+        static bool said;
+        if (!said) logf("controller: the game read none through XInput or Steam Input so far; if it reacts to one while flying, it reads it another way");
+        said = true;
+    }
+    InterlockedExchange(&g_holding, want);
+}
+
+// ------------------------------------------------------------------ one controller's state, whatever its make
+struct State {
+    float lx = 0, ly = 0, rx = 0, ry = 0;   // -1..1, + = right / up, as reported (no dead zone)
+    float lt = 0, rt = 0;                   // 0..1
+    int buttons = 0;                        // PAD_* bits
+};
+
+inline State fromXInput(const XGamepad& g) {
+    auto axis = [](SHORT v) { return v < -32767 ? -1.0f : v / 32767.0f; };
+    State s;
+    s.lx = axis(g.lx); s.ly = axis(g.ly); s.rx = axis(g.rx); s.ry = axis(g.ry);
+    s.lt = g.lt / 255.0f; s.rt = g.rt / 255.0f;
+    s.buttons = g.buttons & PAD_XINPUT;
+    return s;
+}
+
+// DualShock 4 / DualSense input reports. Three layouts, all with the sticks first:
+//   DS4 (USB 0x01, Bluetooth 0x11) and both makes' short Bluetooth 0x01: sticks, 3 button bytes, triggers
+//   DualSense (USB 0x01, Bluetooth 0x31): sticks, triggers, a counter, 3 button bytes
+enum SonyKind { DS4, DUALSENSE };
+inline bool fromSony(SonyKind kind, bool bluetooth, const BYTE* b, DWORD n, State* out) {
+    const BYTE* p;       // the first stick byte
+    bool newLayout = false;
+    if (n >= 10 && b[0] == 0x01) { p = b + 1; newLayout = kind == DUALSENSE && !bluetooth; }
+    else if (n >= 12 && b[0] == 0x11 && kind == DS4) p = b + 3;
+    else if (n >= 12 && b[0] == 0x31 && kind == DUALSENSE) { p = b + 2; newLayout = true; }
+    else return false;
+    if (newLayout && p + 10 > b + n) return false;
+    const BYTE* k = newLayout ? p + 7 : p + 4;    // button bytes
+    const BYTE* t = newLayout ? p + 4 : p + 7;    // triggers
+    auto axis = [](BYTE v) { float f = (v - 128) / 127.0f; return f < -1 ? -1.0f : f; };
+    State s;
+    s.lx = axis(p[0]); s.ly = -axis(p[1]); s.rx = axis(p[2]); s.ry = -axis(p[3]);
+    s.lt = t[0] / 255.0f; s.rt = t[1] / 255.0f;
+    static const int hat[8] = {PAD_UP, PAD_UP | PAD_RIGHT, PAD_RIGHT, PAD_DOWN | PAD_RIGHT, PAD_DOWN, PAD_DOWN | PAD_LEFT, PAD_LEFT, PAD_UP | PAD_LEFT};
+    if ((k[0] & 15) < 8) s.buttons |= hat[k[0] & 15];
+    if (k[0] & 0x10) s.buttons |= PAD_X;    // square
+    if (k[0] & 0x20) s.buttons |= PAD_A;    // cross
+    if (k[0] & 0x40) s.buttons |= PAD_B;    // circle
+    if (k[0] & 0x80) s.buttons |= PAD_Y;    // triangle
+    if (k[1] & 0x01) s.buttons |= PAD_LB;
+    if (k[1] & 0x02) s.buttons |= PAD_RB;
+    if (k[1] & 0x10) s.buttons |= PAD_BACK;   // Share / Create
+    if (k[1] & 0x20) s.buttons |= PAD_START;  // Options
+    if (k[1] & 0x40) s.buttons |= PAD_LS;
+    if (k[1] & 0x80) s.buttons |= PAD_RS;
+    *out = s;
+    return true;
+}
+
+// ------------------------------------------------------------------ background thread: looks for controllers
+// Asking an empty XInput slot can take a millisecond or more, so only this thread does it; read() asks the slots it
+// found. The Sony reader also lives here.
+inline volatile LONG g_slotOn[kXSlots];
+inline SRWLOCK g_sonyLock = SRWLOCK_INIT;
+inline State g_sony;
+inline bool g_sonyOn;
+
+inline bool findSlots() {
+    bool any = false;
+    for (DWORD i = 0; i < kXSlots && g_xGet; i++) {
+        if (!g_slotOn[i]) {
+            XState s = {};
+            if (g_xGet(i, &s) == 0) { InterlockedExchange(&g_slotOn[i], 1); logf("controller: XInput controller in slot %lu", i); }
+        }
+        any |= g_slotOn[i] != 0;
+    }
+    return any;
+}
+
+struct SonyPad { HANDLE h; SonyKind kind; bool bluetooth, adapter; DWORD reportSize; };
+inline bool openSony(SonyPad* out) {
+    GUID guid;
+    HidD_GetHidGuid(&guid);
+    ULONG len = 0;
+    if (CM_Get_Device_Interface_List_SizeW(&len, &guid, nullptr, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || len < 2) return false;
+    wchar_t* list = (wchar_t*)calloc(len, sizeof(wchar_t));
+    bool found = false;
+    if (list && CM_Get_Device_Interface_ListW(&guid, nullptr, list, len, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) == CR_SUCCESS)
+        for (wchar_t* p = list; *p && !found; p += wcslen(p) + 1) {
+            HANDLE q = CreateFileW(p, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);   // identity only
+            if (q == INVALID_HANDLE_VALUE) continue;
+            HIDD_ATTRIBUTES a = {sizeof a};
+            bool sony = HidD_GetAttributes(q, &a) && a.VendorID == 0x054C;
+            bool ds4 = sony && (a.ProductID == 0x05C4 || a.ProductID == 0x09CC || a.ProductID == 0x0BA0);
+            bool ds5 = sony && (a.ProductID == 0x0CE6 || a.ProductID == 0x0DF2);
+            PHIDP_PREPARSED_DATA pd = nullptr;
+            HIDP_CAPS caps = {};
+            if ((ds4 || ds5) && HidD_GetPreparsedData(q, &pd)) { HidP_GetCaps(pd, &caps); HidD_FreePreparsedData(pd); }
+            CloseHandle(q);
+            if (caps.UsagePage != 1 || caps.Usage != 5 || caps.InputReportByteLength < 10) continue;   // 1 / 5 = game pad
+            HANDLE h = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+            if (h == INVALID_HANDLE_VALUE) continue;   // another program has it to itself
+            *out = {h, ds5 ? DUALSENSE : DS4, caps.InputReportByteLength != 64, a.ProductID == 0x0BA0, caps.InputReportByteLength};
+            found = true;
+        }
+    free(list);
+    return found;
+}
+
+// Reads one Sony controller until it goes away or an XInput controller turns up.
+inline void runSony(const SonyPad& d) {
+    logf("controller: %s read directly (%s)", d.kind == DS4 ? "DualShock 4" : "DualSense", d.adapter ? "wireless adapter" : d.bluetooth ? "Bluetooth" : "USB");
+    BYTE* buf = (BYTE*)malloc(d.reportSize);
+    OVERLAPPED ov = {};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    ULONGLONG next = GetTickCount64() + 1000;
+    bool odd = false;
+    while (buf && ov.hEvent && K.padOn) {
+        DWORD n = 0;
+        ResetEvent(ov.hEvent);
+        bool ok = ReadFile(d.h, buf, d.reportSize, nullptr, &ov) || GetLastError() == ERROR_IO_PENDING;
+        if (!ok) break;
+        while (WaitForSingleObject(ov.hEvent, 1000) == WAIT_TIMEOUT && K.padOn && !findSlots()) {}
+        if (!HasOverlappedIoCompleted(&ov)) { CancelIoEx(d.h, &ov); GetOverlappedResult(d.h, &ov, &n, TRUE); break; }
+        if (!GetOverlappedResult(d.h, &ov, &n, FALSE)) break;   // unplugged / switched off
+        State s;
+        bool absent = d.adapter && n > 31 && (buf[31] & 0x04);   // the adapter without its controller
+        bool good = !absent && fromSony(d.kind, d.bluetooth, buf, n, &s);
+        if (!good && !absent && !odd) { odd = true; logf("controller: unknown report 0x%02X (%lu bytes) ignored", buf[0], n); }
+        if (good || absent) {
+            AcquireSRWLockExclusive(&g_sonyLock);
+            g_sony = good ? s : State();
+            g_sonyOn = good;
+            ReleaseSRWLockExclusive(&g_sonyLock);
+        }
+        if (GetTickCount64() >= next) { next = GetTickCount64() + 1000; if (findSlots()) break; }
+    }
+    AcquireSRWLockExclusive(&g_sonyLock);
+    g_sony = State();
+    g_sonyOn = false;
+    ReleaseSRWLockExclusive(&g_sonyLock);
+    if (ov.hEvent) CloseHandle(ov.hEvent);
+    free(buf);
+    logf("controller: Sony controller let go");
+}
+
+inline DWORD WINAPI scanThread(void*) {
+    for (;; Sleep(1000)) {
+        hookImports();   // DLLs loaded since
+        if (!g_xGet)     // the game doesn't import XInput: read it ourselves
+            if (HMODULE x = LoadLibraryA("xinput1_4.dll")) g_xGet = (XGetStateFn)GetProcAddress(x, "XInputGetState");
+        if (!K.padOn || findSlots()) continue;
+        SonyPad d;
+        if (openSony(&d)) { runSony(d); CloseHandle(d.h); }
+    }
+}
+inline void start() {
+    static LONG once;
+    if (!InterlockedExchange(&once, 1)) CloseHandle(CreateThread(nullptr, 0, scanThread, nullptr, 0, nullptr));
+}
+
+// All connected controllers as one: for each stick / trigger the one pushed furthest, and every button.
+inline void merge(State* a, const State& b) {
+    if (b.lx * b.lx + b.ly * b.ly > a->lx * a->lx + a->ly * a->ly) { a->lx = b.lx; a->ly = b.ly; }
+    if (b.rx * b.rx + b.ry * b.ry > a->rx * a->rx + a->ry * a->ry) { a->rx = b.rx; a->ry = b.ry; }
+    if (b.lt > a->lt) a->lt = b.lt;
+    if (b.rt > a->rt) a->rt = b.rt;
+    a->buttons |= b.buttons;
+}
+inline State read() {
+    State all;
+    bool xinput = false;
+    for (DWORD i = 0; i < kXSlots; i++) {
+        if (!g_slotOn[i]) continue;
+        XState s = {};
+        if (g_xGet(i, &s) != 0) { InterlockedExchange(&g_slotOn[i], 0); logf("controller: slot %lu disconnected", i); continue; }
+        merge(&all, fromXInput(s.pad));
+        xinput = true;
+    }
+    if (!xinput) {
+        AcquireSRWLockShared(&g_sonyLock);
+        if (g_sonyOn) all = g_sony;
+        ReleaseSRWLockShared(&g_sonyLock);
+    }
+    if (all.lt > 0.5f) all.buttons |= PAD_LT;
+    if (all.rt > 0.5f) all.buttons |= PAD_RT;
+    return all;
+}
+
+// ------------------------------------------------------------------ for fc::controls
+constexpr float kTriggerDead = 0.12f;
+
+// The controllers now. What was held when the camera went on counts as not held until it is let go (the buttons that
+// opened it, a trigger held for driving).
+inline State state(bool cameraOn) {
+    static bool wasOn;
+    static int ignore;
+    if (!K.padOn) { wasOn = cameraOn; ignore = 0; InterlockedExchange(&g_rested, 1); return State(); }
+    State s = read();
+    int inHand = s.buttons | (s.lt > kTriggerDead ? PAD_LT : 0) | (s.rt > kTriggerDead ? PAD_RT : 0);
+    if (cameraOn && !wasOn) ignore = inHand;
+    if (!cameraOn && !inHand) InterlockedExchange(&g_rested, 1);
+    wasOn = cameraOn;
+    ignore &= inHand;
+    s.buttons &= ~ignore;
+    if (ignore & PAD_LT) s.lt = 0;
+    if (ignore & PAD_RT) s.rt = 0;
+    return s;
+}
+
+// Every button of a binding is down.
+inline bool held(const State& s, int binding) { return binding && (s.buttons & binding) == binding; }
+// How far a binding is pressed, 0..1: a trigger by its travel, anything else all or nothing.
+inline float amount(const State& s, int binding) {
+    if (binding != PAD_LT && binding != PAD_RT) return held(s, binding) ? 1.0f : 0.0f;
+    float v = binding == PAD_LT ? s.lt : s.rt;
+    return v < kTriggerDead ? 0 : (v - kTriggerDead) / (1 - kTriggerDead);
+}
+// Dead zone (round), the rest stretched back to 0..1 and squared: fine control near the middle, full speed at the edge.
+inline void stick(float x, float y, float* ox, float* oy) {
+    float dz = K.padDeadZone < 0 ? 0 : K.padDeadZone > 0.99f ? 0.99f : K.padDeadZone;
+    float m = sqrtf(x * x + y * y);
+    if (m <= dz || m == 0) { *ox = *oy = 0; return; }
+    float t = ((m > 1 ? 1 : m) - dz) / (1 - dz);
+    *ox = x / m * t * t; *oy = y / m * t * t;
+}
+
+}}  // namespace fc::pad

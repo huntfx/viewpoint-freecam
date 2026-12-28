@@ -10,7 +10,6 @@ One DLL for both games. Keys and settings not listed here follow [the convention
 | Key | Does |
 |---|---|
 | Mouse | with `MouseLook=always`, a right click pauses mouse look |
-| Q / E | roll; Shift ×2, Alt ×0.25 |
 | F7–F11 | console commands from `[Commands]`: F7 / F8 `r.ForceLOD` 0 / -1, F9 / F10 `r.HLOD` 0 / 1, F11 empty |
 | Print Screen | `HighResShot 1` (`[Commands] PrintScreen`) |
 

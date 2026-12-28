@@ -37,7 +37,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 10;
+static const int BUILD = 14;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -110,7 +110,6 @@ static const double kRad = 3.14159265358979 / 180.0;
 static struct {
     bool on;            // our camera is on
     bool startedByUs;   // photo mode was opened by F5 (so F5 off closes it again)
-    bool hideUi;        // the game's UI passes are skipped while the camera is on (H toggles)
     bool needInit;
     V3 pos;
     double yaw, pitch, roll;   // degrees; forward = (cos p sin y, sin p, cos p cos y)
@@ -147,7 +146,7 @@ static HWND g_hwnd;
 static WNDPROC g_origProc;
 
 static bool camera_key(UINT vk) {
-    if ((int)vk == fc::K.open || (int)vk == fc::K.exit || (int)vk == fc::K.panel || (int)vk == fc::K.hud) return true;
+    if ((int)vk == fc::K.open || (int)vk == fc::K.exit || (int)vk == fc::K.panel) return true;
     switch (vk) {
     case 'W': case 'A': case 'S': case 'D': case 'Q': case 'E': case 'Z': case 'X': case 'R':
     case VK_SPACE: case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL: case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
@@ -304,52 +303,47 @@ static float frame_dt() {
     return dt > 0.1f ? 0.1f : dt < 0 ? 0 : dt;
 }
 
-static void move(float dt, bool focused) {
+static void move(float dt, bool focused, const fc::Controls& in) {
     LONG mx = InterlockedExchange(&C.mx, 0), my = InterlockedExchange(&C.my, 0);
     LONG wheel = InterlockedExchange(&C.wheel, 0);
-    if (wheel) {
-        C.speed = fc::wheelSpeed(C.speed, (float)wheel / WHEEL_DELTA, fc::K.wheelStep);
+    if (wheel || in.notches) {
+        C.speed = fc::wheelSpeed(C.speed, (float)wheel / WHEEL_DELTA + in.notches, fc::K.wheelStep);
         logf("speed %.2f m/s", C.speed);
         fc::panelRedraw();
     }
     if (!focused) return;
     bool look = _stricmp(fc::K.mouseLook, "hold") != 0 || down(VK_RBUTTON);
-    bool arrows = !fc::P.visible;
     if (!look) mx = my = 0;
-    float mult = down(VK_SHIFT) ? 4.0f : down(VK_MENU) ? 0.25f : 1.0f;
+    float right = mx * S.mouse + in.lookRight * dt, up = (fc::K.invertY ? my : -my) * S.mouse + in.lookUp * dt, roll = in.roll * dt;   // degrees
     if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
         if (C.fr) C.roll = fc::uprightRoll(C.roll);
         C.fr = false;
     }
     else if (!C.fr) { C.F = level_frame(); C.fr = true; }
     if (C.fr) {   // FreeRotation: about the camera's own axes; right = towards the right row, roll sign as above
-        C.F.look(mx * S.mouse + (arrows ? (down(VK_RIGHT) - down(VK_LEFT)) * 90.0f * dt : 0),
-                 (fc::K.invertY ? my : -my) * S.mouse + (arrows ? (down(VK_UP) - down(VK_DOWN)) * 60.0f * dt : 0),
-                 (down('E') - down('Q')) * fc::K.rollSpeed * mult * dt);
+        C.F.look(right, up, roll);
         level_from_frame();
-        mx = my = 0;
-        arrows = false;
+        right = up = roll = 0;
     }
-    C.yaw += C.yawSign * (mx * S.mouse + (arrows ? (down(VK_RIGHT) - down(VK_LEFT)) * 90.0f * dt : 0));
-    C.pitch += (fc::K.invertY ? my : -my) * S.mouse + (arrows ? (down(VK_UP) - down(VK_DOWN)) * 60.0f * dt : 0);
+    C.yaw += C.yawSign * right;
+    C.pitch += up;
     if (C.pitch > 89) C.pitch = 89;
     if (C.pitch < -89) C.pitch = -89;
     if (C.yaw > 180) C.yaw -= 360;
     if (C.yaw < -180) C.yaw += 360;
-    if (!C.fr) C.roll += (down('E') - down('Q')) * fc::K.rollSpeed * mult * dt;   // E = clockwise
+    C.roll += roll;   // E = clockwise
     if (C.roll > 180) C.roll -= 360;
     if (C.roll < -180) C.roll += 360;
-    if (fc::zoomHeld()) {
-        C.fov = fc::zoom(C.fov, dt);
+    if (in.zoom) {
+        C.fov = fc::zoom(C.fov, in.zoom * dt);
         C.fovSet = true;
         fc::panelRedraw();
     }
-    double step = (double)C.speed * mult * dt;
-    int fw = down('W') - down('S'), sd = down('D') - down('A'), ud = down(VK_SPACE) - down(VK_CONTROL);
-    if (C.fr) { C.pos = C.pos + (v3(C.F.f) * fw + v3(C.F.r) * sd + v3(C.F.u) * ud) * step; return; }   // Space / Ctrl: screen up
+    double step = (double)C.speed * in.speed * dt;
+    if (C.fr) { C.pos = C.pos + (v3(C.F.f) * in.fwd + v3(C.F.r) * in.right + v3(C.F.u) * in.up) * step; return; }   // up = screen up
     V3 f = forward_of(C.yaw, C.pitch);
     V3 side = level_right(f);
-    C.pos = C.pos + (f * fw + side * sd + kUp * ud) * step;
+    C.pos = C.pos + (f * in.fwd + side * in.right + kUp * in.up) * step;
 }
 
 // ---- settings panel (Tab) ----
@@ -375,6 +369,7 @@ static void row_change(int r, int dir, bool big) {
     case R_MOUSE: S.mouse *= powf(1.1f, (float)(dir * k)); break;
     }
 }
+static void reset_view() { C.roll = 0; C.fr = false; C.fov = C.fovGame; C.fovSet = false; }
 static void row_reset(int r) {
     switch (r) {
     case R_SPEED: C.speed = S.speed; break;
@@ -404,6 +399,7 @@ static void panel_setup() {
     d.text = row_text;
     d.change = row_change;
     d.reset = row_reset;
+    d.resetView = reset_view;
     d.dim = row_dim;
     d.statusTitle = L"Status";
     d.statusMax = 2;
@@ -411,14 +407,15 @@ static void panel_setup() {
 }
 
 // ---- the controller detour (game thread) ----
-static fc::Press g_open, g_exit, g_dump, g_resetKey, g_hudKey;
+static fc::Press g_dump;
+static fc::Controls g_in;   // this frame's keys and controller (read in before_controller)
 static u64 g_frames;
 static int g_lastState = -1;
 static bool g_startRequested;
 
 // The game never writes these bytes itself, so 0 is always its own value.
 static void apply_ui() {
-    u8 v = C.on && C.hideUi ? 1 : 0;
+    u8 v = C.on ? 1 : 0;
     *at<u8>(G_SKIP_UI2D) = v;
     *at<u8>(G_SKIP_UI3D) = v;
 }
@@ -476,11 +473,10 @@ static void before_controller() {
     if (C.on && !C.needInit && state == 0) turn_off("the game left photo mode");
     if (g_dump(VK_F9, focused)) log_rows("F9");
 
-    bool open = g_open(fc::K.open, focused);
-    bool exit = g_exit(fc::K.exit, focused && C.on);
-    if (!open && !exit) return;
-    if (C.on) { turn_off(open ? "F5" : "Esc"); return; }
-    if (!open) return;
+    g_in = fc::controls(C.on, focused, fc::P.visible);
+    if (!g_in.open && !g_in.exit) return;
+    if (C.on) { turn_off(g_in.open ? "F5" : "Esc"); return; }
+    if (!g_in.open) return;
     if (!InterlockedCompareExchange(&g_settingsLoaded, 0, 0)) { logf("F5: settings not loaded yet"); return; }
     if (state == 0) {
         if (const char* missing = not_ready()) { logf("F5 ignored: the game is still loading (%s missing)", missing); return; }
@@ -488,7 +484,6 @@ static void before_controller() {
     C.on = true;
     C.needInit = true;
     C.startedByUs = state == 0;
-    C.hideUi = fc::K.hideMenus != 0;
     if (state == 0) {
         *at<int>(G_COUNTER) = 0;   // the controller starts photo mode in this same run
         g_startRequested = true;
@@ -515,12 +510,8 @@ static void after_controller() {
     if (C.on && state != 0 && cam) {
         if (C.needInit) { init_from_rows(); C.needInit = false; }
         float dt = frame_dt();
-        if (focused) {
-            fc::panelPoll(dt);
-            if (!fc::P.visible && g_resetKey('R', true)) { C.roll = 0; C.fr = false; C.fov = C.fovGame; C.fovSet = false; logf("roll and zoom reset"); }
-            if (g_hudKey(fc::K.hud, true)) { C.hideUi = !C.hideUi; logf("game UI %s", C.hideUi ? "hidden" : "shown"); }
-        }
-        move(dt, focused);
+        if (focused) fc::panelPoll(dt, g_in);
+        move(dt, focused, g_in);
         write_view(cam);
     }
     apply_ui();
@@ -575,6 +566,7 @@ static bool install_hook() {
 
 static DWORD WINAPI worker(void*) {
     fc::loadSettings("GodOfWar", kSettings, kSettingCount);
+    fc::pad::start();
     panel_setup();
     InterlockedExchange(&g_settingsLoaded, 1);
     for (int i = 0; i < 600 && !g_frames; i++) Sleep(500);
@@ -592,6 +584,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     HMODULE h = fc::loadOriginal("xinput1_4");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
+    fc::pad::hookImports();
     g_base = (u8*)GetModuleHandleW(nullptr);
     // Hooked here, before the game's code runs, so no thread can be inside the bytes being replaced.
     if (!check_sigs()) logf("not hooking: this isn't the GoW.exe the camera was made for (2022-05-25)");

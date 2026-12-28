@@ -66,6 +66,46 @@ inline void keyName(int vk, char* out, int n) {
     snprintf(out, n, "0x%02X", vk);
 }
 
+// ------------------------------------------------------------------ controller button names (fc_pad.h reads them)
+// XInput's own bit values, then the triggers as buttons (pressed more than half way).
+enum PadButton {
+    PAD_UP = 0x1, PAD_DOWN = 0x2, PAD_LEFT = 0x4, PAD_RIGHT = 0x8, PAD_START = 0x10, PAD_BACK = 0x20, PAD_LS = 0x40,
+    PAD_RS = 0x80, PAD_LB = 0x100, PAD_RB = 0x200, PAD_A = 0x1000, PAD_B = 0x2000, PAD_X = 0x4000, PAD_Y = 0x8000,
+    PAD_XINPUT = 0xF3FF, PAD_LT = 0x10000, PAD_RT = 0x20000
+};
+struct PadName { const char* name; int bit; };
+inline const PadName kPadNames[] = {   // the first name of each is the one written out; the others are also understood
+    {"A", PAD_A}, {"B", PAD_B}, {"X", PAD_X}, {"Y", PAD_Y}, {"LB", PAD_LB}, {"RB", PAD_RB}, {"LT", PAD_LT}, {"RT", PAD_RT},
+    {"LS", PAD_LS}, {"RS", PAD_RS}, {"Start", PAD_START}, {"Back", PAD_BACK}, {"Up", PAD_UP}, {"Down", PAD_DOWN},
+    {"Left", PAD_LEFT}, {"Right", PAD_RIGHT},
+    {"Cross", PAD_A}, {"Circle", PAD_B}, {"Square", PAD_X}, {"Triangle", PAD_Y}, {"L1", PAD_LB}, {"R1", PAD_RB},
+    {"L2", PAD_LT}, {"R2", PAD_RT}, {"L3", PAD_LS}, {"R3", PAD_RS}, {"Options", PAD_START}, {"Share", PAD_BACK},
+    {"Create", PAD_BACK}, {"Menu", PAD_START}, {"View", PAD_BACK},
+};
+// "B", "LS+RS", "None" (0). Returns -1 if not understood.
+inline int padFromName(const char* s) {
+    if (_stricmp(s, "None") == 0) return 0;
+    int mask = 0;
+    for (;;) {
+        while (*s == ' ') s++;
+        size_t k = strcspn(s, "+"), len = k;
+        while (len && s[len - 1] == ' ') len--;
+        int bit = 0;
+        for (const PadName& p : kPadNames) if (strlen(p.name) == len && _strnicmp(s, p.name, len) == 0) bit = p.bit;
+        if (!bit) return -1;
+        mask |= bit;
+        if (!s[k]) return mask;
+        s += k + 1;
+    }
+}
+inline void padName(int mask, char* out, int n) {
+    if (!mask) { snprintf(out, n, "None"); return; }
+    int at = 0;
+    out[0] = 0;
+    for (const PadName& p : kPadNames)
+        if ((mask & p.bit) && at < n) { at += snprintf(out + at, n - at, "%s%s", at ? "+" : "", p.name); mask &= ~p.bit; }
+}
+
 // ------------------------------------------------------------------ paths
 inline wchar_t g_settingsDir[MAX_PATH];   // %APPDATA%\viewpoint-freecam
 
@@ -197,12 +237,12 @@ struct IniText {
 };
 
 // ------------------------------------------------------------------ settings
-enum SType { ST_INT, ST_FLOAT, ST_KEY, ST_STR };
+enum SType { ST_INT, ST_FLOAT, ST_KEY, ST_STR, ST_PAD };
 struct Setting {
     const char* section;
     const char* key;
     SType type;
-    void* ptr;          // int* / float* / int* (virtual-key code) / char[size]
+    void* ptr;          // int* / float* / int* (virtual-key code) / char[size] / int* (PAD_* bits)
     int size;           // ST_STR buffer size
     const char* help;   // description written above the default ('\n' = new comment line)
     char def[200];      // built-in default as text (taken from *ptr the first time settings are loaded)
@@ -213,6 +253,7 @@ inline void settingText(const Setting& s, char* out, int n) {
     case ST_INT: snprintf(out, n, "%d", *(int*)s.ptr); break;
     case ST_FLOAT: snprintf(out, n, "%g", *(float*)s.ptr); break;
     case ST_KEY: keyName(*(int*)s.ptr, out, n); break;
+    case ST_PAD: padName(*(int*)s.ptr, out, n); break;
     case ST_STR: snprintf(out, n, "%s", (char*)s.ptr); break;
     }
 }
@@ -222,6 +263,7 @@ inline bool settingParse(const Setting& s, const char* v) {
     case ST_INT: { long x = strtol(v, &e, 0); if (e == v || *e) return false; *(int*)s.ptr = (int)x; return true; }
     case ST_FLOAT: { double x = strtod(v, &e); if (e == v || *e) return false; *(float*)s.ptr = (float)x; return true; }
     case ST_KEY: { int k = keyFromName(v); if (k < 0) return false; *(int*)s.ptr = k; return true; }
+    case ST_PAD: { int k = padFromName(v); if (k < 0) return false; *(int*)s.ptr = k; return true; }
     case ST_STR: snprintf((char*)s.ptr, s.size, "%s", v); return true;
     }
     return false;
@@ -229,14 +271,20 @@ inline bool settingParse(const Setting& s, const char* v) {
 
 // ---- settings every camera shares (settings.ini). One table, so every game writes the same defaults.
 struct SharedSettings {
-    int open = VK_F5, exit = VK_ESCAPE, panel = VK_TAB, pause = VK_F6, hud = 'H';
+    int open = VK_F5, exit = VK_ESCAPE, panel = VK_TAB, pause = VK_F6;
     int panelOnStart = 1, panelInFrame = 1;
     float wheelStep = 1.25f;
     char mouseLook[16] = "always";
     int invertY = 0;
     float rollSpeed = 45.0f;   // Q / E, degrees a second (E = clockwise)
     int freeRotation = 0;      // 1 = turns about the camera's own axes (no fixed up)
-    int keepOnLevelChange = 1, pauseOnOpen = 1, hideHud = 1, hideMenus = 1, keepLook = 1;
+    int keepOnLevelChange = 1, pauseOnOpen = 1, keepLook = 1;
+    int padOn = 1;             // controller (fc_pad.h)
+    int padOpen = 0, padExit = PAD_B, padPanel = PAD_BACK, padPause = PAD_START, padUp = PAD_RT, padDown = PAD_LT,
+        padZoomIn = PAD_X, padZoomOut = PAD_A, padRollLeft = PAD_LB, padRollRight = PAD_RB, padFast = PAD_LS,
+        padSlow = PAD_RS, padReset = PAD_Y;
+    float padLookSpeed = 120.0f, padDeadZone = 0.15f;
+    int padInvertY = 0;
 };
 inline SharedSettings K;
 inline Setting kShared[] = {
@@ -244,7 +292,6 @@ inline Setting kShared[] = {
     {"Keys", "Exit", ST_KEY, &K.exit, 0, "Camera off."},
     {"Keys", "Panel", ST_KEY, &K.panel, 0, "Settings panel on / off while the camera is on."},
     {"Keys", "Pause", ST_KEY, &K.pause, 0, "Game paused / running (Redout, Gravel, From Dust, Dying Light, Titan Quest)."},
-    {"Keys", "Hud", ST_KEY, &K.hud, 0, "Game menus / race HUD shown / hidden while the camera is on (Redout, Gravel, From Dust)."},
     {"Camera", "PanelOnStart", ST_INT, &K.panelOnStart, 0, "1 = the settings panel shows when the camera goes on."},
     {"Camera", "PanelInFrame", ST_INT, &K.panelInFrame, 0, "1 = the settings panel is drawn into the game's picture, so it also shows in exclusive fullscreen\n(Direct3D 11 games; others use 0 anyway); 0 = its own window over the game (windowed / borderless only)."},
     {"Camera", "WheelSpeedStep", ST_FLOAT, &K.wheelStep, 0, "Mouse wheel: each notch up multiplies the flying speed by this, each notch down divides by it."},
@@ -254,9 +301,24 @@ inline Setting kShared[] = {
     {"Camera", "FreeRotation", ST_INT, &K.freeRotation, 0, "1 = turns about the camera's own axes, as in a spaceship: no limit looking up / down, mouse up always\nlooks towards the top of the screen, Q / E rolls about the view, Space / Ctrl move along the screen's up.\n0 = turns about the world's up (No Man's Sky: the planet's), with Q / E tilting the picture (not Titan Quest: its\ncamera can't roll; No Man's Sky's own default is 1)."},
     {"Camera", "KeepOnLevelChange", ST_INT, &K.keepOnLevelChange, 0, "1 = after a level change (e.g. race start) the camera switches on again in the new level (Redout, Gravel)."},
     {"Camera", "PauseOnOpen", ST_INT, &K.pauseOnOpen, 0, "1 = the game pauses while the camera is on (unless it was paused already) (Redout, Gravel, Dying Light, From Dust, Titan Quest)."},
-    {"Camera", "HideHud", ST_INT, &K.hideHud, 0, "1 = the engine HUD is hidden while the camera is on (Redout, Gravel)."},
-    {"Camera", "HideMenus", ST_INT, &K.hideMenus, 0, "1 = the game's menus / race HUD (UMG widgets) are hidden while the camera is on; the Hud key toggles\nthem (Redout, Gravel, From Dust)."},
     {"Camera", "KeepLook", ST_INT, &K.keepLook, 0, "1 = start from the previous camera's look (its post-process: depth of field, colour, photo-mode\neffects); 0 = engine defaults (Redout, Gravel)."},
+    {"Pad", "Enabled", ST_INT, &K.padOn, 0, "1 = the camera can be flown with a controller, which the game doesn't see meanwhile. Left stick: fly, right stick:\nlook, D-pad up / down: speed; with the settings panel shown the D-pad works the panel. 0 = controllers left alone."},
+    {"Pad", "Open", ST_PAD, &K.padOpen, 0, "Camera on / off. None = keyboard only. Buttons: A, B, X, Y, LB, RB, LT, RT, LS / RS (stick clicks), Start, Back,\nUp, Down, Left, Right, or PlayStation names (Cross, L1, L3, Options, ...). Several joined with + must be held\ntogether, e.g. LS+RS; the game still sees the buttons that open the camera, so pick some it doesn't use."},
+    {"Pad", "Exit", ST_PAD, &K.padExit, 0, "Camera off."},
+    {"Pad", "Panel", ST_PAD, &K.padPanel, 0, "Settings panel on / off."},
+    {"Pad", "Pause", ST_PAD, &K.padPause, 0, "Game paused / running, while the camera is on."},
+    {"Pad", "Up", ST_PAD, &K.padUp, 0, "Held: up (a trigger: faster the further it's pressed)."},
+    {"Pad", "Down", ST_PAD, &K.padDown, 0, "Held: down."},
+    {"Pad", "ZoomIn", ST_PAD, &K.padZoomIn, 0, "Held: zooms in."},
+    {"Pad", "ZoomOut", ST_PAD, &K.padZoomOut, 0, "Held: zooms out."},
+    {"Pad", "RollLeft", ST_PAD, &K.padRollLeft, 0, "Held: rolls as Q."},
+    {"Pad", "RollRight", ST_PAD, &K.padRollRight, 0, "Held: rolls as E."},
+    {"Pad", "Fast", ST_PAD, &K.padFast, 0, "Held: faster, as Shift; in the settings panel: bigger steps."},
+    {"Pad", "Slow", ST_PAD, &K.padSlow, 0, "Held: slower, as Alt."},
+    {"Pad", "Reset", ST_PAD, &K.padReset, 0, "As R: resets the settings panel's selected row (with Fast held: every row), or roll and zoom while it's hidden."},
+    {"Pad", "LookSpeed", ST_FLOAT, &K.padLookSpeed, 0, "Right stick pushed all the way: degrees a second."},
+    {"Pad", "DeadZone", ST_FLOAT, &K.padDeadZone, 0, "Part of a stick's travel around the middle that does nothing (0.15 = 15%)."},
+    {"Pad", "InvertY", ST_INT, &K.padInvertY, 0, "1 = right stick up / down flipped (stick up looks down)."},
 };
 constexpr int kSharedCount = sizeof kShared / sizeof *kShared;
 

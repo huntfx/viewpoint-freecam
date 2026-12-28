@@ -10,9 +10,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 ## Keys
 | Key | Does |
 |---|---|
-| F6 | nothing: photo mode always pauses the game |
-| H | the game's menus and HUD shown / hidden (hidden at the start when `HideMenus` = 1) |
-| R (panel hidden) | reset roll and zoom |
+| F6 | nothing: photo mode always pauses the game (the controller's Pause likewise) |
 | F9 | write the photo camera's state to the log |
 
 ## Panel rows
@@ -25,7 +23,7 @@ Grey row: the field of view photo mode started with, unchanged.
 ## Settings
 `%APPDATA%\viewpoint-freecam\GodOfWar.ini`:
 - `[Camera]` Speed 8 (metres a second), MouseSensitivity 0.1 (° a mouse count).
-- Shared settings used: the keys, PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, InvertY, RollSpeed, FreeRotation, HideMenus. The others don't apply (photo mode pauses and keeps its own look).
+- Shared settings used: the keys, PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, InvertY, RollSpeed, FreeRotation, `[Pad]`. The others don't apply (photo mode pauses and keeps its own look).
 
 ## Limits
 - F5 only works where the game allows photo mode, and does nothing while a level is still loading (press it again once the level shows).

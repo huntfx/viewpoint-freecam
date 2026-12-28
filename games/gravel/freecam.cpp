@@ -26,6 +26,7 @@
 #include <intrin.h>
 #include "proxies/xinput1_3/stub_names.h"
 #include "freecam_common.h"   // common/viewpoint-freecam: log, settings files
+#include "fc_pad_unreal.h"
 using fc::logf;
 
 typedef unsigned char u8;
@@ -1330,11 +1331,11 @@ static void freecam_on(bool afterLevelChange = false) {
         }
         C.hiddenHud = nullptr;
         u8* hud = (u8*)rd(pc, OFF_PC_MYHUD);
-        if (fc::K.hideHud != 0 && hud && (hud[OFF_HUD_FLAGS] & HUD_SHOW_BIT)) {
+        if (hud && (hud[OFF_HUD_FLAGS] & HUD_SHOW_BIT)) {
             hud[OFF_HUD_FLAGS] &= ~HUD_SHOW_BIT;
             C.hiddenHud = hud;
         }
-        if (fc::K.hideMenus != 0) widgets_hide(vp);
+        widgets_hide(vp);
         QueryPerformanceCounter(&C.last);
         set_view_target(pc, pc);
         apply_fixed_style(pcm);
@@ -1370,8 +1371,50 @@ static void freecam_rearm() {
     }
 }
 
+static void open_pressed(const char* what) {
+    if (C.on) freecam_off(what);
+    else if (C.rearm) { C.rearm = false; logf("%s: switching on again after the level change cancelled", what); }
+    else freecam_on();
+}
+static void panel_toggle() { P.visible = !P.visible; panel_update(); }
+// Panel keys: arrows and R; `big` = Shift. R with the panel hidden resets roll and zoom.
+static void panel_key(WPARAM wp, bool big) {
+    if (!P.visible) {
+        if (wp == 'R') { C.roll = 0; C.fov = C.startFov; }
+        return;
+    }
+    if (wp == VK_UP) P.sel = (P.sel + NROWS - 1) % NROWS;
+    else if (wp == VK_DOWN) P.sel = (P.sel + 1) % NROWS;
+    else if (wp == VK_LEFT) row_change(-1, big);
+    else if (wp == VK_RIGHT) row_change(1, big);
+    else if (wp == 'R' && big) for (int i = 0; i < NROWS; i++) row_reset(i);
+    else if (wp == 'R') row_reset(P.sel);
+    else return;
+    panel_redraw();
+}
+static void speed_notches(float notches) {
+    C.speed = fc::wheelSpeed(C.speed, notches, fc::K.wheelStep);
+    if (C.speed < 1) C.speed = 1;
+    logf("free camera speed %.0f cm/s", C.speed);
+    panel_redraw();
+}
+// Controller buttons (key presses come from the window's messages); returns the frame's controls.
+static fc::Controls read_controls() {
+    fc::Controls in = fc::controls(C.on, GetForegroundWindow() == g_hwnd, P.visible, fc::KeysFromMessages);
+    if (in.open) open_pressed("controller");
+    else if (in.exit) freecam_off("controller");
+    if (!C.on) return in;
+    if (in.panel) panel_toggle();
+    if (in.pause) toggle_pause();
+    if (in.panelKey) panel_key(in.panelKey, in.fast);
+    if (in.reset) panel_key('R', in.fast);
+    if (in.notches) speed_notches((float)in.notches);
+    return in;
+}
+
 // Once per frame on the game thread, before the world tick.
 static void freecam_frame() {
+    fc::Controls in = read_controls();
     if (!C.on) { if (C.rearm) freecam_rearm(); return; }
     __try {
         void* vp = nullptr;
@@ -1406,14 +1449,8 @@ static void freecam_frame() {
         }
         if (GetForegroundWindow() == g_hwnd) {
             const float rad = 3.14159265f / 180.0f;
-            float lookR = 0, lookU = 0;   // degrees: right, up
-            float rmult = key(VK_SHIFT) ? 2.0f : key(VK_MENU) ? 0.25f : 1.0f;
-            float roll = (float)(key('E') - key('Q')) * fc::K.rollSpeed * rmult * dt;
-            if (!P.visible) {  // with the panel shown the arrow keys work the panel
-                lookR += (float)(key(VK_RIGHT) - key(VK_LEFT)) * 90.0f * dt;
-                lookU += (float)(key(VK_UP) - key(VK_DOWN)) * 60.0f * dt;
-            }
-            C.fov += (float)(key('X') - key('Z')) * 30.0f * dt;
+            float lookR = in.lookRight * dt, lookU = in.lookUp * dt, roll = in.roll * dt;   // degrees: right, up, clockwise
+            C.fov += in.zoom * dt;
             bool wantLook = C.lookAlways ? !C.lookPaused : key(VK_RBUTTON);
             if (wantLook && !C.looking) start_looking();
             if (!wantLook && C.looking) stop_looking();
@@ -1436,10 +1473,8 @@ static void freecam_frame() {
                 if (C.roll > 180) C.roll -= 360;
                 if (C.roll < -180) C.roll += 360;
             }
-            float mult = key(VK_SHIFT) ? 4.0f : key(VK_MENU) ? 0.25f : 1.0f;
-            float step = C.speed * mult * dt;
-            float f = (float)(key('W') - key('S')), r = (float)(key('D') - key('A'));
-            float u = (float)(key(VK_SPACE) - key(VK_CONTROL));
+            float step = C.speed * in.speed * dt;
+            float f = in.fwd, r = in.right, u = in.up;
             if (C.fr) {   // Space / Ctrl along the screen's up
                 fc::D3 d = C.F.f * f + C.F.r * r + C.F.u * u;
                 C.x += (float)d.x * step; C.y += (float)d.y * step; C.z += (float)d.z * step;
@@ -1563,7 +1598,7 @@ static bool hook_request_resolution() {
 }
 
 static bool is_cam_key(WPARAM vk) {
-    if ((int)vk == fc::K.panel || (int)vk == fc::K.hud) return true;
+    if ((int)vk == fc::K.panel) return true;
     switch (vk) {
     case 'W': case 'A': case 'S': case 'D': case 'Q': case 'E': case 'Z': case 'X': case 'R':
     case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_SHIFT: case VK_CONTROL: case VK_SPACE:
@@ -1584,47 +1619,23 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
         }
         if (msg == WM_KEYDOWN) {
             bool first = !(lp & (1 << 30));
-            if ((int)wp == fc::K.panel && first) { P.visible = !P.visible; panel_update(); }
-            if ((int)wp == fc::K.hud && first) {
-                void* vp = nullptr;
-                local_controller(&vp, true);
-                if (W.hidden) widgets_show(); else widgets_hide(vp);
-            }
-            if (P.visible) {  // panel keys (auto-repeat allowed)
-                bool big = key(VK_SHIFT);
-                if (wp == VK_UP) P.sel = (P.sel + NROWS - 1) % NROWS;
-                if (wp == VK_DOWN) P.sel = (P.sel + 1) % NROWS;
-                if (wp == VK_LEFT) row_change(-1, big);
-                if (wp == VK_RIGHT) row_change(1, big);
-                if (wp == 'R' && first) {
-                    if (big) for (int i = 0; i < NROWS; i++) row_reset(i);
-                    else row_reset(P.sel);
-                }
-                if (wp == VK_UP || wp == VK_DOWN || wp == VK_LEFT || wp == VK_RIGHT || wp == 'R') panel_redraw();
-            } else if (wp == 'R' && first) {
-                C.roll = 0;
-                C.fov = C.startFov;
-            }
+            if ((int)wp == fc::K.panel && first) panel_toggle();
+            if (first || wp != 'R') panel_key(wp, key(VK_SHIFT));   // auto-repeat for the arrows
         }
         return is_cam_key(wp);
     case WM_SYSKEYDOWN: case WM_SYSKEYUP:
         return wp == VK_MENU;  // Alt = slow; Alt+F4 etc. still pass
     case WM_CHAR:
-        return wp && wp < 128 && strchr("wasdqezxrhWASDQEZXRH \t", (int)wp);
+        return wp && wp < 128 && strchr("wasdqezxrWASDQEZXR \t", (int)wp);
     // Right button: hidden from the game. It no longer pauses mouse look (build 3): the game keeps the cursor hidden
     // and captured, so pausing gave nothing to point with. CamMouseLook=hold still looks only while it's held.
     case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
         return true;
     case WM_MOUSEMOVE:
         return C.looking;
-    case WM_MOUSEWHEEL: {
-        float notches = (float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA;
-        C.speed *= powf(fc::K.wheelStep, notches);
-        if (C.speed < 1) C.speed = 1;
-        logf("free camera speed %.0f cm/s", C.speed);
-        panel_redraw();
+    case WM_MOUSEWHEEL:
+        speed_notches((float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
         return true;
-    }
     case WM_INPUT: {
         if (!C.looking) return false;
         RAWINPUT ri;
@@ -1646,9 +1657,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if ((msg == WM_KEYDOWN || msg == WM_KEYUP) && is_action_key(wp)) {
         if (msg == WM_KEYDOWN && !(lp & (1 << 30))) {
             if ((int)wp == fc::K.open) {
-                if (C.on) freecam_off("F5");
-                else if (C.rearm) { C.rearm = false; logf("F5: switching on again after the level change cancelled"); }
-                else freecam_on();
+                open_pressed("F5");
             } else if ((int)wp == fc::K.pause) {
                 if (g_ok) toggle_pause();
             } else {
@@ -1682,6 +1691,7 @@ static BOOL CALLBACK find_window(HWND h, LPARAM out) {
 
 static DWORD WINAPI worker(void*) {
     load_settings();
+    fc::pad::start();
     g_ok = find_code();
     if (g_ok) { hook_request_resolution(); hook_peek(); }
     for (;;) {
@@ -1693,6 +1703,7 @@ static DWORD WINAPI worker(void*) {
                 g_orig = prev;
                 g_hwnd = h;
                 g_gameThread = GetWindowThreadProcessId(h, nullptr);
+                fc::pad::unreal::start(h, 16);   // OnControllerAnalog's place (Unreal 4.17)
                 logf("hooked game window %p; keys from %ls\\settings.ini / %s.ini", h, fc::g_settingsDir, game_id());
             }
         }
@@ -1706,10 +1717,11 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 16 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 20 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
+    fc::pad::hookImports();
     CloseHandle(CreateThread(nullptr, 0, worker, nullptr, 0, nullptr));
     return TRUE;
 }

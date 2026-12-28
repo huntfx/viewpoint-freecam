@@ -1044,7 +1044,6 @@ static bool gameFocused(RECT* client) {
 }
 
 static LARGE_INTEGER g_freq, g_last;
-static bool g_toggleWasDown;
 static POINT g_anchor;
 static float g_speed;                   // current flying speed (wheel changes it; starts at S.speed)
 
@@ -1336,7 +1335,7 @@ static int gameEnv(void* root) {                   // what the game picks for a 
     } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
 
-static void flyFrame(void* cam, float dt, const RECT& rc) {
+static void flyFrame(void* cam, float dt, const RECT& rc, const fc::Controls& in) {
     static void* lastRegion;
     void* reg = ((WorldVec3*)((char*)cam + TARGET_OFS))->region;
     g_camRegion = reg;
@@ -1369,8 +1368,7 @@ static void flyFrame(void* cam, float dt, const RECT& rc) {
         if (!(n > 0) || !_finite(n)) n = g_gameNear;
         if (g_gameNear > 0 && GetNear(cam, 0) != n) SetNear(cam, 0, n);
         g_curNear = n;
-        // Z / X zoom in / out at 30 degrees a second while held (as in the Redout / Gravel cameras)
-        if (fc::zoomHeld() && g_gameFov > 0) S.fov = fc::zoom(S.fov > 0 ? S.fov : g_gameFov * 57.29578f, dt);
+        if (in.zoom && g_gameFov > 0) S.fov = fc::zoom(S.fov > 0 ? S.fov : g_gameFov * 57.29578f, in.zoom * dt);
         float fv = S.fov > 0 ? S.fov / 57.29578f : g_gameFov;   // FieldOfView held each frame (0 = game's)
         if (fv > 0 && GetFov(cam, 0) != fv) SetFov(cam, 0, fv);
     }
@@ -1520,8 +1518,8 @@ static void flyFrame(void* cam, float dt, const RECT& rc) {
     float dx = (float)(c.x - g_anchor.x), dy = (float)(c.y - g_anchor.y);
     SetCursorPos(g_anchor.x, g_anchor.y);
     const float rad = 3.14159265f / 180.0f;
-    float yaw = GetYaw(cam, 0) - dx * S.sens * rad;  // mouse right = yaw down (same sign as the game's own)
-    float pitch = GetPitch(cam, 0) + (fc::K.invertY ? -dy : dy) * S.sens * rad;  // mouse down = look down
+    float yaw = GetYaw(cam, 0) - (dx * S.sens + in.lookRight * dt) * rad;  // mouse right = yaw down (same sign as the game's own)
+    float pitch = GetPitch(cam, 0) + ((fc::K.invertY ? -dy : dy) * S.sens - in.lookUp * dt) * rad;  // mouse down = look down
     const float lim = 89.5f * rad;
     if (pitch > lim) pitch = lim;
     if (pitch < -lim) pitch = -lim;
@@ -1530,16 +1528,9 @@ static void flyFrame(void* cam, float dt, const RECT& rc) {
     SetPitch(cam, 0, pitch);
 
     // movement: forward = from eye towards target = -(cos p sin y, sin p, cos p cos y); right = (cos y, 0, -sin y)
-    float f = 0, r = 0, u = 0;
-    if (down('W')) f += 1;
-    if (down('S')) f -= 1;
-    if (down('D')) r += 1;
-    if (down('A')) r -= 1;
-    if (down(VK_SPACE)) u += 1;
-    if (down(VK_CONTROL)) u -= 1;
+    float f = in.fwd, r = in.right, u = in.up;
     if (f == 0 && r == 0 && u == 0) return;
-    float v = g_speed * dt;
-    if (down(VK_SHIFT)) v *= S.fast;
+    float v = g_speed * (in.fast ? S.fast : in.speed) * dt;   // this game has its own Fast factor
     float cp = cosf(pitch), sp = sinf(pitch), cy = cosf(yaw), sy = sinf(yaw);
     Vec3 m = {(-f * cp * sy + r * cy) * v, (-f * sp + u) * v, (-f * cp * cy - r * sy) * v};
     WorldVec3* target = (WorldVec3*)((char*)cam + TARGET_OFS);
@@ -1603,6 +1594,7 @@ static void rowChange(int i, int dir, bool big) {
     case R_CAVEL: g_caveLightOn = !g_caveLightOn; break;
     }
 }
+static void resetView() { S.fov = g_iniS.fov; }   // no roll in this game
 static void rowReset(int i) {
     const auto& d = g_iniS;
     switch (i) {
@@ -1657,7 +1649,7 @@ static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.title = L"Free camera";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
-    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.dim = rowIsGame;
+    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
     d.statusTitle = L"Status"; d.statusMax = 6; d.status = panelStatus; d.refresh = countAreas;
 }
 
@@ -1670,8 +1662,8 @@ static void __fastcall hookUpdate(void* cam, void* edx) {
 
         RECT rc;
         bool focused = gameFocused(&rc);
-        bool t = focused && down(fc::K.open);
-        if (t && !g_toggleWasDown) {
+        fc::Controls in = fc::controls(g_flying != 0, focused, fc::P.visible);
+        if (in.open) {
             if (g_flying) { leaveFly(cam); InterlockedExchange(&g_flying, 0); }
             else {
                 enterFly(cam);
@@ -1681,9 +1673,7 @@ static void __fastcall hookUpdate(void* cam, void* edx) {
                 InterlockedExchange(&g_flying, 1);
             }
         }
-        g_toggleWasDown = t;
-        static fc::Press exitKey;   // Exit (Esc): camera off; the game never sees the press (keys are held back while flying)
-        if (exitKey(fc::K.exit, focused && g_flying) && g_flying) {
+        if (in.exit && g_flying) {   // the game never sees the press (keys are held back while flying)
             leaveFly(cam); InterlockedExchange(&g_flying, 0);
             logf("free camera off (Exit key)");
         }
@@ -1694,8 +1684,7 @@ static void __fastcall hookUpdate(void* cam, void* edx) {
             logf("shadows while flying: %s (Shadows key)", g_shadowsOff ? "off" : "on");
         }
         shadowKeyWasDown = sk;
-        static fc::Press pauseKey;  // Pause (F6): flips the game's own pause, whoever set it
-        if (pauseKey(fc::K.pause, focused && g_flying) && g_flying) setPause(!gamePaused(), "Pause key");
+        if (in.pause && g_flying) setPause(!gamePaused(), "Pause key");
         static bool portalKeyWasDown, dumpKeyWasDown;
         bool pk = focused && g_flying && down(S.portalKey);
         if (pk && !portalKeyWasDown) {
@@ -1744,13 +1733,13 @@ static void __fastcall hookUpdate(void* cam, void* edx) {
         if (g_flying && focused) {
             wrapWindow(GetForegroundWindow());
             LONG w = InterlockedExchange(&g_wheel, 0);
-            if (w) {
-                g_speed *= powf(fc::K.wheelStep, (float)w / WHEEL_DELTA);
+            if (w || in.notches) {
+                g_speed = fc::wheelSpeed(g_speed, (float)w / WHEEL_DELTA + in.notches, fc::K.wheelStep);
                 logf("speed %.3g", g_speed);
             }
             g_anchor = {(rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2};
-            flyFrame(cam, dt, rc);
-            fc::panelPoll(dt);
+            flyFrame(cam, dt, rc, in);
+            fc::panelPoll(dt, in);
         }
         fc::panelUpdate(g_hwnd, g_flying != 0);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -1891,9 +1880,12 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 67 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 71 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         g_iniS = S;
+        fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game
+        fc::pad::hookImports();
+        fc::pad::start();
         panelInit();
         g_speed = S.speed;
         CreateThread(nullptr, 0, watcher, nullptr, 0, nullptr);

@@ -9,13 +9,13 @@
 //   change(row, dir, big)     ← / → pressed (dir -1 / +1; big = Shift held: the usual 5 steps)
 //   reset(row)                R (Shift+R calls it for every row)
 //   dim(row)                  optional: drawn grey (e.g. showing the game's own value)
+//   resetView()               R while the panel is hidden: roll and zoom back to normal
 //   shown(row)                optional: row left out (e.g. not available in this game / level)
 //   statusTitle / status()    optional read-only block under the rows (loading, memory, frame time...)
 //   refresh()                 optional: called twice a second while shown, to gather status data
-// Keys: either poll with panelPoll() once a frame (games whose keyboard input is already held back from the game),
-// or pass WM_KEYDOWN presses to panelPress() (games where the DLL filters window messages).
+// Keys and controller: panelPoll() once a frame with fc::controls()'s result.
 #pragma once
-#include "fc_input.h"
+#include "fc_controls.h"
 #include "fc_settings.h"
 #include "fc_overlay.h"
 #include <wchar.h>
@@ -39,6 +39,7 @@ struct PanelDef {
     void (*text)(int row, wchar_t* v, int n) = nullptr;
     void (*change)(int row, int dir, bool big) = nullptr;
     void (*reset)(int row) = nullptr;
+    void (*resetView)() = nullptr;
     bool (*dim)(int row) = nullptr;
     bool (*shown)(int row) = nullptr;
     const wchar_t* statusTitle = nullptr;
@@ -54,7 +55,7 @@ struct PanelState {
     PanelDef def;
     bool visible = false;
     int sel = 0;
-    float frameMs = 0;           // smoothed frame time (panelPoll / panelFrame)
+    float frameMs = 0;           // smoothed frame time (panelFrame)
     HFONT font = nullptr, bold = nullptr;
     int fontH = 0;
     DWORD lastRefresh = 0;
@@ -219,18 +220,12 @@ inline void panelFrame(float dt) {
     }
 }
 
-// Polled keys, once a frame while the camera is on and the game has focus: show / hide key (K.panel), then the panel keys
-// with held-key repeat (not for R).
-inline void panelPoll(float dt) {
-    static Press toggle;
-    if (toggle(K.panel)) panelToggle();
-    static const int vks[5] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 'R'};
-    static Repeat rep[5];
-    bool big = down(VK_SHIFT);
-    for (int k = 0; k < 5; k++) {
-        bool fire = rep[k](vks[k], k < 4);
-        if (fire && P.visible) panelPress(vks[k], big);
-    }
+// Once a frame while the camera is on and the game has focus: show / hide, then the panel's keys and buttons.
+inline void panelPoll(float dt, const Controls& in) {
+    if (in.panel) panelToggle();
+    if (in.panelKey) panelPress(in.panelKey, in.fast);
+    if (in.reset && P.visible) panelPress('R', in.fast);
+    else if (in.reset && P.def.resetView) { P.def.resetView(); logf("roll and zoom reset"); }
     panelFrame(dt);
 }
 

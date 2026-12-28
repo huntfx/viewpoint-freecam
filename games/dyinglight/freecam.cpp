@@ -43,7 +43,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 12;
+static const int BUILD = 16;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -118,7 +118,7 @@ static struct {
     bool on;
     bool needInit;
     bool pausedByUs;
-    bool uiHidden;      // we hid the level's UI (H); put back when the camera goes off
+    bool uiHidden;      // we hid the level's UI; put back when the camera goes off
     void* uiLevel;      // the level whose UI we hid
     void* level;        // level and camera the view was taken from
     void* cam;
@@ -440,22 +440,20 @@ static float frame_dt() {
     return dt > 0.1f ? 0.1f : dt < 0 ? 0 : dt;
 }
 
-static void move(float dt, bool focused) {
+static void move(float dt, bool focused, const fc::Controls& in) {
     LONG mx = InterlockedExchange(&C.mx, 0), my = InterlockedExchange(&C.my, 0);
     LONG wheel = InterlockedExchange(&C.wheel, 0);
-    if (wheel) {
-        C.speed = fc::wheelSpeed(C.speed, (float)wheel / WHEEL_DELTA, fc::K.wheelStep);
+    if (wheel || in.notches) {
+        C.speed = fc::wheelSpeed(C.speed, (float)wheel / WHEEL_DELTA + in.notches, fc::K.wheelStep);
         logf("speed %.2f m/s", C.speed);
         fc::panelRedraw();
     }
     if (!focused) return;
     bool look = _stricmp(fc::K.mouseLook, "hold") != 0 || down(VK_RBUTTON);
-    bool arrows = !fc::P.visible;
     if (!look) mx = my = 0;
-    double yaw = mx * S.mouse + (arrows ? (down(VK_RIGHT) - down(VK_LEFT)) * 90.0 * dt : 0);       // + = right
-    double pitch = (fc::K.invertY ? my : -my) * S.mouse + (arrows ? (down(VK_UP) - down(VK_DOWN)) * 60.0 * dt : 0);        // + = up
-    float mult = down(VK_SHIFT) ? 4.0f : down(VK_MENU) ? 0.25f : 1.0f;
-    double roll = (down('E') - down('Q')) * fc::K.rollSpeed * mult * dt;
+    double yaw = mx * S.mouse + in.lookRight * dt;       // + = right
+    double pitch = (fc::K.invertY ? my : -my) * S.mouse + in.lookUp * dt;        // + = up
+    double roll = in.roll * dt;
     if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
         if (C.fr) C.roll = fc::uprightRoll(C.roll);
         C.fr = false;
@@ -482,16 +480,15 @@ static void move(float dt, bool focused) {
     C.roll += roll;
     if (C.roll > 180) C.roll -= 360;
     if (C.roll < -180) C.roll += 360;
-    if (fc::zoomHeld()) {
-        C.fov = fc::zoom(C.fovSet ? C.fov : C.fovGame, dt);
+    if (in.zoom) {
+        C.fov = fc::zoom(C.fovSet ? C.fov : C.fovGame, in.zoom * dt);
         C.fovSet = true;
         fc::panelRedraw();
     }
-    double step = (double)C.speed * mult * dt;
+    double step = (double)C.speed * in.speed * dt;
     V3 rn = norm(cross(C.fwd, C.W));
-    int fw = down('W') - down('S'), sd = down('D') - down('A'), ud = down(VK_SPACE) - down(VK_CONTROL);
-    if (C.fr) C.pos = C.pos + (v3(C.F.f) * fw + v3(C.F.r) * sd + v3(C.F.u) * ud) * step;   // Space / Ctrl: screen up
-    else C.pos = C.pos + (C.fwd * fw + rn * sd + C.W * ud) * step;
+    if (C.fr) C.pos = C.pos + (v3(C.F.f) * in.fwd + v3(C.F.r) * in.right + v3(C.F.u) * in.up) * step;   // up = screen up
+    else C.pos = C.pos + (C.fwd * in.fwd + rn * in.right + C.W * in.up) * step;
 }
 
 // ---- settings panel (Tab) ----
@@ -517,6 +514,7 @@ static void row_change(int r, int dir, bool big) {
     case R_MOUSE: S.mouse *= powf(1.1f, (float)(dir * k)); break;
     }
 }
+static void reset_view() { C.roll = 0; C.fr = false; C.fov = C.fovGame; C.fovSet = false; }
 static void row_reset(int r) {
     switch (r) {
     case R_SPEED: C.speed = S.speed; break;
@@ -547,6 +545,7 @@ static void panel_setup() {
     d.text = row_text;
     d.change = row_change;
     d.reset = row_reset;
+    d.resetView = reset_view;
     d.dim = row_dim;
     d.statusTitle = L"Status";
     d.statusMax = 3;
@@ -564,7 +563,7 @@ static void set_paused(void* level, bool want, const char* why) {
     fc::panelRedraw();
 }
 
-// ---- HUD (H): the level's UI manager hidden, as the game's developer free camera does ----
+// ---- HUD: the level's UI manager hidden, as the game's developer free camera does ----
 static void set_ui_hidden(void* level, bool hide, const char* why) {
     if (hide == C.uiHidden) return;
     if (hide) {
@@ -584,7 +583,7 @@ static void set_ui_hidden(void* level, bool hide, const char* why) {
 }
 
 // ---- the tick (camera manager's OnPostUpdate) ----
-static fc::Press g_open, g_exit, g_pause, g_dump, g_resetKey, g_hudKey;
+static fc::Press g_dump;
 static DWORD g_tickThread;
 static bool g_panelOk = true;
 
@@ -596,7 +595,7 @@ static void turn_off(const char* why) {
     logf("camera off (%s); %llu ticks where something else had moved the camera since our last write", why, C.foreignWrites);
 }
 
-static void before_update(void* level, void* cam, bool focused) {
+static void before_update(void* level, void* cam, bool focused, const fc::Controls& in) {
     if (C.on && !C.needInit && C.haveWrote && cam == C.cam) {
         const float* m = E.getInvMatrix(cam);
         float dx = m[3] - C.wrote[0], dy = m[7] - C.wrote[1], dz = m[11] - C.wrote[2];
@@ -608,17 +607,14 @@ static void before_update(void* level, void* cam, bool focused) {
         }
     }
     if (g_dump(VK_F9, focused)) log_camera("F9", cam);
-    bool open = g_open(fc::K.open, focused);
-    bool exit = g_exit(fc::K.exit, focused && C.on);
-    if (C.on && g_pause(fc::K.pause, focused)) set_paused(level, !C.pausedByUs, "F6");
-    if (C.on && !C.needInit && g_hudKey(fc::K.hud, focused)) set_ui_hidden(level, !C.uiHidden, "H");
-    if (!open && !exit) return;
+    if (in.pause) set_paused(level, !C.pausedByUs, "F6");
+    if (!in.open && !in.exit) return;
     if (C.on) {
-        if (!open) InterlockedExchange64(&g_exitAtMs, (LONG64)GetTickCount64());
-        turn_off(open ? "F5" : "Esc");
+        if (!in.open) InterlockedExchange64(&g_exitAtMs, (LONG64)GetTickCount64());
+        turn_off(in.open ? "F5" : "Esc");
         return;
     }
-    if (!open) return;
+    if (!in.open) return;
     if (!level || !cam) { logf("F5: no level / camera yet (level %p, camera %p)", level, cam); return; }
     // The game stops the level's timer itself while its menu is open (single player); starting there left the menu on screen.
     if (E.isTimerFrozen(level)) { logf("F5: the game is paused (its menu is open?): camera not started"); return; }
@@ -628,13 +624,13 @@ static void before_update(void* level, void* cam, bool focused) {
     logf("F5: camera on");
 }
 
-static void after_update(void* mgr, void* level, void* cam, bool focused) {
+static void after_update(void* mgr, void* level, void* cam, bool focused, const fc::Controls& in) {
     if (C.on && C.needInit) {
         void* mgrCam = *(void**)((u8*)mgr + 0x50);
         logf("manager %p: its camera %p, the level's drawn camera %p%s", mgr, mgrCam, cam, mgrCam == cam ? "" : " (different)");
         if (!init_from(level, cam)) C.on = false;
         else {
-            if (fc::K.hideHud) set_ui_hidden(level, true, "camera on, HideHud=1");
+            set_ui_hidden(level, true, "camera on");
             if (fc::K.pauseOnOpen) set_paused(level, true, "camera on, PauseOnOpen=1");
         }
         C.needInit = false;
@@ -642,11 +638,8 @@ static void after_update(void* mgr, void* level, void* cam, bool focused) {
     if (C.on && (level != C.level || cam != C.cam)) turn_off(level != C.level ? "the level changed" : "the game switched camera");
     if (C.on) {
         float dt = frame_dt();
-        if (focused) {
-            fc::panelPoll(dt);
-            if (!fc::P.visible && g_resetKey('R', true)) { C.roll = 0; C.fr = false; C.fov = C.fovGame; C.fovSet = false; logf("roll and zoom reset"); }
-        }
-        move(dt, focused);
+        if (focused) fc::panelPoll(dt, in);
+        move(dt, focused, in);
         write_view(cam);
     }
     find_game_window();
@@ -680,7 +673,8 @@ static void mgr_post_update(void* mgr) {
     void* cam = level ? E.getActiveCamera(level) : nullptr;
     if (cam && !*(void**)((u8*)cam + 8)) cam = nullptr;   // no engine object behind it
     bool focused = game_focused();
-    before_update(level, cam, focused);
+    fc::Controls in = fc::controls(C.on, focused, fc::P.visible);
+    before_update(level, cam, focused, in);
     g_origPostUpdate(mgr);
     if (C.on || C.needInit) {   // the game's update may have changed the drawn camera
         level = game ? E.getActiveLevel(game) : nullptr;
@@ -688,7 +682,7 @@ static void mgr_post_update(void* mgr) {
         if (cam && !*(void**)((u8*)cam + 8)) cam = nullptr;
     }
     if (C.on && !cam) turn_off("no camera");
-    after_update(mgr, level, cam, focused);
+    after_update(mgr, level, cam, focused, in);
 }
 
 // ---- setup ----
@@ -822,6 +816,7 @@ static DWORD WINAPI worker(void*) {
     }
     if (!gm || !eng) { logf("game DLL / engine not loaded after 60 s: camera off for this session"); return 0; }
     fc::loadSettings("DyingLight", kSettings, kSettingCount);
+    fc::pad::start();
     panel_setup();
     if (!find_engine(eng) || !hook_manager(gm)) { logf("this build of Dying Light differs where the camera hooks in: camera off"); return 0; }
     InterlockedExchange(&g_ready, 1);
@@ -849,6 +844,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
+    fc::pad::hookImports();
     // The engine imports us, so it is mapped (and its imports bound) but hasn't run yet: point its GetProcAddress
     // import at ours before it looks up DirectInput8Create.
     HMODULE eng = GetModuleHandleA("engine_x64_rwdi.dll");

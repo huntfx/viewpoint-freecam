@@ -9,7 +9,6 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 ## Keys
 | Key | Does |
 |---|---|
-| R (panel hidden) | reset roll and zoom |
 | F7–F11 | console commands from `[Commands]`: F7 / F8 draw distance, F9 / F10 model detail |
 | Print Screen | `HighResShot 1` (`[Commands] PrintScreen`) |
 

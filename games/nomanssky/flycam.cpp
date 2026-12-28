@@ -46,7 +46,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void flycam_update_thunk();
 
-static const int BUILD = 18;
+static const int BUILD = 23;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -264,7 +264,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_F9:
             return 0;
         }
-        if ((int)wp == fc::K.hud || (int)wp == fc::K.panel) return 0;
+        if ((int)wp == fc::K.panel) return 0;
     }
     return CallWindowProcW(g_origProc, h, msg, wp, lp);
 }
@@ -576,6 +576,7 @@ static void write_state(u8* m, u8* st) {
     }
 }
 
+static fc::Controls g_in;   // this frame's keys and controller (flycam_on_frame); the update below can run twice on it
 static int g_axisLogs;
 static void own_update(u8* m, u8* st) {
     if (C.needInit) { init_from_state(m, st); C.needInit = false; }
@@ -594,7 +595,7 @@ static void own_update(u8* m, u8* st) {
     }
 
     if (game_focused()) {
-        using fc::down;
+        const fc::Controls& in = g_in;
         // Mouse: the game's axes 0x0A / 0x0B; +x = right, +y = down (Ctrl+F5 log, 2026-12-24). The game's fly camera
         // turns about 5.6 degrees per unit; the update runs about twice per drawn frame with the same axis values,
         // like the game's own.
@@ -606,15 +607,10 @@ static void own_update(u8* m, u8* st) {
         // Mouse +y = look up (Ctrl+F5 log). Every turn is about the camera's own axes: left / right about its up
         // row, up / down about its right row, Q / E about its view direction (build 9 turned left / right about a
         // fixed up, so looking down it spun the view round the middle of the screen).
-        // With the panel shown the arrow keys work the panel instead.
-        int ax = fc::P.visible ? 0 : down(VK_RIGHT) - down(VK_LEFT), ay = fc::P.visible ? 0 : down(VK_UP) - down(VK_DOWN);
-        double yaw = mx * S.mouse + ax * 90.0f * dt;
-        double pitch = my * S.mouse * (fc::K.invertY ? -1 : 1) + ay * 60.0f * dt;
-        float rmult = down(VK_SHIFT) ? 2.0f : down(VK_MENU) ? 0.25f : 1.0f;
-        double roll = (down('Q') - down('E')) * fc::K.rollSpeed * rmult * dt;   // E = clockwise
-        float mult = down(VK_SHIFT) ? 4.0f : down(VK_MENU) ? 0.25f : 1.0f;
-        double step = (double)C.speed * mult * dt;
-        int fw = down('W') - down('S'), sd = down('D') - down('A'), ud = down(VK_SPACE) - down(VK_CONTROL);
+        double yaw = mx * S.mouse + in.lookRight * dt;
+        double pitch = my * S.mouse * (fc::K.invertY ? -1 : 1) + in.lookUp * dt;
+        double roll = -in.roll * dt;   // here + = anticlockwise
+        double step = (double)C.speed * in.speed * dt;
         V3 W;
         int src = fc::K.freeRotation ? -1 : planet_up(C.pos, &W);
         if (!fc::K.freeRotation && src != C.planet) {
@@ -649,7 +645,7 @@ static void own_update(u8* m, u8* st) {
             C.Up = un * cr + rn * sr;
             C.R = rn * cr - un * sr;
             // W / S along the view, A / D along the level right, Space / Ctrl along the planet's up.
-            C.pos = C.pos + (f * fw + rn * sd + W * ud) * step;
+            C.pos = C.pos + (f * in.fwd + rn * in.right + W * in.up) * step;
         } else {
             C.lvl = false;
             if (yaw) turn(C.F, C.R, yaw);        // forward towards right
@@ -657,13 +653,13 @@ static void own_update(u8* m, u8* st) {
             if (roll) turn(C.R, C.Up, roll);     // right towards up (Q)
             tidy();
             // W / S along the view, A / D along the right row, Space / Ctrl along the up row (top of the screen).
-            C.pos = C.pos + (C.F * fw + C.R * sd + C.Up * ud) * step;
+            C.pos = C.pos + (C.F * in.fwd + C.R * in.right + C.Up * in.up) * step;
         }
         if (!fc::K.freeRotation) C.planet = src;
 
-        if (fc::zoomHeld()) {
+        if (in.zoom) {
             if (!C.fovSet && !(C.fov > 1 && C.fov < 179)) C.fov = 75.0f;  // not a degree value: start from 75
-            C.fov = fc::zoom(C.fov, dt);
+            C.fov = fc::zoom(C.fov, in.zoom * dt);
             C.fovSet = true;
         }
     }
@@ -683,21 +679,18 @@ static void fly_update(void* fly, float dt, u8* state) {
 // ---- settings panel (Tab while the camera is on; common/viewpoint-freecam/fc_panel.h) ----
 // No Man's Sky draws with Vulkan, so the shared code shows the panel as its own window over the game (windowed /
 // borderless only). Keys are polled; the window procedure keeps Tab and the arrows from the game.
-enum { R_SPEED, R_SENS, R_FREE, R_FOV, R_HUD, NROWS };
-static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Free rotation", L"Field of view", L"Hide HUD"};
-static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Lens", L"Screen"};
+enum { R_SPEED, R_SENS, R_FREE, R_FOV, NROWS };
+static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Free rotation", L"Field of view"};
+static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Lens"};
 static bool rowIsGame(int i) { return i == R_FOV && !C.fovSet; }
 static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
     case R_SPEED: swprintf(v, n, L"%.3g m/s", C.speed); break;
     case R_SENS: swprintf(v, n, L"%.3g", S.mouse); break;
     case R_FOV: swprintf(v, n, L"%.0f\u00b0", C.fovSet ? C.fov : C.gameFov); break;
-    case R_HUD: wcscpy_s(v, n, C.hudOurs ? L"On" : L"Off"); break;
     case R_FREE: wcscpy_s(v, n, fc::K.freeRotation ? L"On" : (C.planet == -1 ? L"Off (free in space)" : L"Off")); break;
     }
 }
-static void hud_hide();
-static void hud_restore();
 static void rowChange(int i, int dir, bool big) {
     int k = big ? 5 : 1;
     switch (i) {
@@ -711,16 +704,25 @@ static void rowChange(int i, int dir, bool big) {
         C.fovSet = true;
         break;
     }
-    case R_HUD: if (C.hudOurs) hud_restore(); else hud_hide(); break;
     case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; C.planet = -2; break;
     }
+}
+static void resetView() {   // upright about the planet's up, inside an atmosphere; in space there is no "level" to go back to
+    V3 W;
+    if (planet_up(C.pos, &W) >= 0) {
+        lvl_enter(W);
+        C.roll = 0;
+        C.F = C.fwdL;
+        C.Up = lvl_up(C.F, W);
+        C.R = lvl_right(C.F, C.Up);
+    }
+    if (C.fovSet) { C.fovSet = false; C.fovRestore = true; }
 }
 static void rowReset(int i) {
     switch (i) {
     case R_SPEED: C.speed = g_iniS.speed; break;
     case R_SENS: S.mouse = g_iniS.mouse; break;
     case R_FOV: if (C.fovSet) { C.fovSet = false; C.fovRestore = true; } break;
-    case R_HUD: if (fc::K.hideHud) hud_hide(); else hud_restore(); break;
     case R_FREE: fc::readSharedNow(&fc::K.freeRotation); C.planet = -2; break;
     }
 }
@@ -728,11 +730,11 @@ static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.title = L"Free camera";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
-    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.dim = rowIsGame;
+    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
 }
 
 // ---- per-frame, on the game thread (manager update) ----
-static fc::Press g_open, g_exit, g_dump, g_hud;
+static fc::Press g_dump;
 static int g_lastState = -12345;
 static int g_lastMode = -1;
 static u64 g_frames;
@@ -789,6 +791,8 @@ extern "C" void flycam_on_frame(void* mgr) {
     }
 
     bool focused = game_focused();
+    g_in = fc::controls(C.on || C.gameFly, focused, fc::P.visible);
+    if (C.on && g_in.notches) { C.speed = fc::wheelSpeed(C.speed, (float)g_in.notches, fc::K.wheelStep); logf("speed %.2f m/s", C.speed); }
     {
         static LARGE_INTEGER last;
         LARGE_INTEGER now, freq;
@@ -796,17 +800,11 @@ extern "C" void flycam_on_frame(void* mgr) {
         QueryPerformanceFrequency(&freq);
         float dt = last.QuadPart ? (float)(now.QuadPart - last.QuadPart) / (float)freq.QuadPart : 0.0f;
         last = now;
-        if (C.on && focused) fc::panelPoll(dt);
+        if (C.on && focused) fc::panelPoll(dt, g_in);
         fc::panelUpdate(g_hwnd, C.on);
     }
     if (g_dump(VK_F9, focused)) dump(m);
-    if (g_hud(fc::K.hud, focused) && C.on) {
-        if (C.hudOurs) hud_restore(); else hud_hide();
-    }
-    bool open = g_open(fc::K.open, focused);
-    bool exit = g_exit(fc::K.exit, focused);
-    if (exit && (C.on || C.gameFly)) open = true, exit = false;
-    if (!open) return;
+    if (!g_in.open && !g_in.exit) return;
 
     if (C.on || C.gameFly) {
         bool wasOwn = C.on;
@@ -832,13 +830,14 @@ extern "C" void flycam_on_frame(void* mgr) {
     fc::P.visible = fc::K.panelOnStart != 0;
     set_mode(m, 1);
     log_cams(m, "camera on");
-    if (fc::K.hideHud) hud_hide();
+    hud_hide();
 }
 
 // ---- setup thread ----
 static DWORD WINAPI worker(void*) {
     fc::gameDefault(&fc::K.freeRotation, "1");   // this camera has always turned about its own axes
     fc::loadSettings("NoMansSky", kSettings, kSettingCount);
+    fc::pad::start();
     g_iniS = S;
     panelInit();
     if (!find_code()) { logf("giving up: code patterns not found (game updated?)"); return 0; }
@@ -908,6 +907,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     HMODULE h = fc::loadOriginal("xinput9_1_0");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
+    fc::pad::hookImports();
     CloseHandle(CreateThread(nullptr, 0, worker, nullptr, 0, nullptr));
     return TRUE;
 }

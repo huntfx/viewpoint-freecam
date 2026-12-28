@@ -9,10 +9,9 @@ Drives the game's own free-fly camera. Keys and settings not listed here follow 
 ## Keys
 | Key | Does |
 |---|---|
-| Shift, held | ×5 faster (`FastMultiplier`); no slow key (Alt shows item labels in the game) |
-| Arrow keys | not used |
+| Shift, held | flies ×5 faster (`FastMultiplier`; also the controller's Fast); no slow key (Alt shows item labels in the game), only the controller's Slow |
+| R (panel hidden) | resets the zoom |
 | Q / E | not used: the game's camera has no roll |
-| Hud | not used |
 | **Shadows** = F11 | shadows on / off while flying (F6 until build 66; F6 is Pause now) |
 | **Portals** = F7 | view through doors and cave entrances on / off |
 | **AreaDump** = F8 | test: log every area drawn in the next frame |
@@ -39,10 +38,11 @@ Grey rows: the game's own field of view and near plane.
 - `[Loading]` how areas load and unload while flying.
 - `[Memory]` the memory guard.
 - `[Caves and doors]` what is drawn through doors and cave entrances.
-- Shared settings it ignores: MouseLook, RollSpeed and FreeRotation (the game's free-fly mode takes only yaw / pitch), KeepOnLevelChange, HideHud, HideMenus, KeepLook.
+- Shared settings it ignores: MouseLook, RollSpeed and FreeRotation (the game's free-fly mode takes only yaw / pitch), KeepOnLevelChange, KeepLook.
 
 ## Limits
 - The game is 32-bit and runs out of address space if too much of the world is loaded. The memory guard stops new areas loading near that point, so distant areas can wait a while.
 - Past a far plane of about 12,000, areas flash invisible: the game's own choice of which areas are in view starts jumping around.
 - Mouse clicks still reach the game while flying.
+- The game's HUD stays on screen.
 - With the game's Direct3D 9 renderer the settings panel is a separate window, so it shows only in windowed or borderless mode (with Direct3D 11 it's drawn into the picture).

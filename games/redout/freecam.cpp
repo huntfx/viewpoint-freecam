@@ -27,6 +27,7 @@
 #include <intrin.h>
 #include "proxies/xinput1_3/stub_names.h"
 #include "freecam_common.h"   // common/viewpoint-freecam: log, settings files
+#include "fc_pad_unreal.h"
 using fc::logf;
 
 typedef unsigned char u8;
@@ -380,6 +381,20 @@ static const char PPV_PATTERN[] =
     "48 8B 02 4C 8B F2 48 63 99 ?? ?? ?? ?? 48 8D 54 24 20 4C 8B F9 0F 29 74 24 40 49 8B CE FF 50 18";
 static int g_offPPVolumes;  // UWorld.PostProcessVolumes (TArray of interface pointers)
 
+// Where the player's view is handed to the renderer (ULocalPlayer::CalcSceneViewInitOptions), the camera manager's
+// bGameCameraCutThisFrame (+0x27E0, bit 10) is copied: `mov ecx,[rax+27E0h]; shr ecx,0Ah; and cl,1; mov [rdi+1DCh],cl`.
+// A frame marked as a cut starts temporal anti-aliasing over, so it comes out jagged. The game's own cameras keep
+// running behind ours while the world isn't paused and can set the bit; `and cl,1` is made `and cl,0` while flying.
+static const char CUT_PATTERN[] = "8B 88 ?? ?? ?? ?? C1 E9 0A 80 E1 01 88 8F";
+static u8* g_cutMask;   // the instruction's 1
+static void ignore_camera_cuts(bool ignore) {
+    DWORD old;
+    if (!g_cutMask || !VirtualProtect(g_cutMask, 1, PAGE_EXECUTE_READWRITE, &old)) return;
+    *g_cutMask = ignore ? 0 : 1;
+    VirtualProtect(g_cutMask, 1, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), g_cutMask, 1);
+}
+
 typedef void (*SetViewTargetFn)(void* pc, void* target, float blendTime, int blendFunc, float blendExp, bool lockOutgoing);
 static u64* g_nameFixed;        // static FName, filled the first time the engine reaches that code
 static int g_slotSetViewTarget;  // byte offset in the controller's vtable
@@ -487,6 +502,9 @@ static bool find_freecam_code() {
             g_nameFixed = (u64*)(hit + 14 + *(int*)(hit + 10));
             logf("free camera: NAME_Fixed static at exe+0x%llx", (u64)((u8*)g_nameFixed - base));
         }
+        u8* cut = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, CUT_PATTERN);
+        if (!cut || cut == (u8*)1) logf("camera cuts: pattern %s; the game's stay on while flying", cut ? "not unique" : "not found");
+        else { g_cutMask = cut + 11; logf("camera cuts: flag copied to the renderer at exe+0x%llx", (u64)(cut - base)); }
         u8* pv = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, PPV_PATTERN);
         if (!pv || pv == (u8*)1) logf("scene post-process: InsertPostProcessVolume pattern %s (panel shows engine defaults)", pv ? "not unique" : "not found");
         else {
@@ -535,6 +553,7 @@ static PcmSetViewTargetFn svt_orig(void* pcm) {
 }
 
 static void set_view_target(void* pc, void* target);
+static void write_view(void* pcm);
 
 // Build 5: the game's call is no longer swallowed. Redout 2's camera manager class (AT4CameraManager) does its
 // own bookkeeping in SetViewTarget (exe+0x17976E0): it works out the ship behind the target and moves its ship
@@ -551,6 +570,9 @@ static void svt_hook(void* pcm, void* target, void* params) {
                  (u64)((u8*)_ReturnAddress() - g_imageLo));
         if (orig) orig(pcm, target, params);
         set_view_target(C.pc, C.pc);
+        // A new view target starts with the camera manager's DefaultFOV (AssignViewTarget), after this frame's own
+        // write; the game does this every frame while it isn't paused, so the field of view was the default one then.
+        write_view(pcm);
         return;
     }
     if (orig) orig(pcm, target, params);
@@ -1451,6 +1473,7 @@ static void widgets_show(void*) {
 static void freecam_off(const char* why) {
     if (!C.on) return;
     C.on = false;
+    ignore_camera_cuts(false);
     stop_looking();
     __try {
         void* vp = nullptr;
@@ -1534,17 +1557,18 @@ static void freecam_on(bool afterLevelChange = false) {
         }
         C.hiddenHud = nullptr;
         u8* hud = (u8*)rd(pc, OFF_PC_MYHUD);
-        if (fc::K.hideHud != 0 && hud && (hud[OFF_HUD_FLAGS] & HUD_SHOW_BIT)) {
+        if (hud && (hud[OFF_HUD_FLAGS] & HUD_SHOW_BIT)) {
             hud[OFF_HUD_FLAGS] &= ~HUD_SHOW_BIT;
             C.hiddenHud = hud;
         }
-        if (fc::K.hideMenus != 0) widgets_hide(vp);
+        widgets_hide(vp);
         QueryPerformanceCounter(&C.last);
         set_view_target(pc, pc);
         apply_fixed_style(pcm);
         fx_update_safe(pc);
         write_view(pcm);
         C.on = true;
+        ignore_camera_cuts(true);
         panel_update();
         logf("F5: free camera on; controller %p, camera manager %p, was viewing %p%s, style 0x%llx, "
              "at (%.0f %.0f %.0f) pitch %.1f yaw %.1f fov %.1f, NAME_Fixed 0x%llx",
@@ -1605,9 +1629,51 @@ static void cm_watch() {
     } __except (EXCEPTION_EXECUTE_HANDLER) { lastPcm = nullptr; }
 }
 
+static void open_pressed(const char* what) {
+    if (C.on) freecam_off(what);
+    else if (C.rearm) { C.rearm = false; logf("%s: switching on again after the level change cancelled", what); }
+    else freecam_on();
+}
+static void panel_toggle() { P.visible = !P.visible; panel_update(); }
+// Panel keys: arrows and R; `big` = Shift. R with the panel hidden resets roll and zoom.
+static void panel_key(WPARAM wp, bool big) {
+    if (!P.visible) {
+        if (wp == 'R') { P.roll = 0; C.fov = C.startFov; }
+        return;
+    }
+    if (wp == VK_UP) do P.sel = (P.sel + NROWS - 1) % NROWS; while (!row_shown(P.sel));
+    else if (wp == VK_DOWN) do P.sel = (P.sel + 1) % NROWS; while (!row_shown(P.sel));
+    else if (wp == VK_LEFT) row_change(-1, big);
+    else if (wp == VK_RIGHT) row_change(1, big);
+    else if (wp == 'R' && big) for (int i = 0; i < NROWS; i++) row_reset(i);
+    else if (wp == 'R') row_reset(P.sel);
+    else return;
+    panel_redraw();
+}
+static void speed_notches(float notches) {
+    C.speed = fc::wheelSpeed(C.speed, notches, fc::K.wheelStep);
+    if (C.speed < 1) C.speed = 1;
+    if (C.speed > 100000000) C.speed = 100000000;
+    logf("free camera speed %.0f", C.speed);
+}
+// Controller buttons (key presses come from the window's messages); returns the frame's controls.
+static fc::Controls read_controls() {
+    fc::Controls in = fc::controls(C.on, GetForegroundWindow() == g_hwnd, P.visible, fc::KeysFromMessages);
+    if (in.open) open_pressed("controller");
+    else if (in.exit) freecam_off("controller");
+    if (!C.on) return in;
+    if (in.panel) panel_toggle();
+    if (in.pause) toggle_pause();
+    if (in.panelKey) panel_key(in.panelKey, in.fast);
+    if (in.reset) panel_key('R', in.fast);
+    if (in.notches) speed_notches((float)in.notches);
+    return in;
+}
+
 // Once per frame on the game thread, before the world tick.
 static void freecam_frame() {
     cm_watch();
+    fc::Controls in = read_controls();
     if (!C.on) { if (C.rearm) freecam_rearm(); return; }
     __try {
         void* vp = nullptr;
@@ -1646,14 +1712,8 @@ static void freecam_frame() {
         }
         if (GetForegroundWindow() == g_hwnd) {
             const float rad = 3.14159265f / 180.0f;
-            float lookR = 0, lookU = 0;   // degrees: right, up
-            // Q / E roll (build 10; were down / up). fc::K.rollSpeed, Shift x2, Alt x0.25
-            float roll = (float)(key('E') - key('Q')) * fc::K.rollSpeed * (key(VK_SHIFT) ? 2.0f : key(VK_MENU) ? 0.25f : 1.0f) * dt;
-            if (!P.visible) {  // with the panel shown the arrow keys work the panel
-                lookR += (float)(key(VK_RIGHT) - key(VK_LEFT)) * 90.0f * dt;
-                lookU += (float)(key(VK_UP) - key(VK_DOWN)) * 60.0f * dt;
-            }
-            C.fov += (float)(key('X') - key('Z')) * 30.0f * dt;  // Z zoom in, X zoom out (build 11; were Z / C, X reset)
+            float lookR = in.lookRight * dt, lookU = in.lookUp * dt, roll = in.roll * dt;   // degrees: right, up, clockwise
+            C.fov += in.zoom * dt;
             bool wantLook = C.lookAlways ? !C.lookPaused : key(VK_RBUTTON);
             if (wantLook && !C.looking) start_looking();
             if (!wantLook && C.looking) stop_looking();
@@ -1675,10 +1735,8 @@ static void freecam_frame() {
                 if (P.roll > 180) P.roll -= 360;
                 if (P.roll < -180) P.roll += 360;
             }
-            float mult = key(VK_SHIFT) ? 4.0f : key(VK_MENU) ? 0.25f : 1.0f;
-            float step = C.speed * mult * dt;
-            float f = (float)(key('W') - key('S')), r = (float)(key('D') - key('A'));
-            float u = (float)(key(VK_SPACE) - key(VK_CONTROL));
+            float step = C.speed * in.speed * dt;
+            float f = in.fwd, r = in.right, u = in.up;
             if (C.fr) {   // Space / Ctrl along the screen's up
                 fc::D3 d = C.F.f * f + C.F.r * r + C.F.u * u;
                 C.x += (float)d.x * step; C.y += (float)d.y * step; C.z += (float)d.z * step;
@@ -1709,6 +1767,7 @@ static void freecam_frame() {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         logf("exception 0x%08lx in the free camera's frame update; switching it off", GetExceptionCode());
         C.on = false;
+        ignore_camera_cuts(false);
         stop_looking();
     }
 }
@@ -1750,7 +1809,7 @@ static bool hook_peek() {
 }
 
 static bool is_cam_key(WPARAM vk) {
-    if ((int)vk == fc::K.panel || (int)vk == fc::K.hud) return true;
+    if ((int)vk == fc::K.panel) return true;
     switch (vk) {
     case 'W': case 'A': case 'S': case 'D': case 'Q': case 'E': case 'Z': case 'X': case 'R':
     case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_SHIFT: case VK_CONTROL: case VK_SPACE:
@@ -1771,30 +1830,14 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
         }
         if (msg == WM_KEYDOWN) {
             bool first = !(lp & (1 << 30));
-            if ((int)wp == fc::K.panel && first) { P.visible = !P.visible; panel_update(); }
-            if ((int)wp == fc::K.hud && first) {  // menus / race HUD on and off
-                void* vp = nullptr;
-                local_controller(&vp, true);
-                if (W.hidden) widgets_show(vp); else widgets_hide(vp);
-            }
-            if (P.visible) {  // panel keys (auto-repeat allowed)
-                bool big = key(VK_SHIFT);
-                if (wp == VK_UP) do P.sel = (P.sel + NROWS - 1) % NROWS; while (!row_shown(P.sel));
-                if (wp == VK_DOWN) do P.sel = (P.sel + 1) % NROWS; while (!row_shown(P.sel));
-                if (wp == VK_LEFT) row_change(-1, big);
-                if (wp == VK_RIGHT) row_change(1, big);
-                if (wp == 'R' && first) {
-                    if (big) for (int i = 0; i < NROWS; i++) row_reset(i);
-                    else row_reset(P.sel);
-                }
-                if (wp == VK_UP || wp == VK_DOWN || wp == VK_LEFT || wp == VK_RIGHT || wp == 'R') panel_redraw();
-            }
+            if ((int)wp == fc::K.panel && first) panel_toggle();
+            if (first || wp != 'R') panel_key(wp, key(VK_SHIFT));   // auto-repeat for the arrows
         }
         return is_cam_key(wp);
     case WM_SYSKEYDOWN: case WM_SYSKEYUP:
         return wp == VK_MENU;  // Alt = slow; hidden so it doesn't reach the game (Alt+F4 etc. still pass)
     case WM_CHAR:
-        return wp < 128 && strchr("wasdqezxcfrhWASDQEZXCFRH \t", (int)wp) && wp;
+        return wp < 128 && strchr("wasdqezxrWASDQEZXR \t", (int)wp) && wp;
     case WM_RBUTTONDOWN:
         if (C.lookAlways) C.lookPaused = !C.lookPaused;  // pause / resume mouse look (to use the cursor)
         return true;
@@ -1802,11 +1845,7 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
     case WM_RBUTTONDBLCLK: return true;
     case WM_MOUSEMOVE: return C.looking;
     case WM_MOUSEWHEEL: {
-        float notches = (float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA;
-        C.speed *= powf(fc::K.wheelStep, notches);
-        if (C.speed < 1) C.speed = 1;
-        if (C.speed > 100000000) C.speed = 100000000;
-        logf("free camera speed %.0f", C.speed);
+        speed_notches((float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
         return true;
     }
     case WM_INPUT: {
@@ -1832,11 +1871,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (msg == WM_KEYDOWN && !(lp & (1 << 30))) {
             // Ctrl+F5 debug camera removed (build 13): it crashed Redout 1 right after switching on (2026-12-22)
             // and the F5 free camera does the job. Ctrl+F5 now acts as F5 (toggle_camera() stays, unused).
-            if ((int)wp == fc::K.open) {
-                if (C.on) freecam_off("F5");
-                else if (C.rearm) { C.rearm = false; logf("F5: switching on again after the level change cancelled"); }
-                else freecam_on();
-            }
+            if ((int)wp == fc::K.open) open_pressed("F5");
             else if ((int)wp == fc::K.pause) toggle_pause();
             else { char k[32]; fc::keyName((int)wp, k, sizeof k); run_bound(k); }
         }
@@ -1865,6 +1900,7 @@ static BOOL CALLBACK find_window(HWND h, LPARAM out) {
 
 static DWORD WINAPI worker(void*) {
     load_settings();
+    fc::pad::start();
     if (!find_engine()) return 0;
     if (find_freecam_code()) hook_peek();
     for (;;) {
@@ -1876,6 +1912,7 @@ static DWORD WINAPI worker(void*) {
                 g_orig = prev;
                 g_hwnd = h;
                 g_gameThread = GetWindowThreadProcessId(h, nullptr);
+                fc::pad::unreal::start(h, 17);   // OnControllerAnalog's place (both games)
                 SetTimer(h, TIMER_ID, USER_TIMER_MINIMUM, nullptr);  // sweep on the game thread
                 logf("hooked game window %p; keys from %ls\\settings.ini / %s.ini", h, fc::g_settingsDir, game_id());
             }
@@ -1890,10 +1927,11 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 24 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 29 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
+    fc::pad::hookImports();
     CloseHandle(CreateThread(nullptr, 0, worker, nullptr, 0, nullptr));
     return TRUE;
 }
