@@ -37,11 +37,11 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 9;
+static const int BUILD = 10;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
-          F_SET_FOCAL = 0x4CB9B0, F_LISTENER = 0x5CF910, F_CAM_UPDATE = 0x48BD50;
+          F_SET_FOCAL = 0x4CB9B0, F_LISTENER = 0x5CF910, F_CAM_UPDATE = 0x48BD50, F_FIND_OBJECT = 0x423190;
 const u32 G_STATE = 0x2D28B04,      // u16: 0 off, 1 starting, 2 on
           G_COUNTER = 0x118E05C,    // int: 0 = start photo mode at the controller's next run
           G_CAM = 0x2D4E338,        // photo camera object
@@ -51,6 +51,9 @@ const u32 G_STATE = 0x2D28B04,      // u16: 0 off, 1 starting, 2 on
           G_SETTINGS = 0x22A93D8,   // pointer; +0x150 = float base for focal <-> fov
           G_LISTENER = 0x118DED0,   // object passed to F_LISTENER
           G_BLOCKED = 0x22E7947,    // u8: photo mode start refuses while set
+          G_CAM_CLIENT = 0x2D4E5D8, // pointer; +0x338 = the game camera photo mode starts from
+          G_HERO = 0x22E7D50,       // pointer: Kratos; 0 in the main menu
+          G_HANDLES = 0x22A98C0,    // 64 pointers: object tables that handles are looked up in
           G_SKIP_UI2D = 0x123B769,  // u8: developer switch, 1 = the UIOrthoHUD pass (menus, HUD) is not queued (0x140427799)
           G_SKIP_UI3D = 0x123B75F;  // u8: the same for the UIPerspCam pass (UI placed in the world) (0x14042775F)
 
@@ -63,6 +66,7 @@ static const Sig kSigs[] = {
     {"setFocal", F_SET_FOCAL, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x05, 0x1B, 0xDA, 0xDD, 0x01, 0x48, 0x8B, 0xD9}},
     {"listener", F_LISTENER, {0x40, 0x55, 0x48, 0x8D, 0x6C, 0x24, 0xD0, 0x48, 0x81, 0xEC, 0x30, 0x01, 0x00, 0x00, 0x48, 0x8B}},
     {"camUpdate", F_CAM_UPDATE, {0x40, 0x55, 0x48, 0x8D, 0xAC, 0x24, 0x50, 0xFF, 0xFF, 0xFF, 0x48, 0x81, 0xEC, 0xB0, 0x01, 0x00}},
+    {"findObject", F_FIND_OBJECT, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x05, 0x1C, 0x8E, 0xE1, 0x00}},
 };
 const int PROLOGUE = 15;   // controller bytes moved to the trampoline: mov rax,rsp / push rdi / push r14 / push r15 / sub rsp,2A0h
 
@@ -73,6 +77,7 @@ typedef void (*VoidFn)();
 typedef void (*SetTransformFn)(void* cam, const float* rows);
 typedef void (*SetFocalFn)(void* cam, float focal);
 typedef void (*ListenerFn)(void* obj, const float* rows);
+typedef void* (*FindObjectFn)(const char* name);
 static VoidFn g_controllerOrig;   // trampoline: the moved bytes, then on into the game's controller
 
 // ---- settings (GodOfWar.ini) ----
@@ -427,6 +432,37 @@ static void turn_off(const char* why) {
     logf("camera off (%s)%s", why, stop ? "; photo mode closed" : "");
 }
 
+// The object a handle stands for, or null (same steps as the game's inlined lookup, e.g. at 0x1406F0140).
+static void* from_handle(u64 h) {
+    if (!(h & 1) || (h & 0xFC000000000ull)) return nullptr;
+    u32 index = (u32)(h >> 18) & 0xFFFFF, table = (u16)(h >> 1);
+    for (int i = 0; i < 64; i++) {
+        u8* t = at<u8*>(G_HANDLES)[i];
+        if (!t || *(u32*)t != table) continue;
+        t += (h >> 17) & 1 ? 0x20 : 8;
+        return index < *(u32*)(t + 0x10) ? (*(void***)t)[index] : nullptr;
+    }
+    return nullptr;
+}
+
+// Whether photo mode can start now; otherwise what is missing. Its start ends with a HUD refresh (0x1406F00F0) that
+// uses three "goindicator" objects without checking they exist: once Kratos exists but the HUD's data isn't loaded yet
+// (a level still loading), that crashes the game. The refresh is skipped without Kratos (main menu).
+static const char* not_ready() {
+    u8* client = *at<u8*>(G_CAM_CLIENT);
+    if (!client || !*(void**)(client + 0x338)) return "the game camera";
+    if (!*at<void*>(G_SETTINGS)) return "the camera settings";
+    if (!*at<void*>(G_HERO)) return nullptr;
+    static const struct { const char* name; u32 handles; } kNeeded[] = {
+        {"goindicator", 0x2C2A490}, {"goindicatorDanger", 0x2C2A470}, {"goindicatorRanged", 0x2C2A450}};
+    for (auto& n : kNeeded) {
+        const u64* h = at<u64>(n.handles);
+        if (from_handle(h[0]) && from_handle(h[1]) && from_handle(h[2])) continue;
+        if (!((FindObjectFn)(g_base + F_FIND_OBJECT))(n.name)) return n.name;
+    }
+    return nullptr;
+}
+
 static void before_controller() {
     g_frames++;
     if (g_frames == 1) logf("photo-mode controller running");
@@ -446,6 +482,9 @@ static void before_controller() {
     if (C.on) { turn_off(open ? "F5" : "Esc"); return; }
     if (!open) return;
     if (!InterlockedCompareExchange(&g_settingsLoaded, 0, 0)) { logf("F5: settings not loaded yet"); return; }
+    if (state == 0) {
+        if (const char* missing = not_ready()) { logf("F5 ignored: the game is still loading (%s missing)", missing); return; }
+    }
     C.on = true;
     C.needInit = true;
     C.startedByUs = state == 0;

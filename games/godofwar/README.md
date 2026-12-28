@@ -28,6 +28,6 @@ Grey row: the field of view photo mode started with, unchanged.
 - Shared settings used: the keys, PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, InvertY, RollSpeed, FreeRotation, HideMenus. The others don't apply (photo mode pauses and keeps its own look).
 
 ## Limits
-- F5 only works where the game allows photo mode.
+- F5 only works where the game allows photo mode, and does nothing while a level is still loading (press it again once the level shows).
 - Photo mode's own menu stays on screen.
 - The world is loaded around Kratos: far from him, areas may be missing or low-detail.
