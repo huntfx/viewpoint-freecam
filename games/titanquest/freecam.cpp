@@ -33,15 +33,11 @@ static struct {
     float speed = 32.0f;         // starting speed, units (about metres) per second
     float fast = 5.0f;           // Shift multiplier
     int blockKeys = 1;           // hold back key presses from the game while the free camera is on
-    float eyeDistance = 0.05f;   // orbit distance while flying (game needs eye != target)
-    int backgroundLoad = 1;      // while flying, areas coming into view load in the background instead of freezing
-    int hideMarkers = 1;         // while flying, don't draw editor markers (spawn points, triggers, sound objects...)
     int minFreeMB = 300;         // memory guard: below this largest free address block, back off (0 = off)
     int maxCommittedMB = 2600;   // memory guard: above this much committed memory, areas out of view unload fast (0 = off)
     int stopCommittedMB = 2900;  // memory guard: above this much committed memory, no new area loads (0 = off)
     int lowMemUnloadFrames = 300;// memory guard: areas out of view unload after this many frames (game: ~1000)
     int unloadFrames = 600;      // while flying: areas out of view unload after this many frames (0 = game's ~1000)
-    int drawPortals = 1;         // while flying: draw the view through doors / cave entrances (portals); 0 = off
     float caveLight = 0.1f;      // while flying in a cave: minimum ambient light (0..1 per colour; 0 = game's)
     int maxQueuedLoads = 8;      // while flying: at most this many areas waiting in the game's background loader (0 = no limit)
     int loadCostMB = 100;        // memory guard: memory one area load is assumed to add; loads in flight are limited to the
@@ -51,18 +47,6 @@ static struct {
     float farPlane = 12000;      // while flying: far plane (0 = keep free-fly's 750); the settings panel changes it
     float shadowDistance = 200;  // while flying: the sun's shadow map covers the view only this far (0 = whole view)
     float fov = 0;               // while flying: field of view in degrees (0 = game's)
-    int outsideDoorViews = 0;    // camera outside: 1 = also draw the overworld seen back out through cave doors
-    int freezeSeeThrough = 1;    // while flying, don't update the camera's see-through (cave fade) frustum
-    int seeThrough = 0;          // while flying, the game's see-through effect (0 = switched off)
-    int hideStray = 1;           // while flying outside: hide areas drawn at a cave's storage spot, keep the camera out
-                                 // of caves except through their doors
-    float strayDistance = 300;   // HideStrayAreas: caves drawn farther than this from the view's origin count as stray
-    int doorFade = 0;            // while flying: let the game blend a door's view over the screen near it (the oval)
-    int hideCaves = 0;           // while the camera is outside, caves aren't drawn or loaded
-    int shadowsWhileFlying = 1;  // 0 = shadows off while flying
-    int enterCaves = 1;          // camera moves through portals into caves (0 = stays in the overworld)
-    char hideRegions[256] = "";  // while flying, areas whose file path starts with one of these
-                                                      // folders aren't drawn (';'-separated, case ignored; empty = none)
 } S;
 // Settings: %APPDATA%\viewpoint-freecam\TitanQuest.ini (this game's), plus the shared settings.ini (keys Open / Exit /
 // Panel / Pause, PanelOnStart, PauseOnOpen, WheelSpeedStep, InvertY: fc::K). Defaults are the values above; see common/viewpoint-freecam/fc_settings.h.
@@ -72,32 +56,18 @@ static fc::Setting kSettings[] = {
     SET("Camera", "FastMultiplier", fc::ST_FLOAT, fast, "Hold Shift to fly this many times faster."),
     SET("Camera", "FieldOfView", fc::ST_FLOAT, fov, "Field of view in degrees while flying. 0 = the game's own. Z / X zoom in / out."),
     SET("Camera", "BlockGameKeys", fc::ST_INT, blockKeys, "1 = while flying, key presses don't reach the game (no walking, no hotkeys). Mouse clicks still do."),
-    SET("Camera", "EyeDistance", fc::ST_FLOAT, eyeDistance, "Orbit distance kept while flying (the game needs the eye and its target point apart)."),
     SET("View", "NearPlane", fc::ST_FLOAT, nearPlane, "Things closer than this are cut off. 0 = the game's own (1)."),
     SET("View", "FarPlane", fc::ST_FLOAT, farPlane, "How far the view reaches. Areas flash invisible past about 12000. Under the memory guard it moves in\nwhile areas in view wait to load, and grows back afterwards. 0 = free-fly's 750."),
     SET("View", "ShadowDistance", fc::ST_FLOAT, shadowDistance, "The sun's shadow map covers the view only this far (the game fits it to the whole view, so with a\nlong far plane shadows go faint). 0 = whole view, like the game."),
-    SET("View", "ShadowsWhileFlying", fc::ST_INT, shadowsWhileFlying, "1 = shadows drawn while flying, 0 = off."),
     SET("View", "CaveLight", fc::ST_FLOAT, caveLight, "In a cave: minimum ambient light, 0..1 per colour (caves are lit mostly by the hero's own light, so\nfar from the hero they are black). 0 = the game's own."),
-    SET("Loading", "BackgroundLoad", fc::ST_INT, backgroundLoad, "1 = areas coming into view load in the background (they pop in a moment later) instead of freezing\nthe game until they are loaded. 0 = the game's own behaviour."),
     SET("Loading", "MaxQueuedLoads", fc::ST_INT, maxQueuedLoads, "Areas load nearest first; at most this many wait in the game's background loader. 0 = no limit."),
     SET("Loading", "UnloadFrames", fc::ST_INT, unloadFrames, "Areas out of view unload after this many frames (the game's own rule is about 1000). 0 = game's rule."),
-    SET("Loading", "HideMarkers", fc::ST_INT, hideMarkers, "1 = editor markers (spawn points, triggers, sound objects, patrol / quest points) aren't drawn."),
-    {"Loading", "HideRegions", fc::ST_STR, S.hideRegions, sizeof S.hideRegions, "Areas whose file path starts with one of these folders aren't drawn (';'-separated, e.g.\nXPack2;XPack3). Empty = draw everything."},
     SET("Memory", "MaxCommittedMB", fc::ST_INT, maxCommittedMB, "Memory guard (the 32-bit game crashes when it runs out): above this much committed memory (MB),\nareas out of view unload quickly (LowMemUnloadFrames). 0 = off."),
     SET("Memory", "StopCommittedMB", fc::ST_INT, stopCommittedMB, "Above this much committed memory (MB), new areas stop loading. 0 = off."),
     SET("Memory", "MinFreeMB", fc::ST_INT, minFreeMB, "When the largest free block of address space falls below this (MB), areas out of view unload\nquickly; below half of it, new areas stop loading. 0 = off."),
     SET("Memory", "LowMemUnloadFrames", fc::ST_INT, lowMemUnloadFrames, "Under the memory guard, areas not drawn for this many frames unload."),
     SET("Memory", "EvictFrames", fc::ST_INT, evictFrames, "Under the memory guard, textures / meshes unused this many frames are freed once a second (the game\nfrees them only after 800 frames, a bit at a time). 0 = game's pace."),
     SET("Memory", "LoadCostMB", fc::ST_INT, loadCostMB, "Memory one area load is assumed to add (MB): areas loading at once are limited to the room left\nbelow the guard divided by this. 0 = no limit (only MaxQueuedLoads)."),
-    SET("Caves and doors", "DrawPortals", fc::ST_INT, drawPortals, "1 = draw the view through doors and cave entrances; 0 = off (doors show black / smeared)."),
-    SET("Caves and doors", "EnterCaves", fc::ST_INT, enterCaves, "1 = the camera moves through cave entrances into caves; 0 = it stays in the overworld."),
-    SET("Caves and doors", "HideCaves", fc::ST_INT, hideCaves, "1 = while the camera is outside, caves aren't drawn or loaded."),
-    SET("Caves and doors", "HideStrayAreas", fc::ST_INT, hideStray, "1 = hide areas drawn at the wrong place: caves at their far-away storage spot (a second copy of a room\nfloating in the dark), and from inside a cave the areas its doors only lead to. Also only lets the camera into\na cave through its door."),
-    SET("Caves and doors", "StrayDistance", fc::ST_FLOAT, strayDistance, "Caves drawn farther than this from the view's centre count as stray."),
-    SET("Caves and doors", "DoorFade", fc::ST_INT, doorFade, "1 = draw doors the way the game does. While flying that shows as an oval, or as the wrong room in a\ndoorway, when several doors are in view."),
-    SET("Caves and doors", "OutsideDoorViews", fc::ST_INT, outsideDoorViews, "1 = with the camera outside, also draw the overworld seen back out through a cave's exit door\n(shows whole copies of areas)."),
-    SET("Caves and doors", "SeeThrough", fc::ST_INT, seeThrough, "1 = keep the game's see-through effect (walls fade between camera and hero) while flying."),
-    SET("Caves and doors", "FreezeSeeThrough", fc::ST_INT, freezeSeeThrough, "1 = keep the see-through area around the hero instead of the camera."),
 };
 #undef SET
 static void loadSettings() {
@@ -146,6 +116,8 @@ static CdeclBoolFn IsGameTimePaused;
 static VoidFn SoundPause, SoundUnPause;
 static BoolFn IsNetworkEnabled;        // Engine::IsNetworkEnabled: the game's Space pause is single player only
 
+static const float EYE_DISTANCE = 0.05f;       // orbit distance while flying (the game needs the eye and its target apart)
+static const float STRAY_DISTANCE = 300;       // caves drawn farther than this from a view's origin are at their storage spot
 static const int TARGET_OFS = 0x10C;   // GameCamera: WorldVec3 target (SetTarget / UpdateTarget / GetTarget)
 
 // Editor-marker classes (each registers with EditorFilter in its InitialUpdate and hides itself outside the editor)
@@ -243,7 +215,6 @@ static EntAddFn g_trActorAdd, g_trEntityAdd;
 static HMODULE g_eng;
 static volatile LONG g_deferred, g_hidden, g_forced;   // counters for the log (per flight)
 static volatile LONG g_memLow;          // memory guard tripped: out-of-view areas unload fast
-static volatile LONG g_farCut;          // largest free block below half the guard (no longer moves the far plane)
 static volatile LONG g_memCritical;     // below half the guard: no new area loads, far plane down to 750
 static volatile LONG g_fastUnloads;
 
@@ -271,40 +242,7 @@ static int loaderQueue(void** head) {
         return (int)((e - b) / 2);
     } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
-struct Waiting { void* r; DWORD since; bool logged; };
-static Waiting g_waiting[64];
-// Called for a region whose draw is deferred: logs a region waiting over 10 s once, with its flags and the loader's
-// queue. (Build 33 also re-asked requests lost for 3 s; that never fired and was removed in build 49.)
 static const char* regionName(void* r);
-static void checkWaiting(void* r) {
-    DWORD now = GetTickCount();
-    int free = -1, i = 0;
-    for (; i < 64; i++) {
-        if (g_waiting[i].r == r) break;
-        if (free < 0 && (!g_waiting[i].r || now - g_waiting[i].since > 60000)) free = i;
-    }
-    if (i == 64) {
-        if (free >= 0) g_waiting[free] = { r, now, false };
-        return;
-    }
-    Waiting& w = g_waiting[i];
-    BYTE* rb = (BYTE*)r;
-    if (now - w.since > 10000 && !w.logged) {
-        w.logged = true;
-        void* head; int q = loaderQueue(&head);
-        logf("area waiting %u s to load: %s (queued flags %d/%d, in loader %d); loader queue %d, first %s",
-             (unsigned)((now - w.since) / 1000), regionName(r), rb[0x74], rb[0x75], rb[0x78], q,
-             head ? regionName(head) : "-");
-    }
-}
-// MaxQueuedLoads (2026-12-23 16:04, build 33): with FarPlane=2000 the loader queue reached 65 areas and areas in
-// view waited 20..40 s. When the guard stopped new requests at 2,921 MB committed, the ~24 already queued still
-// loaded: committed went to 3,371 MB and the game died. Keeping the queue short bounds what can load after a stop.
-static bool loaderFull() {
-    if (S.maxQueuedLoads <= 0) return false;
-    void* head; int q = loaderQueue(&head);
-    return q >= S.maxQueuedLoads;
-}
 // Nearest first (2026-12-23): instead of requesting each deferred area as it is drawn (the loader works first in,
 // first out, so near and far areas loaded in a mix), deferred areas are collected during the frame with their
 // distance from the camera, and the next frame requests the nearest ones while the loader queue has room.
@@ -398,52 +336,12 @@ static void issueLoads() {               // once per flying frame: request the n
         } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
 }
-static void clearWaiting(void* r) {
-    for (auto& w : g_waiting) if (w.r == r) w.r = nullptr;
-}
-
-// Region::AddToScene calls the blocking Region::LoadLevel(true) for a region in view that isn't loaded.
-// While flying: queue it for the background loader instead and skip drawing it this frame.
-static const char* regionName(void* r);
-static volatile LONG g_regionsHidden;
-// HideRegions: the first folder of the region's file path (e.g. "XPack2" in "XPack2\Levels\Corinthia\Corinthia_B.lvl")
-// against the ';'-separated list. Cached per region pointer (the world's region list is fixed after the map loads).
-static bool hiddenRegion(void* r) {
-    if (!S.hideRegions[0]) return false;
-    static void* cacheR[1024]; static signed char cacheV[1024];
-    unsigned h = ((UINT_PTR)r >> 4) & 1023;
-    for (int i = 0; i < 1024; i++) {
-        unsigned k = (h + i) & 1023;
-        if (cacheR[k] == r) return cacheV[k] > 0;
-        if (!cacheR[k]) {
-            bool hide = false;
-            __try {
-                const char* n = regionName(r);
-                size_t len = strcspn(n, "/\\");
-                for (const char* p = S.hideRegions; *p && !hide;) {
-                    size_t l = strcspn(p, ";");
-                    if (l == len && _strnicmp(p, n, l) == 0) hide = true;
-                    p += l; if (*p == ';') p++;
-                }
-                if (hide) logf("area not drawn while flying (HideRegions): %s", n);
-            } __except (EXCEPTION_EXECUTE_HANDLER) {}
-            cacheV[k] = hide ? 1 : -1;
-            cacheR[k] = r;
-            return hide;
-        }
-    }
-    return false;
-}
-
-// HideCaves: while the camera is in an overworld region, underground regions (caves, which sit in their own spot in
-// world space) aren't drawn or loaded. Known from Level::IsUnderground once a region's level has been loaded (cached);
-// before that, guessed from the file path so caves aren't loaded just to find out.
-static volatile LONG g_camUnderground, g_cavesHidden;
-// Portal-renderer pass tracking: GraphicsPortalRenderer::Render builds one scene per pass (Region::AddToScene calls)
-// and then calls the full Render for it; pass 0 is the main view from the camera's region, later passes are views
-// through doors, each with the door's far-side region at the origin (2026-12-23 F8 dumps).
+// Caves (underground areas) sit in their own spot in world space. Known from Level::IsUnderground once an area's level
+// has been loaded (cached); before that, guessed from the file path.
+static volatile LONG g_camUnderground;
 static volatile LONG g_renderDataOnSpot;
-static volatile LONG g_inPortal, g_pass, g_strayHidden, g_strayMovesBlocked;
+static volatile LONG g_inPortal;        // inside GraphicsPortalRenderer::Render
+static volatile LONG g_strayHidden, g_strayMovesBlocked;
 // caves reached through a door view recently (hookBackToFront), so the camera may move into them
 static void* g_doorCave[16]; static DWORD g_doorCaveTick[16]; static int g_doorCaveN;
 static bool caveByName(const char* n) {
@@ -482,7 +380,7 @@ static bool caveRegion(void* r) {
 // - a view through a door into a cave (rooted in the cave) drew the overworld around the cave's storage spot, about
 //   570..700 units out (2026-12-23 14:59 F8 dump; the oval kept showing with no door blend).
 // With the camera outside: a cave-rooted view skips overworld areas, an overworld-rooted view skips caves more than
-// StrayDistance from its origin. The view's root is renderer +0x74, written by GraphicsSceneRenderer::SetViewer
+// STRAY_DISTANCE from its origin. The view's root is renderer +0x74, written by GraphicsSceneRenderer::SetViewer
 // (Engine.dll+0x187950, called by the portal renderer's per-view driver Engine.dll+0x17E2C0 for the main view and for
 // each door view); Region::AddToScene gets that renderer as its first argument (through the renderer's virtual
 // add-area slot, Engine.dll+0x167A90). Build 24 took the root from GraphicsDeferredRendererX::BuildScene instead,
@@ -494,7 +392,6 @@ static void* viewRoot(const void* renderer) {
 }
 static bool setApart(void* root, void* r);
 static bool strayDraw(void* r, const void* renderer, const void* coords) {
-    if (!S.hideStray) return false;
     const float* f = (const float*)coords;
     __try {
         if (f[9] == 0 && f[10] == 0 && f[11] == 0) return false;     // the view's own root
@@ -503,21 +400,12 @@ static bool strayDraw(void* r, const void* renderer, const void* coords) {
         bool cave = caveRegion(r);
         if (root && caveRegion(root)) return !cave;
         float d2 = f[9] * f[9] + f[10] * f[10] + f[11] * f[11];
-        return cave && d2 > S.strayDistance * S.strayDistance;
+        return cave && d2 > STRAY_DISTANCE * STRAY_DISTANCE;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-static bool hideCave(void* r) {
-    if (!S.hideCaves || g_camUnderground) return false;
-    bool c = false;
-    __try { c = caveRegion(r); } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    return c;
-}
-
 static void __fastcall hookRegionAdd(void* r, void* edx, void* a, const void* b, const void* c, const void* d) {
-    if (g_flying && hiddenRegion(r)) { InterlockedIncrement(&g_regionsHidden); return; }
-    if (g_flying && hideCave(r)) { InterlockedIncrement(&g_cavesHidden); return; }
     if (g_flying && strayDraw(r, a, b)) { InterlockedIncrement(&g_strayHidden); return; }
-    if (g_flying && S.backgroundLoad && !regionReady(r)) {
+    if (g_flying && !regionReady(r)) {
         // Loaded without render data (e.g. by the game's own load of the camera's region, LoadLevel(false) from
         // Engine.dll+0x20E8B0) and not queued: the background request didn't take, the area stayed undrawn and
         // loading looked stalled (2026-12-23 14:52, build 21: camera's own region deferred, 27 areas loaded). Let the
@@ -531,14 +419,12 @@ static void __fastcall hookRegionAdd(void* r, void* edx, void* a, const void* b,
             g_trRegionAdd(r, edx, a, b, c, d);
             return;
         }
-        if (!g_memCritical) { __try { checkWaiting(r); } __except (EXCEPTION_EXECUTE_HANDLER) {} }
         addCandidate(r, regionDistance(r, a, b), true);   // also while loads are stopped: the far plane rule needs it
         *(DWORD*)((char*)r + REGION_SEEN) = 0;          // as the original does after loading
         InterlockedIncrement(&g_deferred);
         return;
     }
     if (g_flying) {
-        clearWaiting(r);
         float dist = regionDistance(r, a, b);
         // regionDistance gives 1e7 / 1e8 for draws outside the main view (door views): never use those (build 39
         // did, and the near plane jumped to millions on some frames: whole-screen flicker, then a crash)
@@ -554,12 +440,12 @@ static void __fastcall hookRegionAdd(void* r, void* edx, void* a, const void* b,
 static bool g_probingDoors;      // joinedAreas asks where doors lead: no loads for that
 static const unsigned kPortalCallers[] = {0x206F5D, 0x2068E0, 0x2067E0};   // return addresses (Engine.dll RVAs)
 static void* __fastcall hookGetLevel(void* r, void* edx, bool renderData) {
-    if (g_flying && S.backgroundLoad && r && !*(void**)((char*)r + REGION_LEVEL)) {
+    if (g_flying && r && !*(void**)((char*)r + REGION_LEVEL)) {
         unsigned ret = (unsigned)((BYTE*)_ReturnAddress() - (BYTE*)g_eng);
         for (unsigned c : kPortalCallers)
             if (ret == c) {
                 if (g_probingDoors) return nullptr;
-                if (!g_memCritical && !hideCave(r)) addCandidate(r, 2e7f, renderData);
+                if (!g_memCritical) addCandidate(r, 2e7f, renderData);
                 InterlockedIncrement(&g_deferred);
                 return nullptr;
             }
@@ -606,14 +492,13 @@ static bool isMarkerClass(void* ci) {
             }
             e.marker = m;
             e.ci = ci;
-            if (m) logf("marker class hidden while flying: %s", *(const char**)((char*)ci + 4));
             return m;
         }
     }
     return false;
 }
 static bool hideEntity(void* e) {
-    if (!g_flying || !S.hideMarkers) return false;
+    if (!g_flying) return false;
     __try {
         typedef void*(__fastcall * GetCIFn)(void*, void*);
         void* ci = ((GetCIFn)(*(void***)e)[0])(e, 0);  // vtable slot 0 = GetRTTIClassInfo
@@ -636,7 +521,7 @@ static void __fastcall hookEntityAdd(void* e, void* edx, void* r, const void* f)
 typedef void(__fastcall* ViewportFn)(void* cam, void*, const void* viewport);
 static ViewportFn g_trSeeThrough;
 static void __fastcall hookSeeThrough(void* cam, void* edx, const void* vp) {
-    if (g_flying && S.freezeSeeThrough) return;
+    if (g_flying) return;
     g_trSeeThrough(cam, edx, vp);
 }
 
@@ -678,9 +563,6 @@ static void __fastcall hookRegionUsage(void* w, void* edx) {
     g_trRegionUsage(w, edx);
 }
 
-// GraphicsDeferredRendererX::Render(Canvas&, bool, bool) (Engine.dll 0x1665F0, called by TQ.exe for the main view):
-// the renderer's byte +0x960 (EnableShadows) gates the shadow pass (read at 0x1641B4). While flying with shadows
-// switched off (ShadowsWhileFlying=0 or F6), it is cleared for the call and put back afterwards.
 typedef void*(__fastcall* RenderFn)(void* self, void*, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
 static RenderFn g_trRender;
 // door views (see hookPortalRender)
@@ -712,28 +594,13 @@ static bool __fastcall hookShadow11(void* self, void* edx, void* canvas, void* c
 static bool __fastcall hookShadow9(void* self, void* edx, void* canvas, void* cam, void* fr, int alg, void* surf, void* m) {
     return shadowCall(g_trShadow9, self, edx, canvas, cam, fr, alg, surf, m);
 }
-static volatile LONG g_shadowsOff;      // ShadowsWhileFlying=0, while flying
-// Renderer bytes (setters
-// GraphicsDeferredRendererX::Enable*, 0x167AB0..0x167B10, 0x1625E0/F0): +0x960 shadows, +0x961 lighting,
-// +0x962 wireframe, +0x963 rendering, +0x964 fog, +0x965 show lights, +0x967 see-through, +0x968 bloom,
-// +0x969 depth-map binding. GraphicsEngine: +0xCF fog (EnableFog 0x155EB0), +0x150 SSAO (ToggleSSAO 0x156010).
-static volatile LONG g_renderCalls;
 static volatile LONG g_caveLightOn;     // CaveLight in effect (the panel row toggles it)
 // Hooked: the full Render (Engine.dll 0x166130, 7 stack args), called by Render(Canvas&,bool,bool) and directly by the
 // portal renderer (0x17FC9B), which draws the main view as several passes with a renderer object of its own each.
 static void* __fastcall hookRender(void* self, void* edx, DWORD a1, DWORD a2, DWORD a3, DWORD a4, DWORD a5, DWORD a6,
                                    DWORD a7) {
-    if (g_inPortal) g_pass++;        // the scene for this pass was built before the call; later adds are the next pass
     if (!g_flying) return g_trRender(self, edx, a1, a2, a3, a4, a5, a6, a7);
     BYTE* rb = (BYTE*)self;
-    BYTE* ge = nullptr;
-    __try { ge = *g_ppCoreEngine ? (BYTE*)GetGraphicsEngine(*g_ppCoreEngine, 0) : nullptr; } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    if (InterlockedIncrement(&g_renderCalls) == 1)
-        logf("renderer %p (called from Engine.dll+0x%X): shadows %d lighting %d wireframe %d rendering %d fog %d lights %d see-through %d bloom %d "
-             "depth-map %d; graphics engine fog %d, SSAO %d", rb, (unsigned)((BYTE*)_ReturnAddress() - (BYTE*)g_eng), rb[0x960], rb[0x961], rb[0x962], rb[0x963],
-             rb[0x964], rb[0x965], rb[0x967], rb[0x968], rb[0x969], ge ? ge[0xCF] : -1, ge ? *(int*)(ge + 0x150) : -1);
-    BYTE s[10]; memcpy(s, rb + 0x960, 10);
-    if (g_shadowsOff) rb[0x960] = 0;
     // caves are lit mostly by the hero's own light, so far from the hero the free camera sees black: raise the
     // renderer's sky (+0x96C) / ground (+0x97C) ambient colours (set by TQ.exe through SetSky/GroundAmbientColor,
     // read at 0x163436 / 0x163474) to at least CaveLight for the call
@@ -751,7 +618,6 @@ static void* __fastcall hookRender(void* self, void* edx, DWORD a1, DWORD a2, DW
     if (overlay) { swapOverlayBlend(true); g_onlyDoor = g_childDoor; }
     void* r = g_trRender(self, edx, a1, a2, a3, a4, a5, a6, a7);
     if (overlay) { swapOverlayBlend(false); g_onlyDoor = nullptr; }
-    memcpy(rb + 0x960, s, 10);
     if (ambSet) memcpy(rb + 0x96C, amb, 32);
     return r;
 }
@@ -791,13 +657,7 @@ static void hookRva(HMODULE mod, unsigned rva, const char* what, const BYTE* exp
     logf("hook: %s at %p (RVA 0x%X)", what, fn, rva);
 }
 
-// GraphicsPortalRenderer::Render (Engine.dll 0x182230, imported by TQ.exe): draws the camera's region set, then
-// recursively (up to 2 levels, 0x180F15) the view through each portal (door / cave entrance) with a renderer pass of
-// its own, placed at the portal. Byte +0x478 (EnableDrawPortals 0x17E290, constructor sets 1) gates that recursion;
-// +0x46C / +0x470 are the fade distances (8 / 11). With the free camera, passes through the doors of hidden or far-away
-// areas drew whole copies of the overworld in the wrong place (2026-12-23 F8 dump), so portals are off while flying.
-static volatile LONG g_portalsOff;
-static VoidFn g_trPortalRender;
+static VoidFn g_trPortalRender;         // GraphicsPortalRenderer::Render (Engine.dll 0x182230, called by TQ.exe)
 
 // How the game draws a view with doors in it (Engine.dll 0x17E2C0 / 0x180EE0 / 0x166130, read 2026-12-29):
 // 1. each door in view gets a view of the area behind it, drawn over the whole screen, cut off at the door's plane;
@@ -805,7 +665,7 @@ static VoidFn g_trPortalRender;
 // It is made for one door on screen. A second door's view is laid over the first through InvTransparencyMask.tex, a
 // screen-sized oval (0x162200 makes that mask), so a doorway shows the wrong area with an oval around it; the main view
 // goes through the same oval while its area's blend amount is below 1 (350 ms after the camera changes area). So while
-// flying (DoorFade=0):
+// flying:
 // - the oval mask isn't made;
 // - the first door's view fills the screen as before; each further one is laid over it only inside its own doorway:
 //   its side of the door is marked in the picture the way holes are, and the overlay's two blend factors are swapped
@@ -823,7 +683,7 @@ static void closeDoor(void* door) {
 struct DoorView { float shift[3]; bool turned; };
 static void* g_childFrom;                   // the door it is seen through
 static int g_childStep;                     // door searches still to come for it (hookFadeDoor)
-static int g_children, g_childrenMax;       // door views this frame / most in one frame (per flight)
+static int g_children;                      // door views this frame
 static void beginDoors(void* self) {
     g_childStep = 0;
     g_childActive = false;
@@ -842,12 +702,11 @@ static void endDoors() {
         __try { *((BYTE*)g_closed[i] + PORTAL_OPEN) = 1; } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
     g_closedN = 0;
-    if (g_children > g_childrenMax) g_childrenMax = g_children;
 }
 typedef void*(__fastcall* OvalMaskFn)(void* renderer, void*, void* canvas);
 static OvalMaskFn g_trOvalMask;
 static void* __fastcall hookOvalMask(void* renderer, void* edx, void* canvas) {
-    return g_flying && !S.doorFade ? nullptr : g_trOvalMask(renderer, edx, canvas);
+    return g_flying ? nullptr : g_trOvalMask(renderer, edx, canvas);
 }
 // The view overlay's blend factors: `push 6; push 8` = the marked part lets what is below through; swapped = only the
 // marked part shows.
@@ -884,46 +743,31 @@ static void __fastcall hookPortalDraw(void* portal, void* edx, void* drawer, con
 }
 
 static void __fastcall hookPortalRender(void* self, void* edx) {
-    g_pass = 0;
+    bool doors = g_flying != 0;
     g_inPortal = 1;
-    if (!(g_flying && g_portalsOff)) {
-        bool doors = g_flying && !S.doorFade;
-        if (doors) beginDoors(self);
-        g_trPortalRender(self, edx);
-        if (doors) endDoors();
-        g_inPortal = 0;
-        return;
-    }
-    BYTE* p = (BYTE*)self + 0x478;
-    BYTE saved = *p;
-    *p = 0;
+    if (doors) beginDoors(self);
     g_trPortalRender(self, edx);
-    *p = saved;
+    if (doors) endDoors();
     g_inPortal = 0;
 }
 
 // Portal::GetBackToFrontCoords(Coords&, Region*&) (Engine.dll 0x2067B0): the portal renderer (0x181705) asks it for the
 // region behind a door and its placement, and skips the door when it returns false (as for a door with no connected
-// region). While flying, doors in or into hidden areas (HideRegions) answer false: their views drew whole copies of
-// the overworld in the wrong place.
+// region).
 typedef bool(__fastcall* BackToFrontFn)(void* portal, void*, void* coords, void** region);
 typedef void*(__fastcall* PortalRegionFn)(void* portal, void*);
 static BackToFrontFn g_trBackToFront;
 static PortalRegionFn PortalGetRegion, PortalGetConnected, PortalGetMate;
 typedef void*(__fastcall* PortalOutFn)(void* portal, void*, void* out);
 static PortalOutFn PortalGetPlane, PortalGetChoke;
-static volatile LONG g_portalsHidden;
-static bool caveRegion(void* r);
-static volatile LONG g_outsideViewsSkipped;
 // How far a door's placement of the area behind it is from where that area is stored.
 static void doorShift(void* a, void* b, const float* c, DoorView* v) {
     const int* oa = (const int*)((char*)a + 0x2C), *ob = (const int*)((char*)b + 0x2C);
     v->turned = !(fabsf(c[0] - 1) < 0.02f && fabsf(c[4] - 1) < 0.02f && fabsf(c[8] - 1) < 0.02f);
     for (int k = 0; k < 3; k++) v->shift[k] = c[9 + k] - (float)(ob[k] - oa[k]);
 }
-static volatile LONG g_doorsInPlace;
 // The portal renderer is about to draw the view through this door (see hookPortalRender).
-static bool startDoorView(void* door, const float* c, void* to) {
+static bool startDoorView(void* door, void* to) {
     if (g_children && !swapOverlayBlend(false)) { closeDoor(door); return false; }
     g_childRoot = to;
     g_childFrom = door;
@@ -931,51 +775,31 @@ static bool startDoorView(void* door, const float* c, void* to) {
     g_childStep = 2;
     g_childActive = true;
     g_childFirst = g_children++ == 0;
-    static void* logged[64]; static int n;
-    bool seen = n == 64;
-    for (int i = 0; i < n && !seen; i++) seen = logged[i] == door;
-    if (!seen) {
-        logged[n++] = door;
-        void* from = PortalGetRegion(door, 0);
-        DoorView v;
-        doorShift(from, to, c, &v);
-        logf("door view %d: %s -> %s, placed (%.0f %.0f %.0f) from where it is stored%s%s", g_children, regionName(from), regionName(to),
-             v.shift[0], v.shift[1], v.shift[2], v.turned ? ", turned" : "", g_childDoor ? "" : ", other side not found");
-    }
     return true;
 }
 static bool backToFront(void* portal, void* edx, void* coords, void** region);
 static bool __fastcall hookBackToFront(void* portal, void* edx, void* coords, void** region) {
     unsigned ret = (unsigned)((BYTE*)_ReturnAddress() - (BYTE*)g_eng);
     bool ok = backToFront(portal, edx, coords, region);
-    if (ret != 0x18170A || !g_flying || S.doorFade || !g_inPortal || g_portalsOff || !PortalGetMate || !PortalGetRegion || !g_trPortalDraw || !g_trOvalMask) return ok;
+    if (ret != 0x18170A || !g_flying || !g_inPortal || !PortalGetMate || !g_trPortalDraw || !g_trOvalMask) return ok;
     g_childActive = false;
     __try {
-        if (ok && region && *region) return startDoorView(portal, (const float*)coords, *region);
+        if (ok && region && *region) return startDoorView(portal, *region);
         closeDoor(portal);              // no view for this door: no hole for it either (it would show old frames)
         return ok;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return ok; }
 }
 static bool backToFront(void* portal, void* edx, void* coords, void** region) {
-    if (g_flying && S.hideRegions[0] && PortalGetRegion && PortalGetConnected) {
-        bool hide = false;
-        __try {
-            void* a = PortalGetRegion(portal, 0);
-            void* b = PortalGetConnected(portal, 0);
-            hide = (a && hiddenRegion(a)) || (b && hiddenRegion(b));
-        } __except (EXCEPTION_EXECUTE_HANDLER) {}
-        if (hide) { InterlockedIncrement(&g_portalsHidden); return false; }
-    }
     bool ok = g_trBackToFront(portal, edx, coords, region);
     // The portal renderer follows doors two deep: overworld -> cave door -> cave -> the cave's exit door -> overworld
     // again, placed from the cave's own spot in world space (caves are stored far from where their entrance is). The
     // free camera sees those exit doors from outside, which drew whole copies of the overworld (2026-12-23 F8 dump:
     // start town drawn again through the Helos shrine interior's door). With the camera outside, door views that lead
     // to an overworld region are skipped; views into caves stay.
-    if (ok && g_flying && !S.outsideDoorViews && !g_camUnderground && region && *region) {
+    if (ok && g_flying && !g_camUnderground && region && *region) {
         bool cave = true;
         __try { cave = caveRegion(*region); } __except (EXCEPTION_EXECUTE_HANDLER) {}
-        if (!cave) { InterlockedIncrement(&g_outsideViewsSkipped); return false; }
+        if (!cave) return false;
     }
     if (ok && g_flying && !g_camUnderground && region && *region) {
         bool cave = false;
@@ -1016,7 +840,6 @@ static bool doorsLeadAway(void* a, void* b) {      // a has doors to b, and none
 }
 static const Joined* joinedAreas(void* root) {
     static Joined cache[16];
-    static void* logged[64]; static int loggedN;
     DWORD now = GetTickCount();
     Joined* j = &cache[0];
     for (auto& c : cache) {
@@ -1025,10 +848,6 @@ static const Joined* joinedAreas(void* root) {
     }
     if (j->root == root && now - j->tick < 1000) return j;      // areas load meanwhile: looked up again each second
     j->root = root; j->tick = now; j->full = false; j->n = 1; j->r[0] = root;
-    bool log = loggedN < 64;
-    for (int i = 0; i < loggedN; i++) if (logged[i] == root) log = false;
-    if (log) logged[loggedN++] = root;
-    int lines = 0;
     g_probingDoors = true;
     __try {
         for (int i = 0; i < j->n && !j->full; i++) {
@@ -1041,11 +860,7 @@ static const Joined* joinedAreas(void* root) {
                 if (have) continue;
                 bool away = doorsLeadAway(j->r[i], b);
                 bool open = !away && *(void**)((char*)b + REGION_LEVEL) && !caveRegion(b);
-                if (away || open) {
-                    if (log && lines++ < 12)
-                        logf("  set apart: %s -> %s (%s)", regionName(j->r[i]), regionName(b), away ? "door leads elsewhere" : "open air");
-                    continue;
-                }
+                if (away || open) continue;
                 if (j->n == 256) { j->full = true; break; }
                 j->r[j->n++] = b;
             }
@@ -1055,7 +870,6 @@ static const Joined* joinedAreas(void* root) {
         static int n; if (n++ < 5) logf("exception 0x%08X in joinedAreas", GetExceptionCode());
     }
     g_probingDoors = false;
-    if (log) logf("cave view from %s: %d joined areas%s", regionName(root), j->n, j->full ? " (or more: nothing hidden)" : "");
     return j;
 }
 static bool setApart(void* root, void* r) {
@@ -1087,13 +901,10 @@ static void closeDoorsInPlace(void** it, void** end) {
                                    caveRegion(a) == caveRegion(b);
                     if (*(void**)((char*)a + REGION_LEVEL) && *(void**)((char*)b + REGION_LEVEL)) {
                         k.door = *d; k.inPlace = inPlace;
-                        static int lines;
-                        if (lines < 100) { lines++; logf("door %s: %s -> %s", inPlace ? "in place" : "leads elsewhere", regionName(a), regionName(b)); }
                     }
                     if (!inPlace) continue;
                 } else if (!k.inPlace) continue;
                 closeDoor(*d);
-                InterlockedIncrement(&g_doorsInPlace);
             }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -1108,9 +919,9 @@ static void __fastcall hookRegionsInFrustum(void* w, void* edx, void*** list, vo
     unsigned ret = (unsigned)((BYTE*)_ReturnAddress() - (BYTE*)g_eng);
     g_trRegionsInFrustum(w, edx, list, root, frustum, connected);
     if (ret != 0x17E496 || !g_flying) return;
-    if (!S.doorFade && !g_portalsOff && g_inPortal && PortalGetConnected && g_trBackToFront && g_trPortalDraw)
+    if (g_inPortal && PortalGetConnected && g_trBackToFront && g_trPortalDraw)
         closeDoorsInPlace(list[0], list[1]);
-    if (!S.hideStray || !g_camUnderground || !root) return;
+    if (!g_camUnderground || !root) return;
     __try {
         if (!caveRegion(root)) return;
         void** out = list[0];
@@ -1127,12 +938,11 @@ static void __fastcall hookRegionsInFrustum(void* w, void* edx, void*** list, vo
 // Coords, the regions from World::GetRegionsInFrustum and a side flag; for each region's doors (Region +0x8C..+0x90)
 // it weighs the camera against the door (0x181830: 1 within 8 units of the door's plane and centre, 0 beyond 11) and
 // returns the door to blend through (weight in *outWeight), or null. A door found there is drawn over the whole
-// screen with that weight (0x17EAD0): the oval seen while flying, also far from any door (2026-12-23). While flying
-// the door is logged and, unless DoorFade=1, dropped.
+// screen with that weight (0x17EAD0): the oval seen while flying, also far from any door (2026-12-23), so while flying
+// it is dropped.
 typedef void*(__fastcall* FadeDoorFn)(void* self, void*, void* root, void* camCoords, void* regions, DWORD side,
                                        float* outWeight);
 static FadeDoorFn g_trFadeDoor;
-static volatile LONG g_fadeDoorsDropped;
 static void* __fastcall hookFadeDoor(void* self, void* edx, void* root, void* camCoords, void* regions, DWORD side,
                                      float* outWeight) {
     void* door = g_trFadeDoor(self, edx, root, camCoords, regions, side, outWeight);
@@ -1140,7 +950,7 @@ static void* __fastcall hookFadeDoor(void* self, void* edx, void* root, void* ca
     // the first door behind the camera that it finds; this is the door actually looked through. (Up to build 91 a near
     // door was dropped here too, so the view wasn't cut off at all.) A side-1 door makes the view an overlay (see
     // hookPortalRender), wanted for every door view but the first; no doors are looked through from there.
-    if (g_flying && !S.doorFade && g_childStep > 0 && root == g_childRoot) {
+    if (g_flying && g_childStep > 0 && root == g_childRoot) {
         g_childStep--;
         if (outWeight) *outWeight = 0;
         if (side & 0xFF) return g_childFirst ? nullptr : g_childFrom;
@@ -1155,21 +965,6 @@ static void* __fastcall hookFadeDoor(void* self, void* edx, void* root, void* ca
     // a door with weight 0 is one the camera merely sees; the driver drops those itself (0x17E504) unless it asked
     // for doors in view (then it recurses into them, 0x17E53C), so only a door with weight > 0 is the blend
     if (!g_flying || !door || !outWeight || !(*outWeight > 0)) return door;
-    static void* lastDoor; static DWORD lastLog; static int logged;
-    DWORD now = GetTickCount();
-    if ((door != lastDoor || now - lastLog > 2000) && logged < 30) {
-        lastDoor = door; lastLog = now; logged++;
-        __try {
-            void* a = PortalGetRegion ? PortalGetRegion(door, 0) : nullptr;
-            void* b = PortalGetConnected ? PortalGetConnected(door, 0) : nullptr;
-            const float* c = (const float*)camCoords;
-            logf("door fade%s: door %p in %s -> %s, weight %.2f, side %u, view root %s, camera origin (%.1f %.1f %.1f)",
-                 S.doorFade ? "" : " dropped", door, a ? regionName(a) : "?", b ? regionName(b) : "?",
-                 outWeight ? *outWeight : -1.0f, (unsigned)(side & 0xFF), root ? regionName(root) : "?", c[9], c[10], c[11]);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    }
-    if (S.doorFade) return door;
-    InterlockedIncrement(&g_fadeDoorsDropped);
     // Side 0 (Engine.dll 0x17E4B8): a door found there is blended over the screen if its weight is > 0
     // (0x17E504 -> 0x17E54E) and, whatever its weight, its other side is drawn as the transition picture (0x17E5C8 ->
     // 0x180EE0: cave in the middle, outside at the edges = the oval). So a near door is dropped there.
@@ -1190,23 +985,10 @@ static EntitiesInFrustumFn g_trEntitiesInFrustum;
 static void __fastcall hookEntitiesInFrustum(void* w, void* edx, void* list, const void* frustum, DWORD a3, DWORD type,
                                              DWORD connected, DWORD throughDoors) {
     if (!g_flying) { g_trEntitiesInFrustum(w, edx, list, frustum, a3, type, connected, throughDoors); return; }
-    void* ret = _ReturnAddress();
     HMODULE from = nullptr;
-    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ret, &from);
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)_ReturnAddress(), &from);
     if (from && from == GetModuleHandleA(nullptr)) throughDoors = 0;
-    DWORD t = GetTickCount();
     g_trEntitiesInFrustum(w, edx, list, frustum, a3, type, connected, throughDoors);
-    t = GetTickCount() - t;
-    static int lines;
-    if (t >= 50 && lines < 40) {
-        lines++;
-        char name[MAX_PATH] = "?";
-        if (from) GetModuleFileNameA(from, name, MAX_PATH);
-        const char* base = strrchr(name, '\\');
-        logf("slow search for things in view: %u ms, %u found, called from %s+0x%X, through doors %u", t,
-             (unsigned)(((void***)list)[1] - ((void***)list)[0]), base ? base + 1 : name,
-             (unsigned)((BYTE*)ret - (BYTE*)from), throughDoors & 0xFF);
-    }
 }
 
 static void installRenderHooks() {     // once, on the game thread (first DirectInput8Create, before any drawing)
@@ -1323,7 +1105,6 @@ static void wrapWindow(HWND w) {        // game thread; (re)wraps if the game ma
 
 static int g_savedSeeThrough = -1;      // game's value while the effect is switched off by us
 static void setSeeThrough(bool flying) {
-    if (S.seeThrough) return;
     void* ge = *g_ppCoreEngine ? GetGraphicsEngine(*g_ppCoreEngine, 0) : nullptr;
     if (!ge) return;
     if (flying) {
@@ -1407,19 +1188,15 @@ static void enterFly(void* cam) {
     g_gameNear = GetNear(cam, 0);
     g_curNear = g_gameNear;
     g_gameFov = GetFov(cam, 0);
-    g_deferred = g_hidden = g_forced = g_fastUnloads = g_regionsHidden = g_cavesHidden = g_portalsHidden = g_outsideViewsSkipped = g_strayHidden = g_strayMovesBlocked = g_fadeDoorsDropped = g_renderDataOnSpot = g_doorsInPlace = 0;
-    g_childrenMax = 0;
+    g_deferred = g_hidden = g_forced = g_fastUnloads = g_strayHidden = g_strayMovesBlocked = g_renderDataOnSpot = 0;
     memset(g_doorKinds, 0, sizeof g_doorKinds);
-    g_shadowsOff = !S.shadowsWhileFlying;
-    g_portalsOff = !S.drawPortals;
     g_caveLightOn = S.caveLight > 0;
-    g_renderCalls = 0;
     setSeeThrough(true);
     *target = saved;
     // eye = target + d * (cos p sin y, sin p, cos p cos y)   (WorldCamera::CalculateViewPosition)
     Vec3 off = {d * cosf(p) * sinf(y), d * sinf(p), d * cosf(p) * cosf(y)};
-    if (target->region) Translate(target, 0, &off, !S.enterCaves);
-    SetDist(cam, 0, S.eyeDistance);
+    if (target->region) Translate(target, 0, &off, false);
+    SetDist(cam, 0, EYE_DISTANCE);
     g_pausedByUs = false;
     if (fc::K.pauseOnOpen && !gamePaused()) setPause(true, "camera on, PauseOnOpen=1");
     logf("free camera on (distance was %.2f, yaw %.1f, pitch %.1f deg; far plane %g, free-fly set %g, now %g; near plane %g)", d,
@@ -1435,13 +1212,9 @@ static void leaveFly(void* cam) {
     if (g_gameFov > 0 && GetFov(cam, 0) != g_gameFov) SetFov(cam, 0, g_gameFov);
     FreeFlyMode(cam, 0);                            // flag off; game resets distance / pitch and follows the player
     logf("free camera off (far plane now %g; while flying: %ld area draws deferred to background loading, "
-         "%ld forced loads, %ld marker draws skipped, %ld fast unloads, %ld hidden-area draws skipped, %ld cave draws skipped, "
-         "%ld door views of hidden areas skipped, %ld door views back to the overworld skipped, %ld draws at cave storage "
-         "spots skipped, %ld moves into a cave without its door blocked, %ld door fades dropped, %ld render data loads on the spot, "
-         "%ld doors in place, up to %d door views in a frame)",
-         GetFar(cam, 0), g_deferred, g_forced, g_hidden, g_fastUnloads, g_regionsHidden, g_cavesHidden, g_portalsHidden,
-         g_outsideViewsSkipped, g_strayHidden, g_strayMovesBlocked, g_fadeDoorsDropped, g_renderDataOnSpot, g_doorsInPlace,
-         g_childrenMax);
+         "%ld forced loads, %ld marker draws skipped, %ld fast unloads, %ld draws at cave storage spots skipped, "
+         "%ld moves into a cave without its door blocked, %ld render data loads on the spot)",
+         GetFar(cam, 0), g_deferred, g_forced, g_hidden, g_fastUnloads, g_strayHidden, g_strayMovesBlocked, g_renderDataOnSpot);
 }
 
 static const char* regionName(void* r) {   // Region +0x38: std::string (inline buffer while capacity < 16)
@@ -1452,32 +1225,15 @@ static const char* regionName(void* r) {   // Region +0x38: std::string (inline 
 static double g_frameSum, g_frameMax; static int g_frames, g_framesSlow;
 static double g_evictMs, g_evictMax; static int g_evicts;   // eviction sweeps since the last memory line
 static float g_logFar;
-static float g_lastMinBox = 1e30f;                           // nearest main-view area box distance, last frame                                       // far plane, for the memory line
+static float g_lastMinBox = 1e30f;                           // nearest main-view area box distance, last frame
 static void logMemory(bool print = true) {
     MEMORY_BASIC_INFORMATION mi;
     SIZE_T used = 0, freeTotal = 0, largest = 0, committed = 0;
-    // reserved-only memory grouped by allocation (consecutive regions share an AllocationBase): who holds it
-    struct Res { void* base; SIZE_T size, reserved; } top[4] = {}, cur = {};
-    int resAllocs = 0;
-    auto flush = [&]() {
-        if (!cur.reserved) return;
-        resAllocs++;
-        for (int i = 0; i < 4; i++) if (cur.reserved > top[i].reserved) {
-            for (int j = 3; j > i; j--) top[j] = top[j - 1];
-            top[i] = cur; break;
-        }
-    };
     for (BYTE* a = nullptr; VirtualQuery(a, &mi, sizeof mi) == sizeof mi; a = (BYTE*)mi.BaseAddress + mi.RegionSize) {
         if (mi.State == MEM_FREE) { freeTotal += mi.RegionSize; if (mi.RegionSize > largest) largest = mi.RegionSize; }
         else { used += mi.RegionSize; if (mi.State == MEM_COMMIT) committed += mi.RegionSize; }
-        if (print && mi.State != MEM_FREE) {
-            if (mi.AllocationBase != cur.base) { flush(); cur.base = mi.AllocationBase; cur.size = 0; cur.reserved = 0; }
-            cur.size += mi.RegionSize;
-            if (mi.State == MEM_RESERVE) cur.reserved += mi.RegionSize;
-        }
         if ((BYTE*)mi.BaseAddress + mi.RegionSize < (BYTE*)mi.BaseAddress) break;
     }
-    if (print) flush();
     g_largestFree = largest;
     g_totalFree = freeTotal;
     g_committed = committed;
@@ -1499,21 +1255,10 @@ static void logMemory(bool print = true) {
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
     logf("memory: %u MB address space in use (%u MB committed, %u MB only reserved), %u MB free, largest free block "
-         "%u MB; areas loaded %d of %d (%d underground); load flags set %d, in loader %d, loader queue %d (first %s)",
+         "%u MB; areas loaded %d of %d (%d underground); load flags set %d, in loader %d, loader queue %d (first %s), loads in flight allowed %d",
          (unsigned)(used >> 20), (unsigned)(committed >> 20),
          (unsigned)((used - committed) >> 20), (unsigned)(freeTotal >> 20), (unsigned)(largest >> 20), loaded, regions,
-         caves, queued, inLoader, lq, lqHead ? regionName(lqHead) : "-");
-    HANDLE heaps[64]; DWORD nh = GetProcessHeaps(64, heaps);
-    char buf[512]; int o = 0;
-    for (int i = 0; i < 4 && top[i].reserved; i++) {
-        const char* kind = "";
-        for (DWORD h = 0; h < nh && h < 64; h++) if (heaps[h] == top[i].base) kind = h == 0 ? " = process heap" : " = a heap";
-        o += _snprintf_s(buf + o, sizeof buf - o, _TRUNCATE, "%s%p: %u of %u MB%s", i ? ", " : "", top[i].base,
-                         (unsigned)(top[i].reserved >> 20), (unsigned)(top[i].size >> 20), kind);
-        if (o < 0) break;
-    }
-    logf("  only-reserved memory in %d allocations; largest: %s; %lu heaps; loads in flight allowed %d", resAllocs,
-         o > 0 ? buf : "-", nh, g_loadsAllowed);
+         caves, queued, inLoader, lq, lqHead ? regionName(lqHead) : "-", g_loadsAllowed);
     if (g_frames) {
         logf("  frames while flying: %d, average %.1f ms, worst %.0f ms, %d over 100 ms", g_frames,
              g_frameSum / g_frames, g_frameMax, g_framesSlow);
@@ -1524,14 +1269,12 @@ static void logMemory(bool print = true) {
     }
 }
 
-// Moves the camera target. A move that lands in a hidden area (HideRegions, e.g. DLC versions of areas that overlap
-// the base ones) is tried again without portal tracing, and dropped if it still lands there: from inside such an area
-// the whole world is drawn from that area's own position (the "cloned" world seen 2026-12-23).
+// Moves the camera target.
 static void moveCamera(WorldVec3* target, Vec3 m) {
     if (!target->region) return;
     WorldVec3 old = *target;
-    Translate(target, 0, &m, !S.enterCaves);
-    if (S.hideStray && target->region && target->region != old.region && old.region) {
+    Translate(target, 0, &m, false);
+    if (target->region && target->region != old.region && old.region) {
         // into a cave from outside: only through a door seen in the last second (else the camera flew into a cave's
         // storage spot, where the world around it is missing)
         bool into = false;
@@ -1559,15 +1302,6 @@ static void moveCamera(WorldVec3* target, Vec3 m) {
                 return;
             }
         }
-    }
-    if (!target->region || !hiddenRegion(target->region) || hiddenRegion(old.region)) return;
-    *target = old;
-    Translate(target, 0, &m, true);
-    if (target->region && hiddenRegion(target->region)) {
-        void* h = target->region;
-        *target = old;
-        static int n;
-        if (n++ < 20) logf("camera move into hidden area blocked: %s", regionName(h));
     }
 }
 
@@ -1765,7 +1499,6 @@ static void flyFrame(void* cam, float dt, const RECT& rc, const fc::Controls& in
         }
         g_memLow = blockLow || commitLow;
         g_memCritical = blockCrit || commitCrit;
-        g_farCut = blockCrit;
     }
     // Far plane under memory pressure (2026-12-23; was a jump to 750 when the largest free block fell below half
     // MinFreeMB). While new loads are stopped: if an area in the main view is waiting to load, the far plane moves
@@ -2160,7 +1893,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 93 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 94 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         applySettings();
         fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game
