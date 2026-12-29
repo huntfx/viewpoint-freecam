@@ -636,6 +636,17 @@ static void __fastcall hookSeeThrough(void* cam, void* edx, const void* vp) {
     g_trSeeThrough(cam, edx, vp);
 }
 
+// InterpenetrationManager::FixupCharacterCollisions(const GameCamera&) (Game.dll 0x1B2110, every frame, paused or not)
+// lists the characters in the camera's view and pushes overlapping ones apart, comparing every entry with every other.
+// The list gets a character again for each route through the area's doors that reaches it: in the free camera's view
+// 79 characters became 19,983 entries, which froze the game for minutes. Not needed while flying.
+typedef void(__fastcall* FixupFn)(void* mgr, void*, const void* cam);
+static FixupFn g_trFixup;
+static void __fastcall hookFixup(void* mgr, void* edx, const void* cam) {
+    if (g_flying) return;
+    g_trFixup(mgr, edx, cam);
+}
+
 // World::UpdateRegionUsage (Engine.dll 0x27AAF0, per frame): for each region in World+0x50..+0x54 whose level is loaded
 // (+0x50, not queued +0x74, Level +0x6A48), counts frames since it was last drawn (+0x6C, reset by AddToScene) and
 // unloads it past 1000 + (index*7 % 23) frames (the exported Region::UpdateUsage has the same code but is never called).
@@ -792,6 +803,8 @@ typedef bool(__fastcall* BackToFrontFn)(void* portal, void*, void* coords, void*
 typedef void*(__fastcall* PortalRegionFn)(void* portal, void*);
 static BackToFrontFn g_trBackToFront;
 static PortalRegionFn PortalGetRegion, PortalGetConnected;
+typedef void*(__fastcall* PortalOutFn)(void* portal, void*, void* out);
+static PortalOutFn PortalGetPlane, PortalGetChoke;
 static volatile LONG g_portalsHidden;
 static bool caveRegion(void* r);
 static volatile LONG g_outsideViewsSkipped;
@@ -907,6 +920,8 @@ static void installRenderHooks() {     // once, on the game thread (first Direct
     static const BYTE postMask[] = {1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1};
     *(FARPROC*)&PortalGetRegion = GetProcAddress(g_eng, "?GetRegion@Portal@GAME@@QBEPAVRegion@2@XZ");
     *(FARPROC*)&PortalGetConnected = GetProcAddress(g_eng, "?GetConnectedRegion@Portal@GAME@@QBEPAVRegion@2@XZ");
+    *(FARPROC*)&PortalGetPlane = GetProcAddress(g_eng, "?GetPlane@Portal@GAME@@QBE?AVPlane@2@XZ");
+    *(FARPROC*)&PortalGetChoke = GetProcAddress(g_eng, "?GetChokePoint@Portal@GAME@@QBE?AVWorldCoords@2@XZ");
     hookInline(g_eng, "?GetBackToFrontCoords@Portal@GAME@@QBE_NAAVCoords@2@AAPAVRegion@2@@Z", frame6, 6,
                (void*)&hookBackToFront, (void**)&g_trBackToFront);
     hookInline(g_eng, "?Render@GraphicsPortalRenderer@GAME@@QAEXXZ", frame6, 6, (void*)&hookPortalRender,
@@ -920,11 +935,13 @@ static void installRenderHooks() {     // once, on the game thread (first Direct
     hookInline(g_eng, "?UpdateRegionUsage@World@GAME@@QAEXXZ", regionUsage, 5, (void*)&hookRegionUsage,
                (void**)&g_trRegionUsage);
     HMODULE game = GetModuleHandleA("Game.dll");
-    if (game)
+    if (game) {
         hookInline(game, "?UpdateTransparencyFrustum@GameCamera@GAME@@QAEXABVViewport@2@@Z", frame6, 6,
                    (void*)&hookSeeThrough, (void**)&g_trSeeThrough);
-    else
-        logf("hook: Game.dll not loaded yet; see-through freeze off");
+        hookInline(game, "?FixupCharacterCollisions@InterpenetrationManager@GAME@@QAEXABVGameCamera@2@@Z", frame6, 6,
+                   (void*)&hookFixup, (void**)&g_trFixup);
+    } else
+        logf("hook: Game.dll not loaded yet; see-through freeze and character push-apart skip off");
 }
 
 // ---------------------------------------------------------------- per-frame camera hook
@@ -1221,7 +1238,9 @@ static void moveCamera(WorldVec3* target, Vec3 m) {
 // je` at 0x17E5C8 / 0x17E5CD sends that door into 0x180EE0 (side argument 0, call at 0x17E5EE), which draws the door's
 // view on top. 2026-12-23 15:40 F8 (oval on screen): that pass came third, after the doorway view (side 1, drawn first)
 // and the main view, rooted in Greece_HelosShrineInterior01 with all its areas hidden as overworld at the cave's
-// storage spot. So the `je` (74) becomes a `jmp` (EB) while the camera is outside.
+// storage spot. So the `je` (74) becomes a `jmp` (EB) while flying. (Builds 31..88 did so only with the camera outside:
+// the oval then came when flying through a door from the inside, 2026-12-29.) Side 0 = the camera is behind the door's
+// plane (0x182046); a doorway seen from the front is side 1, drawn before the main view, so nothing visible is lost.
 static int g_overlayPatch = -1;                    // -1 = not checked, 0 = game's code, 1 = skipped, 2 = bytes differ
 static void setDoorOverlaySkip(bool skip) {
     if (g_overlayPatch == 2 || g_overlayPatch == (int)skip || !g_eng) return;
@@ -1236,8 +1255,51 @@ static void setDoorOverlaySkip(bool skip) {
         VirtualProtect(p, 1, old, &old);
         FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
     }
-    if (g_overlayPatch != -1 || skip) logf("door view over the main view %s", skip ? "skipped (camera outside)" : "drawn (game's own)");
+    if (g_overlayPatch != -1 || skip) logf("door view over the main view %s", skip ? "skipped" : "drawn (game's own)");
     g_overlayPatch = skip;
+}
+
+// Distance from the camera to the nearest door into or out of a cave, or 1e9. Doors of the camera's own region only
+// (Region +0x8C..+0x90); their plane and centre are in that region's space, like the camera's position.
+static float caveDoorDistance(void* reg, const Vec3& p) {
+    float best = 1e9f;
+    if (!reg || !PortalGetPlane || !PortalGetChoke || !PortalGetConnected) return best;
+    __try {
+        void** it = *(void***)((char*)reg + 0x8C), **pe = *(void***)((char*)reg + 0x90);
+        for (int n = 0; it && it < pe && n < 256; it++, n++) {
+            void* to = *it ? PortalGetConnected(*it, 0) : nullptr;
+            if (!to || (!g_camUnderground && !caveRegion(to))) continue;
+            float pl[8] = {}, ch[32] = {};                  // Plane (normal, d); WorldCoords, read as 0x181830 does
+            PortalGetPlane(*it, 0, pl);
+            PortalGetChoke(*it, 0, ch);
+            float d = fabsf(pl[0] * p.x + pl[1] * p.y + pl[2] * p.z + pl[3]);
+            float x = p.x - ch[1], y = p.y - ch[2], z = p.z - ch[3];
+            if (d < best && x * x + y * y + z * z < 20.0f * 20.0f) best = d;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return best;
+}
+
+// After the camera has moved, before the frame is drawn: whether it is in a cave now (up to build 88 this was read
+// before the move, so the frame of a crossing was drawn with the old side's rules), and the near plane at a cave door.
+// The view through a door is drawn on the door's surface; closer than the near plane (1) that surface is cut away and
+// the terrain behind it shows (inferred from a flash of terrain when flying in, 2026-12-29). The game hides that with
+// its door blend, which is off while flying.
+static void afterMove(void* cam) {
+    const WorldVec3* t = (const WorldVec3*)((char*)cam + TARGET_OFS);
+    if (!t->region) return;
+    __try {
+        BYTE* l = *(BYTE**)((char*)t->region + REGION_LEVEL);
+        g_camUnderground = l ? LevelIsUnderground(l, 0) : caveByName(regionName(t->region));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    float n = caveDoorDistance(t->region, t->pos) * 0.4f;    // the view's corners reach further out than its centre
+    if (n < 0.05f) n = 0.05f;
+    if (!(n < g_curNear)) return;
+    SetNear(cam, 0, n);
+    static DWORD lastLog; static int logged;
+    DWORD now = GetTickCount();
+    if (now - lastLog > 2000 && logged < 50) { logged++; logf("at a cave door: near plane %.2f", n); }
+    lastLog = now;
 }
 
 static void flyFrame(void* cam, float dt, const RECT& rc, const fc::Controls& in) {
@@ -1277,12 +1339,7 @@ static void flyFrame(void* cam, float dt, const RECT& rc, const fc::Controls& in
         float fv = S.fov > 0 ? S.fov / 57.29578f : g_gameFov;   // FieldOfView held each frame (0 = game's)
         if (fv > 0 && GetFov(cam, 0) != fv) SetFov(cam, 0, fv);
     }
-    if (reg) {
-        BYTE* l = *(BYTE**)((char*)reg + REGION_LEVEL);
-        __try { g_camUnderground = l ? LevelIsUnderground(l, 0) : caveByName(regionName(reg)); }
-        __except (EXCEPTION_EXECUTE_HANDLER) {}
-    }
-    setDoorOverlaySkip(!g_camUnderground);
+    setDoorOverlaySkip(true);
     if (reg && reg != lastRegion) {
         lastRegion = reg;
         __try {
@@ -1623,6 +1680,7 @@ static void __fastcall hookUpdate(void* cam, void* edx) {
             }
             g_anchor = {(rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2};
             flyFrame(cam, dt, rc, in);
+            afterMove(cam);
             fc::panelPoll(in);
         }
         fc::panelUpdate(g_hwnd, g_flying != 0);
@@ -1764,7 +1822,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 88 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 90 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         applySettings();
         fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game
