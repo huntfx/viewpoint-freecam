@@ -1180,6 +1180,35 @@ static void* __fastcall hookFadeDoor(void* self, void* edx, void* root, void* ca
     return (side & 0xFF) ? door : nullptr;
 }
 
+// Things in view (World::GetEntitiesInFrustum, 0x27AC90): the last flag also searches through doors, area after area,
+// each time only leaving out the area just come from. Where rooms join up in a loop (Hades' Palace) it goes round again
+// and again, so the free camera got the same chest some 30 times, each with a name label. The labels are placed where a
+// thing is stored, not where the door shows it, so while flying the screen elements (TQ.exe) don't search through doors.
+typedef void(__fastcall* EntitiesInFrustumFn)(void* w, void*, void* list, const void* frustum, DWORD a3, DWORD type,
+                                              DWORD connected, DWORD throughDoors);
+static EntitiesInFrustumFn g_trEntitiesInFrustum;
+static void __fastcall hookEntitiesInFrustum(void* w, void* edx, void* list, const void* frustum, DWORD a3, DWORD type,
+                                             DWORD connected, DWORD throughDoors) {
+    if (!g_flying) { g_trEntitiesInFrustum(w, edx, list, frustum, a3, type, connected, throughDoors); return; }
+    void* ret = _ReturnAddress();
+    HMODULE from = nullptr;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ret, &from);
+    if (from && from == GetModuleHandleA(nullptr)) throughDoors = 0;
+    DWORD t = GetTickCount();
+    g_trEntitiesInFrustum(w, edx, list, frustum, a3, type, connected, throughDoors);
+    t = GetTickCount() - t;
+    static int lines;
+    if (t >= 50 && lines < 40) {
+        lines++;
+        char name[MAX_PATH] = "?";
+        if (from) GetModuleFileNameA(from, name, MAX_PATH);
+        const char* base = strrchr(name, '\\');
+        logf("slow search for things in view: %u ms, %u found, called from %s+0x%X, through doors %u", t,
+             (unsigned)(((void***)list)[1] - ((void***)list)[0]), base ? base + 1 : name,
+             (unsigned)((BYTE*)ret - (BYTE*)from), throughDoors & 0xFF);
+    }
+}
+
 static void installRenderHooks() {     // once, on the game thread (first DirectInput8Create, before any drawing)
     static bool done;
     if (done) return;
@@ -1224,6 +1253,8 @@ static void installRenderHooks() {     // once, on the game thread (first Direct
                (void*)&hookPortalDraw, (void**)&g_trPortalDraw);
     hookInline(g_eng, "?GetRegionsInFrustum@World@GAME@@QBEXAAV?$vector@PAVRegion@GAME@@V?$allocator@PAVRegion@GAME@@@std@@@std@@PAVRegion@2@ABVFrustum@2@_N@Z",
                frame6, 6, (void*)&hookRegionsInFrustum, (void**)&g_trRegionsInFrustum);
+    hookInline(g_eng, "?GetEntitiesInFrustum@World@GAME@@QBEXAAV?$vector@PAVEntity@GAME@@V?$allocator@PAVEntity@GAME@@@std@@@std@@ABVWorldFrustum@2@_NW4EntityListType@2@22@Z",
+               frame6, 6, (void*)&hookEntitiesInFrustum, (void**)&g_trEntitiesInFrustum);
     hookInline(g_eng, "?Render@GraphicsPortalRenderer@GAME@@QAEXXZ", frame6, 6, (void*)&hookPortalRender,
                (void**)&g_trPortalRender);
     static const BYTE ovalMask[] = {0xA1, 0, 0, 0, 0, 0x83, 0xEC, 0x40};       // mov eax,[..] (relocated); sub esp,40h
@@ -2129,7 +2160,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 92 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 93 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         applySettings();
         fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game
