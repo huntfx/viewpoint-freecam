@@ -3,8 +3,8 @@
 Keys and settings not listed here follow [the conventions](../../conventions.md).
 
 ## Install
-- Techland's Chrome Engine 6, 64-bit, Direct3D 11. Made on v1.55 and finds its hook points by name, so v1.52 works too. If a build changes the code it hooks, the camera stays off and says so in its log rather than risk a crash.
 - `xinput1_3.dll`, in the game's install folder, next to `DyingLightGame.exe`.
+- Works with v1.52 and v1.55. If another version isn't compatible, the camera stays off and the log says so.
 - **Valve Anti-Cheat: untested, use at your own risk.** Dying Light has Valve Anti-Cheat with an in-game online option, "VAC Secure Game" (off by default). According to [Valve's answer on the Steam forum](https://steamcommunity.com/app/239140/discussions/0/405691491125590147/#c405691491125715961), VAC bans only come from multiplayer sessions that said they were VAC secured when you joined; offline and single-player sessions aren't. So the camera should be safe from a VAC ban, but that hasn't been tested. Use it only in single-player or in games with that option off, and take the DLL out before joining anyone else's game.
 
 ## Keys

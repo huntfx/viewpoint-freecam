@@ -153,7 +153,7 @@ The panel is drawn into the game's own picture in Direct3D 11 and Vulkan games, 
 
 ## A game's README
 Copy another game's `games/<game>/README.md` and keep the same parts:
-1. **Install:** the game, engine and 32 / 64-bit, the DLL's name, and the folder it goes in (next to which exe).
+1. **Install:** the DLL's name, the folder it goes in (next to which exe), and which versions of the game it works with, if that matters.
 2. **Keys:** only what differs from the tables above, and any extra keys.
 3. **Panel rows**
 4. **Settings:** where the file is, the shared settings the game ignores, and anything the file's own descriptions don't cover. Don't list the settings.

@@ -3,7 +3,6 @@
 Keys and settings not listed here follow [the conventions](../../conventions.md).
 
 ## Install
-- Unreal Engine 4.17, 64-bit.
 - `xinput1_3.dll`, in `gravel\Binaries\Win64\`, next to `gravel-Win64-Shipping.exe`.
 
 ## Keys

@@ -3,7 +3,6 @@
 One DLL for both games. Keys and settings not listed here follow [the conventions](../../conventions.md).
 
 ## Install
-- Unreal Engine 4.26 / 4.27, 64-bit.
 - `xinput1_3.dll`, in `Redout2\Binaries\Win64\` (Redout 2) or `redout\Binaries\Win64\` (Redout), next to the `*-Win64-Shipping.exe`.
 
 ## Keys

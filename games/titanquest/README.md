@@ -3,8 +3,7 @@
 Drives the game's own free-fly camera. Keys and settings not listed here follow [the conventions](../../conventions.md).
 
 ## Install
-- Iron Lore engine, 32-bit.
-- `dinput8.dll`, in the game's folder next to `TQ.exe`. The game needs that file name: the camera holds game keys back through DirectInput while flying.
+- `dinput8.dll`, in the game's folder next to `TQ.exe`.
 
 ## Keys
 | Key | Does |

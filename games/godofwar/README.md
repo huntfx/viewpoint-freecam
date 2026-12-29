@@ -3,8 +3,8 @@
 Keys and settings not listed here follow [the conventions](../../conventions.md).
 
 ## Install
-- Santa Monica Studio's own engine (PC version, 2022-05-25 exe), 64-bit, Direct3D 11.
 - `xinput1_4.dll`, in the game's install folder, next to `GoW.exe`.
+- Made for the exe dated 2022-05-25.
 - The camera works through the game's photo mode: F5 opens photo mode and takes over its camera, without the photo mode's limit on how far the camera may move from Kratos. F5 also takes over a photo mode opened from the game's menu; then F5 / Esc leave photo mode open.
 
 ## Keys

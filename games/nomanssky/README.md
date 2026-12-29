@@ -3,7 +3,6 @@
 Keys and settings not listed here follow [the conventions](../../conventions.md).
 
 ## Install
-- Hello Games' own engine, Vulkan, 64-bit.
 - `xinput9_1_0.dll`, in `No Man's Sky\Binaries\`, next to `NMS.exe`.
 - Play offline.
 

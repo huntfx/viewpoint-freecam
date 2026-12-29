@@ -3,7 +3,6 @@
 Keys and settings not listed here follow [the conventions](../../conventions.md).
 
 ## Install
-- Unreal Engine 4.21, 64-bit.
 - `xinput1_3.dll`, in `SwGame\Binaries\Win64\`, next to `starwarsjedifallenorder.exe` and `SwGame-Win64-Shipping.exe`. Start the game as usual.
 
 ## Keys
