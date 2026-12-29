@@ -16,7 +16,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Speed, Mouse / Stick sensitivity, Field of view, Roll, Free rotation |
+| Camera | Speed, Mouse / Controller sensitivity, Field of view, Roll, Free rotation |
 | Status (read-only) | Position, Heading / pitch |
 
 A grey field of view is the one photo mode started with.

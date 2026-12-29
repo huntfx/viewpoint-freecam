@@ -1551,8 +1551,8 @@ static void flyFrame(void* cam, float dt, const RECT& rc, const fc::Controls& in
 // ---------------------------------------------------------------- settings panel (Tab while flying)
 // Settings panel (Tab while flying): the shared panel (common/viewpoint-freecam/fc_panel.h, ported from Redout's camera) with
 // this game's rows and a loading / memory status block. Keys are polled (the game's DirectInput keyboard is already
-// held back while flying): Up / Down select, Left / Right change (Shift: 5 steps), R resets the row to its ini value,
-// Shift+R all rows.
+// held back while flying): Up / Down select, Left / Right change (Shift: 5 steps, Alt: a fifth), R resets the row
+// to its ini value.
 // Rows kept to what's worth changing while flying (build 52); the other settings stay in the ini.
 enum { R_SPEED, R_LOOK, R_FOV, R_PAUSE, R_NEAR, R_FAR, R_CAVEL, NROWS };
 static const wchar_t* kRowName[NROWS] = {L"Fly speed", fc::LOOK_ROW, L"Field of view", fc::PAUSE_ROW, L"Near plane", L"Far plane",
@@ -1592,10 +1592,9 @@ static void rowText(int i, wchar_t* v, int n) {
     case R_CAVEL: wcscpy_s(v, n, g_caveLightOn ? L"On" : L"Off"); break;
     }
 }
-static void rowChange(int i, int dir, bool big) {
-    int k = big ? 5 : 1;
+static void rowChange(int i, int dir, float k) {   // k: steps (1, 5 or 0.2)
     switch (i) {
-    case R_SPEED: g_speed *= powf(fc::K.wheelStep, (float)(dir * k)); break;
+    case R_SPEED: g_speed *= powf(fc::K.wheelStep, dir * k); break;
     case R_FOV: {
         float f = (S.fov > 0 ? S.fov : g_gameFov * 57.29578f) + 5.0f * dir * k;
         if (f < 1) f = 1;             // a projection needs 0 < fov < 180
@@ -1604,12 +1603,12 @@ static void rowChange(int i, int dir, bool big) {
         break;
     }
     case R_NEAR: {
-        float v = (S.nearPlane > 0 ? S.nearPlane : g_gameNear) * powf(1.25f, (float)(dir * k));
+        float v = (S.nearPlane > 0 ? S.nearPlane : g_gameNear) * powf(1.25f, dir * k);
         S.nearPlane = v > 1e-4f ? v : 1e-4f;   // a projection needs near > 0
         break;
     }
     case R_FAR: {
-        float v = (S.farPlane > 0 ? S.farPlane : g_logFar) * powf(1.25f, (float)(dir * k));
+        float v = (S.farPlane > 0 ? S.farPlane : g_logFar) * powf(1.25f, dir * k);
         S.farPlane = v > 1 ? v : 1;
         break;
     }
@@ -1915,7 +1914,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 82 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 84 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         applySettings();
         fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game

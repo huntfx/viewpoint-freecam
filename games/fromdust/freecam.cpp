@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 33
+#define BUILD 35
 
 #include <d3d9.h>
 
@@ -742,14 +742,13 @@ static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
     case R_SPEED: swprintf(v, n, L"%.3g", g_speed); break;
     case R_FOV: swprintf(v, n, L"%.0f\u00b0", S.fov > 0 ? S.fov : g_gameFocal * 57.29578f); break;
-    case R_ROLL: swprintf(v, n, L"%.1f\u00b0", remainderf(g_roll * 57.29578f, 360)); break;
+    case R_ROLL: swprintf(v, n, L"%.1f\u00b0", fc::shownRoll(remainderf(g_roll * 57.29578f, 360))); break;
     case R_FREE: swprintf(v, n, L"%ls", fc::K.freeRotation ? L"On" : L"Off"); break;
     }
 }
-static void rowChange(int i, int dir, bool big) {
-    int k = big ? 5 : 1;
+static void rowChange(int i, int dir, float k) {   // k: steps (1, 5 or 0.2)
     switch (i) {
-    case R_SPEED: g_speed *= powf(fc::K.wheelStep, (float)(dir * k)); break;
+    case R_SPEED: g_speed *= powf(fc::K.wheelStep, dir * k); break;
     case R_FOV: {
         float f = (S.fov > 0 ? S.fov : g_gameFocal * 57.29578f) + 5.0f * dir * k;
         S.fov = f < 1 ? 1 : f > 179 ? 179 : f;   // a projection needs 0 < fov < 180

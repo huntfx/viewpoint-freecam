@@ -46,7 +46,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 35;
+static const int BUILD = 37;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -730,14 +730,13 @@ static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
     case R_SPEED: swprintf(v, n, L"%.3g m/s", C.speed); break;
     case R_FOV: swprintf(v, n, L"%.0f\u00b0", C.fovSet ? C.fov : C.gameFov); break;
-    case R_ROLL: swprintf(v, n, L"%.1f\u00b0", level_view().roll); break;
+    case R_ROLL: swprintf(v, n, L"%.1f\u00b0", fc::shownRoll(level_view().roll)); break;
     case R_FREE: wcscpy_s(v, n, fc::K.freeRotation ? L"On" : L"Off"); break;
     }
 }
-static void rowChange(int i, int dir, bool big) {
-    int k = big ? 5 : 1;
+static void rowChange(int i, int dir, float k) {   // k: steps (1, 5 or 0.2)
     switch (i) {
-    case R_SPEED: C.speed *= powf(fc::K.wheelStep, (float)(dir * k)); break;
+    case R_SPEED: C.speed *= powf(fc::K.wheelStep, dir * k); break;
     case R_FOV: {
         float f = (C.fovSet ? C.fov : C.gameFov) + 5.0f * dir * k;
         if (f < 1) f = 1;             // a projection needs 0 < fov < 180

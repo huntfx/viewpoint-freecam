@@ -6,7 +6,8 @@
 // The game supplies the rows through PanelDef callbacks:
 //   rows / rowName / rowCat   row list; a heading is drawn wherever rowCat changes
 //   text(row)                 value shown on the right
-//   change(row, dir, big)     ← / → pressed (dir -1 / +1; big = Shift held: the usual 5 steps)
+//   change(row, dir, steps)   ← / → pressed (dir -1 / +1; steps = 1, with Shift 5, with Alt 0.2: panelSteps()). text(row)
+//                             should show enough decimals for 0.2 steps
 //   reset(row)                R (Shift+R calls it for every row)
 //   edited(row)               the value isn't the one reset(row) gives (differs()): drawn white, else grey. Not asked about
 //                             pauseRow (always white) and lookRow
@@ -61,15 +62,16 @@ inline int commonStatus(PanelLine* o, const ViewInfo& v) {
 }
 // The look sensitivity row: the setting of the device being used.
 constexpr const wchar_t* LOOK_ROW = L"Look sensitivity";     // in a game's list; shown as lookName()
-inline const wchar_t* lookName() { return g_padInUse ? L"Stick sensitivity" : L"Mouse sensitivity"; }
+inline const wchar_t* lookName() { return g_padInUse ? L"Controller sensitivity" : L"Mouse sensitivity"; }
 inline void lookText(wchar_t* v, int n) {
     if (g_padInUse) swprintf(v, n, L"%.3g\u00b0/s", K.padLookSpeed);
     else swprintf(v, n, L"%.3g\u00b0", K.mouseSens);
 }
-inline void lookChange(int dir, bool big) { (g_padInUse ? K.padLookSpeed : K.mouseSens) *= powf(1.1f, (float)(dir * (big ? 5 : 1))); }
+inline void lookChange(int dir, float steps) { (g_padInUse ? K.padLookSpeed : K.mouseSens) *= powf(1.1f, dir * steps); }
 // Whether a row's value `a` is another than its starting value `b` (rounding aside).
 inline bool differs(double a, double b) { return fabs(a - b) > fabs(b) * 1e-3 + 1e-4; }
 inline bool rolled(double degrees) { return fabs(degrees) >= 0.05; }   // the rows show 0.1 degrees
+inline double shownRoll(double degrees) { return rolled(degrees) ? degrees : 0; }   // no "-0.0" from rounding
 inline bool lookEdited() {
     return g_padInUse ? differs(K.padLookSpeed, g_fileK.padLookSpeed) : differs(K.mouseSens, g_fileK.mouseSens);
 }
@@ -85,9 +87,9 @@ inline void panelDevice() {
 }
 
 // The help lines for a controller, with the buttons as they are set; what has no button is left out.
-inline void helpTextPad(wchar_t out[HELP_LINES][96], bool canPause) {
+inline void helpTextPad(wchar_t out[HELP_LINES][96]) {
     struct Name { wchar_t t[48]; Name(int b) { padLabel(b, pad::g_sonyRead, t, 48); } };
-    Name fast(K.padFast), reset(K.padReset), panel(K.padPanel), pause(K.padPause), exit(K.padExit), open(K.padOpen);
+    Name reset(K.padReset), panel(K.padPanel), exit(K.padExit), open(K.padOpen);
     for (int i = 0; i < HELP_LINES; i++) out[i][0] = 0;
     auto add = [&](int line, const wchar_t* fmt, const wchar_t* a = L"", const wchar_t* b = L"") {
         wchar_t w[96];
@@ -96,23 +98,20 @@ inline void helpTextPad(wchar_t out[HELP_LINES][96], bool canPause) {
         wcsncat_s(out[line], 96, w, _TRUNCATE);
     };
     add(0, L"D-pad: \u2191\u2193 select   \u2190\u2192 change");
-    if (K.padFast) add(0, L"%s: \u00d75", fast.t);
     if (K.padReset) add(1, L"%s reset row", reset.t);
     if (K.padPanel) add(1, L"%s hide", panel.t);
-    if (canPause && K.padPause) add(2, L"%s pause/resume", pause.t);
-    if (K.padExit && K.padOpen) add(2, L"%s / %s camera off", exit.t, open.t);
-    else if (K.padExit || K.padOpen) add(2, L"%s camera off", K.padExit ? exit.t : open.t);
+    if (K.padExit && K.padOpen) add(2, L"%s / %s return to game", exit.t, open.t);
+    else if (K.padExit || K.padOpen) add(2, L"%s return to game", K.padExit ? exit.t : open.t);
 }
-// The help lines at the bottom, with the keys (or the controller's buttons while one is used) as they are set.
-inline void helpText(wchar_t out[HELP_LINES][96], bool canPause) {
-    if (g_padInUse) { helpTextPad(out, canPause); return; }
-    char panel[32], pause[32], open[32], exit[32];
-    keyName(K.panel, panel, sizeof panel); keyName(K.pause, pause, sizeof pause);
+// The help lines at the bottom: only what works the panel and closes the camera, with the keys (or the controller's buttons while one is used) as they are set.
+inline void helpText(wchar_t out[HELP_LINES][96]) {
+    if (g_padInUse) { helpTextPad(out); return; }
+    char panel[32], open[32], exit[32];
+    keyName(K.panel, panel, sizeof panel);
     keyName(K.open, open, sizeof open); keyName(K.exit, exit, sizeof exit);
-    wcscpy_s(out[0], L"\u2191\u2193 select   \u2190\u2192 change   Shift: \u00d75");
+    wcscpy_s(out[0], L"\u2191\u2193 select   \u2190\u2192 change");
     swprintf(out[1], 96, L"R reset row   %S hide", panel);
-    if (canPause && K.pause) swprintf(out[2], 96, L"%S pause/resume   %S / %S camera off", pause, exit, open);
-    else swprintf(out[2], 96, L"%S / %S camera off", exit, open);
+    swprintf(out[2], 96, L"%S / %S return to game", exit, open);
 }
 
 // ---- selection: only rows that can be used now (usable(row)) ----
@@ -142,7 +141,7 @@ struct PanelDef {
     const wchar_t* const* rowName = nullptr;
     const wchar_t* const* rowCat = nullptr;
     void (*text)(int row, wchar_t* v, int n) = nullptr;
-    void (*change)(int row, int dir, bool big) = nullptr;
+    void (*change)(int row, int dir, float steps) = nullptr;
     void (*reset)(int row) = nullptr;
     void (*resetView)() = nullptr;
     bool (*edited)(int row) = nullptr;
@@ -257,7 +256,7 @@ inline void panelPaint(HDC mem, int w, int h) {
     y += lh / 3;
     SetTextColor(mem, col::help);
     wchar_t help[HELP_LINES][96];
-    helpText(help, panelCanPause());
+    helpText(help);
     for (int i = 0; i < HELP_LINES; i++) {
         t = {pad, y, rc.right - pad, y + lh};
         DrawTextW(mem, help[i], -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
@@ -315,7 +314,7 @@ inline void panelSettle() {
 
 // One key press for the panel: Up / Down select, Left / Right change, R reset. Returns true if the panel used it.
 // repeat: the key is being held down (the pause row only takes the press itself, and R leaves it alone).
-inline bool panelPress(int vk, bool big, bool repeat = false) {
+inline bool panelPress(int vk, float steps, bool repeat = false) {
     const PanelDef& d = P.def;
     if (!P.visible || d.rows <= 0) return false;
     if (!panelRowUsable(P.sel) && (vk == VK_LEFT || vk == VK_RIGHT || vk == 'R')) {
@@ -328,8 +327,8 @@ inline bool panelPress(int vk, bool big, bool repeat = false) {
     case VK_LEFT: case VK_RIGHT:                       // on / off rows: either key flips
         if (P.sel == d.pauseRow ? !repeat : P.sel == d.lookRow || d.change != nullptr) {
             if (P.sel == d.pauseRow) d.togglePause();
-            else if (P.sel == d.lookRow) lookChange(vk == VK_RIGHT ? 1 : -1, big);
-            else d.change(P.sel, vk == VK_RIGHT ? 1 : -1, big);
+            else if (P.sel == d.lookRow) lookChange(vk == VK_RIGHT ? 1 : -1, steps);
+            else d.change(P.sel, vk == VK_RIGHT ? 1 : -1, steps);
             wchar_t v[64] = L"";
             panelRowText(P.sel, v, 64);
             logf("panel: %ls = %ls", panelRowName(P.sel), v);
@@ -367,8 +366,8 @@ inline void panelFrame() {
 // Once a frame while the camera is on and the game has focus: show / hide, then the panel's keys and buttons.
 inline void panelPoll(const Controls& in) {
     if (in.panel) panelToggle();
-    if (in.panelKey) panelPress(in.panelKey, in.fast, in.panelRepeat);
-    if (in.reset && P.visible) panelPress('R', false);
+    if (in.panelKey) panelPress(in.panelKey, in.steps, in.panelRepeat);
+    if (in.reset && P.visible) panelPress('R', 1);
     else if (in.reset && P.def.resetView) { P.def.resetView(); logf("roll and zoom reset"); }
     panelFrame();
 }

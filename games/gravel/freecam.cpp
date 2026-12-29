@@ -415,16 +415,16 @@ constexpr float NO_LO = -1e30f;
 static constexpr Row ROWS[] = {
     {L"Camera", L"Speed", K_SPEED, 0, 0, 0, 0.01f, 1.25f, true, 5000, L"%.1f m/s", 0.01f},
     {L"Camera", fc::LOOK_ROW, K_LOOK, 0, 0, 0, 0, 0, false, 0, nullptr, 1},
-    {L"Camera", L"Field of view", K_FOV, 0, 0, 0, 1, 1, false, 90, L"%.0f\u00b0", 1},
-    {L"Camera", L"Roll", K_ROLL, 0, 0, 0, NO_LO, 1, false, 0, L"%.0f\u00b0", 1},
+    {L"Camera", L"Field of view", K_FOV, 0, 0, 0, 1, 1, false, 90, L"%.1f\u00b0", 1},
+    {L"Camera", L"Roll", K_ROLL, 0, 0, 0, NO_LO, 1, false, 0, L"%.1f\u00b0", 1},
     {L"Camera", L"Free rotation", K_FREE, 0, 0, 0, 0, 1, false, 0, nullptr, 1},
     {L"Camera", fc::PAUSE_ROW, K_PAUSE, 0, 0, 0, 0, 1, false, 0, nullptr, 1},
     // Depth of field: the game's (its own method and values), Off (r.DepthOfFieldQuality 0), or the panel's own:
     // method CircleDOF (2) with focal distance + f-stop, as the engine's camera actors do in 4.17
     {L"Depth of field", L"Depth of field", K_DOF, 0x428, 0x10, 0x80, 0, 1, false, 0, nullptr, 1, L"r.DepthOfFieldQuality"},
     {L"Depth of field", L"Focal distance", K_PP, 0x438, 0x0F, 0x08, 1, 1.1f, true, 1000, L"%.1f m", 0.01f},
-    {L"Depth of field", L"Aperture", K_PP, 0x430, 0x0F, 0x10, 0.01f, 1.2599f, true, 4, L"f/%.1f", 1},
-    {L"Picture", L"Exposure", K_PP, 0x314, 0x09, 0x80, NO_LO, 0.1f, false, 0, L"%+.1f", 1},
+    {L"Depth of field", L"Aperture", K_PP, 0x430, 0x0F, 0x10, 0.01f, 1.2599f, true, 4, L"f/%.3g", 1},
+    {L"Picture", L"Exposure", K_PP, 0x314, 0x09, 0x80, NO_LO, 0.1f, false, 0, L"%+.2f", 1},
     {L"Picture", L"Contrast", K_VEC, 0x30, 0x00, 0x08, 0, 0.05f, false, 1, L"%.2f", 1},
     {L"Picture", L"Saturation", K_VEC, 0x20, 0x00, 0x04, 0, 0.05f, false, 1, L"%.2f", 1},
     {L"Picture", L"Temperature", K_PP, 0x14, 0x00, 0x01, 1, 100, false, 6500, L"%.0f K", 1},
@@ -696,12 +696,11 @@ static void row_set(int i, float v) {
 }
 
 static void row_reset(int i);
-static void row_change(int dir, bool big) {
+static void row_change(int dir, float n) {
     int i = P.sel;
     const Row& r = ROWS[i];
     if (r.kind == K_PAUSE) { toggle_pause(); return; }
-    if (r.kind == K_LOOK) { fc::lookChange(dir, big); return; }
-    int n = big ? 5 : 1;
+    if (r.kind == K_LOOK) { fc::lookChange(dir, n); return; }
     float v = row_value(i);
     if (r.kind == K_FREE) { row_set(i, v != 0 ? 0.0f : 1.0f); logf("free rotation %s", fc::K.freeRotation ? "on" : "off"); return; }
     if (r.kind == K_DOF) {
@@ -711,7 +710,11 @@ static void row_change(int dir, bool big) {
         logf("depth of field: %s", !P.set[i] ? "the game's" : P.val[i] != 0 ? "the panel's own (CircleDOF)" : "off (r.DepthOfFieldQuality 0)");
         return;
     }
-    for (int k = 0; k < n; k++) v = r.mul ? (dir > 0 ? v * r.step : v / r.step) : v + dir * r.step;
+    if (r.mul) v *= powf(r.step, dir * n);
+    else {
+        v += dir * n * r.step;
+        if (fabsf(v) < r.step * 0.01f) v = 0;   // rounding: no "-0.0"
+    }
     row_set(i, v);
 }
 
@@ -891,7 +894,7 @@ static void panel_paint(HDC mem, int w, int h) {
     y += lh / 3;
     SetTextColor(mem, RGB(150, 150, 160));
     wchar_t help[fc::HELP_LINES][96];
-    fc::helpText(help, true);
+    fc::helpText(help);
     for (const wchar_t (&s)[96] : help) {
         t = {pad, y, rc.right - pad, y + lh};
         DrawTextW(mem, s, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
@@ -1437,8 +1440,8 @@ static void open_pressed(const char* what) {
     else freecam_on();
 }
 static void panel_toggle() { P.visible = !P.visible; panel_update(); }
-// Panel keys: arrows and R; `big` = Shift. R with the panel hidden resets roll and zoom.
-static void panel_key(WPARAM wp, bool big, bool repeat = false) {
+// Panel keys: arrows and R; `steps` = fc::panelSteps(). R with the panel hidden resets roll and zoom.
+static void panel_key(WPARAM wp, float steps, bool repeat = false) {
     if (repeat && ROWS[P.sel].kind == K_PAUSE && (wp == VK_LEFT || wp == VK_RIGHT)) return;   // held: one change only
     if (!P.visible) {
         if (wp == 'R') { C.roll = 0; C.fov = C.startFov; }
@@ -1446,8 +1449,8 @@ static void panel_key(WPARAM wp, bool big, bool repeat = false) {
     }
     if (wp == VK_UP) P.sel = (P.sel + NROWS - 1) % NROWS;
     else if (wp == VK_DOWN) P.sel = (P.sel + 1) % NROWS;
-    else if (wp == VK_LEFT) row_change(-1, big);
-    else if (wp == VK_RIGHT) row_change(1, big);
+    else if (wp == VK_LEFT) row_change(-1, steps);
+    else if (wp == VK_RIGHT) row_change(1, steps);
     else if (wp == 'R') row_reset(P.sel);
     else return;
     panel_redraw();
@@ -1466,8 +1469,8 @@ static fc::Controls read_controls() {
     if (!C.on) return in;
     if (in.panel) panel_toggle();
     if (in.pause) toggle_pause();
-    if (in.panelKey) panel_key(in.panelKey, in.fast, in.panelRepeat);
-    if (in.reset) panel_key('R', false);
+    if (in.panelKey) panel_key(in.panelKey, in.steps, in.panelRepeat);
+    if (in.reset) panel_key('R', 1);
     if (in.notches) speed_notches((float)in.notches);
     return in;
 }
@@ -1674,19 +1677,19 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
     if (!C.on) return false;
     *res = 0;
     switch (msg) {
-    case WM_KEYDOWN: case WM_KEYUP:
-        if ((int)wp == fc::K.exit) {
+    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: {   // SYS: with Alt held (slow)
+        bool press = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+        if ((int)wp == fc::K.exit && (msg == WM_KEYDOWN || msg == WM_KEYUP)) {
             if (msg == WM_KEYDOWN && !(lp & (1 << 30))) freecam_off("Esc");
             return true;
         }
-        if (msg == WM_KEYDOWN) {
+        if (press) {
             bool first = !(lp & (1 << 30));
-            if ((int)wp == fc::K.panel && first) panel_toggle();
-            if (first || wp != 'R') panel_key(wp, key(VK_SHIFT), !first);   // auto-repeat for the arrows
+            if ((int)wp == fc::K.panel && first && msg == WM_KEYDOWN) panel_toggle();
+            if (first || wp != 'R') panel_key(wp, fc::panelSteps(), !first);   // auto-repeat for the arrows
         }
-        return is_cam_key(wp);
-    case WM_SYSKEYDOWN: case WM_SYSKEYUP:
-        return wp == VK_MENU;  // Alt = slow; Alt+F4 etc. still pass
+        return is_cam_key(wp) || wp == VK_MENU;   // Alt+F4 etc. still pass
+    }
     case WM_CHAR:
         return wp && wp < 128 && strchr("wasdqezxrWASDQEZXR \t", (int)wp);
     // Right button: hidden from the game. It no longer pauses mouse look (build 3): the game keeps the cursor hidden
@@ -1779,7 +1782,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 30 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 32 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

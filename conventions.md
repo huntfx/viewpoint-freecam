@@ -8,7 +8,7 @@ Keys in **bold** are in `[Keys]` of `%APPDATA%\viewpoint-freecam\settings.ini` a
 | Key | Does | Notes |
 |---|---|---|
 | **Open** = F5 | camera on / off | |
-| **Exit** = Esc | camera off | |
+| **Exit** = Esc | return to the game | |
 | W S A D | fly forward / back / sideways, in the look direction | |
 | Space / Ctrl | up / down | along the world's up; with `FreeRotation`, along the screen's up |
 | Shift / Alt, held | flying ×4 faster / ×0.25 slower; rolling ×2 / ×0.25 | the same factors with a controller |
@@ -18,7 +18,7 @@ Keys in **bold** are in `[Keys]` of `%APPDATA%\viewpoint-freecam\settings.ini` a
 | Z / X | zoom in / out (field of view), 30° a second | `fc::zoom` |
 | Q / E | roll, `RollSpeed` (45) degrees a second | if the game's camera can roll |
 | **Panel** = Tab | settings panel shown / hidden | `PanelOnStart` = shown when the camera goes on |
-| ↑ ↓ / ← → (panel shown) | select a row / change it; Shift = 5 steps; held keys repeat | `fc_panel.h` |
+| ↑ ↓ / ← → (panel shown) | select a row / change it; Shift = 5 steps, Alt = a fifth of one; held keys repeat | `fc::panelSteps`. Alt works here in every game, also where it doesn't slow the flying |
 | R (panel shown) | reset the row | every row: close and open the camera |
 | R (panel hidden) | reset roll and zoom | |
 | **Pause** = none | game paused / running | if the game can be paused; no key by default, because the panel's Game row does it (set e.g. `Pause=F6`) |
@@ -41,7 +41,7 @@ Works in every camera. The buttons (bold) are in `[Pad]` of `settings.ini` (or t
 | **Panel** = Back / **Pause** = Start / **Exit** = B | as the keys of the same name | only while the camera is on |
 | **Reset** = Y | as R: panel hidden, roll and zoom; panel shown, the row | |
 | D-pad, panel hidden | up / down: speed, one wheel notch | |
-| D-pad, panel shown | select a row / change it; with Fast: 5 steps | |
+| D-pad, panel shown | select a row / change it; with Fast: 5 steps, with Slow: a fifth of one | |
 | **Open** = none | camera on / off | off by default, because the game sees the buttons that open the camera; e.g. `Open=LS+RS` for both sticks clicked |
 
 - Works with XInput controllers (Xbox, most others, and anything Steam Input turns into one); if XInput has none (games that use Steam Input themselves), an Xbox controller is read at Windows' driver, and with none there either, a DualShock 4 or DualSense is read directly.
@@ -69,9 +69,10 @@ Works in every camera. The buttons (bold) are in `[Pad]` of `settings.ini` (or t
   2. Heading / pitch, in degrees: heading grows to the right, pitch is + looking up.
   3. The game's own lines, if it needs any (Titan Quest: areas and memory).
 - Roll is a row under Camera, not a status line.
-- **Look sensitivity** comes after the speed (Redout, which has no speed row: after Free rotation): "Mouse sensitivity" in degrees a mouse count, or "Stick sensitivity" (`[Pad] LookSpeed`, degrees a second) while a controller is used (`fc::LOOK_ROW`). R hands the one shown back to the files' value.
+- Values show enough decimals for a fifth of a step to be seen.
+- **Look sensitivity** comes after the speed (Redout, which has no speed row: after Free rotation): "Mouse sensitivity" in degrees a mouse count, or "Controller sensitivity" (`[Pad] LookSpeed`, degrees a second) while a controller is used (`fc::LOOK_ROW`). R hands the one shown back to the files' value.
 - **Game** is the last row under Camera (Redout: under Lens): `paused` / `running`; ← / → does what the Pause key does, once per press. R leaves it alone. Left out where the camera can't pause the game.
-- Three help lines at the bottom (`fc::helpText`), with the keys as they are set; the Pause key is left out where none is set or the camera can't pause. While a controller is used they name its buttons instead, as set in `[Pad]`; an action with no button is left out. Shown as printed on an Xbox controller (Ⓐ Ⓑ Ⓧ Ⓨ, ☰ for Start, ⧉ for Back), or a PlayStation one (✕ ○ □ △, Options, Share) when a DualShock 4 / DualSense is read directly.
+- Three help lines at the bottom (`fc::helpText`), with the keys as they are set: only what works the panel, and the way back to the game. Other keys (pause, zoom, roll, ...) aren't listed. While a controller is used they name its buttons instead, as set in `[Pad]`; an action with no button is left out. Shift / Alt steps aren't mentioned there, to keep the lines short. Shown as printed on an Xbox controller (Ⓐ Ⓑ Ⓧ Ⓨ, ☰ for Start, ⧉ for Back), or a PlayStation one (✕ ○ □ △, Options, Share) when a DualShock 4 / DualSense is read directly.
 - A controller counts as used from the first button, trigger or clear stick movement until a key, a mouse button or clear mouse movement, and the other way round; stick drift and a bumped mouse don't count, nor does the Open key (`fc::g_padInUse`).
 
 ## A game's README

@@ -19,7 +19,7 @@ F5 does nothing while the game's own menu has it paused.
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Speed, Mouse / Stick sensitivity, Field of view, Roll, Free rotation, Game (paused / running) |
+| Camera | Speed, Mouse / Controller sensitivity, Field of view, Roll, Free rotation, Game (paused / running) |
 | Status (read-only) | Position, Heading / pitch |
 
 Game can't be changed while the game itself has stopped time.

@@ -9,7 +9,7 @@ Drives the game's own free-fly camera. Keys and settings not listed here follow 
 ## Keys
 | Key | Does |
 |---|---|
-| Shift, held | flies ×5 faster (`FastMultiplier`; also the controller's Fast); no slow key (Alt shows item labels in the game), only the controller's Slow |
+| Shift, held | flies ×5 faster (`FastMultiplier`; also the controller's Fast); no slow key for flying (Alt shows item labels in the game), only the controller's Slow; Alt's small steps in the panel work |
 | R (panel hidden) | resets the zoom |
 | Q / E | not used: the game's camera has no roll |
 | **Shadows** = F11 | shadows on / off while flying |
@@ -24,7 +24,7 @@ The bold keys are in `[Keys]` of `TitanQuest.ini`.
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Fly speed, Mouse / Stick sensitivity, Field of view, Game (paused / running) |
+| Camera | Fly speed, Mouse / Controller sensitivity, Field of view, Game (paused / running) |
 | View | Near plane, Far plane |
 | Lighting | Ambient cave light |
 | Status (read-only) | Position, Heading / pitch, Areas loaded, Areas waiting, Memory, Memory state |

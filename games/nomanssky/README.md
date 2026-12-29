@@ -20,7 +20,7 @@ No **Pause** yet (key or panel row).
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Fly speed, Mouse / Stick sensitivity, Roll, Free rotation |
+| Camera | Fly speed, Mouse / Controller sensitivity, Roll, Free rotation |
 | Lens | Field of view |
 | Status (read-only) | Position, Heading / pitch |
 

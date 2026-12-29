@@ -309,7 +309,7 @@ inline SharedSettings K;
 inline SharedSettings g_fileK;   // the shared settings as the files have them, for what the player changed since (panel)
 inline Setting kShared[] = {
     {"Keys", "Open", ST_KEY, &K.open, 0, "Camera on / off."},
-    {"Keys", "Exit", ST_KEY, &K.exit, 0, "Camera off."},
+    {"Keys", "Exit", ST_KEY, &K.exit, 0, "Return to the game."},
     {"Keys", "Panel", ST_KEY, &K.panel, 0, "Settings panel on / off while the camera is on."},
     {"Keys", "Pause", ST_KEY, &K.pause, 0, "Game paused / running, e.g. F6; none = only from the panel's Game row (Redout, Gravel, From Dust,\nDying Light, Titan Quest)."},
     {"Camera", "PanelOnStart", ST_INT, &K.panelOnStart, 0, "1 = the settings panel shows when the camera goes on."},
@@ -325,7 +325,7 @@ inline Setting kShared[] = {
     {"Camera", "KeepLook", ST_INT, &K.keepLook, 0, "1 = start from the previous camera's look (its post-process: depth of field, colour, photo-mode\neffects); 0 = engine defaults (Redout, Gravel)."},
     {"Pad", "Enabled", ST_INT, &K.padOn, 0, "1 = the camera can be flown with a controller, which the game doesn't see meanwhile. Left stick: fly, right stick:\nlook, D-pad up / down: speed; with the settings panel shown the D-pad works the panel. 0 = controllers left alone."},
     {"Pad", "Open", ST_PAD, &K.padOpen, 0, "Camera on / off. None = keyboard only. Buttons: A, B, X, Y, LB, RB, LT, RT, LS / RS (stick clicks), Start, Back,\nUp, Down, Left, Right, or PlayStation names (Cross, L1, L3, Options, ...). Several joined with + must be held\ntogether, e.g. LS+RS; the game still sees the buttons that open the camera, so pick some it doesn't use."},
-    {"Pad", "Exit", ST_PAD, &K.padExit, 0, "Camera off."},
+    {"Pad", "Exit", ST_PAD, &K.padExit, 0, "Return to the game."},
     {"Pad", "Panel", ST_PAD, &K.padPanel, 0, "Settings panel on / off."},
     {"Pad", "Pause", ST_PAD, &K.padPause, 0, "Game paused / running, while the camera is on."},
     {"Pad", "Up", ST_PAD, &K.padUp, 0, "Held: up (a trigger: faster the further it's pressed)."},
@@ -334,8 +334,8 @@ inline Setting kShared[] = {
     {"Pad", "ZoomOut", ST_PAD, &K.padZoomOut, 0, "Held: zooms out."},
     {"Pad", "RollLeft", ST_PAD, &K.padRollLeft, 0, "Held: rolls as Q."},
     {"Pad", "RollRight", ST_PAD, &K.padRollRight, 0, "Held: rolls as E."},
-    {"Pad", "Fast", ST_PAD, &K.padFast, 0, "Held: faster, as Shift; in the settings panel: bigger steps."},
-    {"Pad", "Slow", ST_PAD, &K.padSlow, 0, "Held: slower, as Alt."},
+    {"Pad", "Fast", ST_PAD, &K.padFast, 0, "Held: faster, as Shift; in the settings panel: steps 5 times as big."},
+    {"Pad", "Slow", ST_PAD, &K.padSlow, 0, "Held: slower, as Alt; in the settings panel: steps a fifth as big."},
     {"Pad", "Reset", ST_PAD, &K.padReset, 0, "As R: resets the settings panel's selected row, or roll and zoom while it's hidden."},
     {"Pad", "LookSpeed", ST_FLOAT, &K.padLookSpeed, 0, "Right stick pushed all the way: degrees a second."},
     {"Pad", "DeadZone", ST_FLOAT, &K.padDeadZone, 0, "Part of a stick's travel around the middle that does nothing (0.15 = 15%)."},

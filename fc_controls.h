@@ -28,6 +28,7 @@ struct Controls {
     bool reset = false;                       // just pressed: the panel's row, or roll and zoom
     int panelKey = 0;                         // panel shown: VK_UP / DOWN / LEFT / RIGHT pressed or repeating
     bool panelRepeat = false;                 // panelKey comes from holding it down
+    float steps = 1;                          // how many steps panelKey changes a row by (panelSteps)
 };
 
 // Where a game differs; set before the first frame.
@@ -76,6 +77,11 @@ inline Look mouseLook(float dx, float dy) {
 constexpr float kFast = 4.0f, kSlow = 0.25f;             // flying
 constexpr float kRollFast = 2.0f, kRollSlow = 0.25f;     // rolling
 constexpr float kZoomDegPerSec = 30.0f;
+
+// Steps a press changes a panel row by: Shift / Fast 5, Alt / Slow a fifth. Alt counts here even where the game has no
+// slow key (ControlOptions::slowKey).
+inline float panelSteps(bool fast, bool slow) { return fast ? 5.0f : slow ? 0.2f : 1.0f; }
+inline float panelSteps() { return panelSteps(down(VK_SHIFT), down(VK_MENU)); }   // the keyboard's
 
 // KeysFromMessages: the game's window procedure handles key presses (Open, Exit, Pause, the panel) itself, because
 // that is also where it hides them from the game; here they come from the controller only. Held keys are always read.
@@ -129,6 +135,7 @@ inline Controls controls(bool cameraOn, bool focused, bool panelShown, KeySource
     c.zoom = clamp1(keyPair('X', 'Z') + amount(K.padZoomOut) - amount(K.padZoomIn)) * kZoomDegPerSec;
     if (panelShown) {
         c.panelKey = padDir ? padDir : keyDir;
+        c.steps = panelSteps(c.fast, c.slow || down(VK_MENU));
         c.panelRepeat = padDir ? !dpad.first : keyDir && !arrows.first;
     }
     else {

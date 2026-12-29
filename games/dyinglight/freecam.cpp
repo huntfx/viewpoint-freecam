@@ -43,7 +43,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 27;
+static const int BUILD = 29;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -499,14 +499,13 @@ static void row_text(int r, wchar_t* v, int n) {
     switch (r) {
     case R_SPEED: swprintf(v, n, L"%.2f m/s", C.speed); break;
     case R_FOV: swprintf(v, n, L"%.1f\u00B0", C.fovSet ? C.fov : C.fovGame); break;
-    case R_ROLL: swprintf(v, n, L"%.1f\u00B0", C.roll); break;
+    case R_ROLL: swprintf(v, n, L"%.1f\u00B0", fc::shownRoll(C.roll)); break;
     case R_FREE: swprintf(v, n, L"%ls", fc::K.freeRotation ? L"On" : L"Off"); break;
     }
 }
-static void row_change(int r, int dir, bool big) {
-    int k = big ? 5 : 1;
+static void row_change(int r, int dir, float k) {   // k: steps (1, 5 or 0.2)
     switch (r) {
-    case R_SPEED: C.speed *= powf(fc::K.wheelStep, (float)(dir * k)); break;
+    case R_SPEED: C.speed *= powf(fc::K.wheelStep, dir * k); break;
     case R_FOV: C.fov = fmaxf(1, fminf(179, (C.fovSet ? C.fov : C.fovGame) + dir * k)); C.fovSet = true; break;
     case R_ROLL: if (C.fr) { C.F.look(0, 0, dir * k); level_from_frame(); } else C.roll += dir * k; break;
     case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; break;

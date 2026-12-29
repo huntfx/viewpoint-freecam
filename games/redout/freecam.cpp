@@ -771,8 +771,8 @@ struct Row {
 };
 static const float APERTURES[] = {0.5f, 0.7f, 0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.4f, 1.6f, 1.8f, 2.0f, 2.2f, 2.5f, 2.8f, 4.0f, 5.6f, 8.0f, 11.0f, 16.0f, 22.0f, 32.0f, 45.0f, 64.0f};
 static constexpr Row ROWS[] = {
-    {L"Lens", L"Field of view", K_FOV, 0, 0, 0, 1, 179, 1, 90, L"%.0f\u00b0"},
-    {L"Lens", L"Roll", K_ROLL, 0, 0, 0, -180, 180, 1, 0, L"%.0f\u00b0"},
+    {L"Lens", L"Field of view", K_FOV, 0, 0, 0, 1, 179, 1, 90, L"%.1f\u00b0"},
+    {L"Lens", L"Roll", K_ROLL, 0, 0, 0, -180, 180, 1, 0, L"%.1f\u00b0"},
     {L"Lens", L"Free rotation", K_FREE, 0, 0, 0, 0, 1, 1, 0, nullptr},
     {L"Lens", fc::LOOK_ROW, K_LOOK, 0, 0, 0, 0, 0, 0, 0, nullptr},
     {L"Lens", fc::PAUSE_ROW, K_PAUSE, 0, 0, 0, 0, 1, 1, 0, nullptr},
@@ -780,19 +780,19 @@ static constexpr Row ROWS[] = {
     // build 7: autofocus = focal distance follows the camera's distance to the ship (not in photo mode)
     {L"Depth of field", L"Focus on ship", K_AF, 0, 0, 0, 0, 1, 1, 0, nullptr},
     {L"Depth of field", L"Focal distance", K_PP, 0x484, 0x16, 0x08, 1, 10000000, 1.1f, 500, L"%.0f", true},
-    {L"Depth of field", L"Aperture", K_APERTURE, 0x308, 0x16, 0x10, 0.5f, 64, 1, 2.8f, L"f/%.1f"},
+    {L"Depth of field", L"Aperture", K_APERTURE, 0x308, 0x16, 0x10, 0.5f, 64, 1, 2.8f, L"f/%.3g"},
     // build 9: sensor width (mm). Same field of view + bigger sensor = longer lens = shallower depth of field.
     // Default 24.576 (engine) while the panel's depth of field is on; 36 = full frame, 70 = IMAX-like.
     {L"Depth of field", L"Sensor width", K_SENSOR, 0x480, 0x16, 0x80, 0.1f, 100000, 1.1f, 24.576f, L"%.1f mm", true},
-    {L"Exposure", L"Exposure", K_PP, 0x314, 0x0A, 0x80, -15, 15, 0.1f, 0, L"%+.1f"},
+    {L"Exposure", L"Exposure", K_PP, 0x314, 0x0A, 0x80, -15, 15, 0.1f, 0, L"%+.2f"},
     {L"Exposure", L"Brightness", K_VEC, 0x60, 0x00, 0x40, 0, 20, 0.05f, 1, L"%.2f"},
     {L"Exposure", L"Contrast", K_VEC, 0x40, 0x00, 0x10, 0, 20, 0.05f, 1, L"%.2f"},
     {L"Exposure", L"Highlights", K_PP, 0x170, 0x03, 0x01, -10, 10, 0.05f, 0.5f, L"%.2f"},
-    {L"Exposure", L"Shadows", K_PP, 0x464, 0x16, 0x01, 0, 100, 0.1f, 1, L"%.1f"},
+    {L"Exposure", L"Shadows", K_PP, 0x464, 0x16, 0x01, 0, 100, 0.1f, 1, L"%.2f"},
     {L"Color", L"Temperature", K_PP, 0x24, 0x00, 0x02, 500, 50000, 250, 6500, L"%.0f K"},
     {L"Color", L"Tint", K_PP, 0x28, 0x00, 0x04, -10, 10, 0.05f, 0, L"%+.2f"},
     {L"Effects", L"Vignette", K_PP, 0x400, 0x0C, 0x08, 0, 10, 0.05f, 0.4f, L"%.2f"},
-    {L"Effects", L"Chromatic aberration", K_PP, 0x214, 0x05, 0x40, 0, 100, 0.1f, 0, L"%.1f"},
+    {L"Effects", L"Chromatic aberration", K_PP, 0x214, 0x05, 0x40, 0, 100, 0.1f, 0, L"%.2f"},
     {L"Effects", L"Aberration offset", K_PP, 0x218, 0x05, 0x80, 0, 1, 0.05f, 0, L"%.2f"},
     {L"Effects", L"Grain", K_PP, 0x408, 0x0C, 0x10, 0, 10, 0.05f, 0, L"%.2f"},
     // build 6: photo mode's own effects (not post-process fields; see "kinetic lines and motion blur" above).
@@ -1195,26 +1195,29 @@ static void write_view(void* pcm) {
     }
 }
 
-// Left / right on the selected row (dir -1 / +1), Shift = bigger steps.
-static void row_change(int dir, bool big) {
+// Left / right on the selected row (dir -1 / +1), n steps (1, 5 or 0.2).
+static void row_change(int dir, float n) {
     int i = P.sel;
     const Row& r = ROWS[i];
     if (r.kind == K_PAUSE) { toggle_pause(); return; }
-    if (r.kind == K_LOOK) { fc::lookChange(dir, big); return; }
+    if (r.kind == K_LOOK) { fc::lookChange(dir, n); return; }
     float v = row_value(i);
-    int n = big ? 5 : 1;
     switch (r.kind) {
     case K_DOF: case K_AF: case K_KL: case K_MB: case K_FREE: v = v ? 0.0f : 1.0f; break;
     case K_APERTURE: {
+        if (n < 1) { v = fmaxf(r.lo, fminf(r.hi, v * powf(1.26f, dir * n))); break; }   // between the listed ones (1.26 = 2/3 stop)
         int k = 0, cnt = (int)(sizeof APERTURES / sizeof APERTURES[0]);
         for (int j = 0; j < cnt; j++) if (fabsf(APERTURES[j] - v) < fabsf(APERTURES[k] - v)) k = j;
-        k += dir * (big ? 3 : 1);
+        k += dir * (n > 1 ? 3 : 1);
         v = APERTURES[k < 0 ? 0 : k >= cnt ? cnt - 1 : k];
         break;
     }
     default:
         if (r.mul) v *= powf(r.step, (float)(dir * n));
-        else v = roundf((v + r.step * dir * n) / r.step) * r.step;
+        else {
+            float grid = r.step * fminf(n, 1);   // values stay on multiples of the step (of its fifth, for small steps)
+            v = roundf((v + r.step * dir * n) / grid) * grid + 0.0f;   // + 0: no "-0.0"
+        }
         if (v < r.lo) v = r.lo;
         if (v > r.hi) v = r.hi;
     }
@@ -1335,7 +1338,7 @@ static void panel_paint(HDC mem, int w, int h) {
     y += lh / 3;
     SetTextColor(mem, RGB(150, 150, 160));
     wchar_t help[fc::HELP_LINES][96];
-    fc::helpText(help, true);
+    fc::helpText(help);
     for (const wchar_t (&s)[96] : help) {
         t = {pad, y, rc.right - pad, y + lh};
         DrawTextW(mem, s, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
@@ -1716,8 +1719,8 @@ static void open_pressed(const char* what) {
     else freecam_on();
 }
 static void panel_toggle() { P.visible = !P.visible; panel_update(); }
-// Panel keys: arrows and R; `big` = Shift. R with the panel hidden resets roll and zoom.
-static void panel_key(WPARAM wp, bool big, bool repeat = false) {
+// Panel keys: arrows and R; `steps` = fc::panelSteps(). R with the panel hidden resets roll and zoom.
+static void panel_key(WPARAM wp, float steps, bool repeat = false) {
     if (repeat && ROWS[P.sel].kind == K_PAUSE && (wp == VK_LEFT || wp == VK_RIGHT)) return;   // held: one change only
     if (!P.visible) {
         if (wp == 'R') { P.roll = 0; C.fov = C.startFov; }
@@ -1726,8 +1729,8 @@ static void panel_key(WPARAM wp, bool big, bool repeat = false) {
     if (wp == VK_UP) P.sel = fc::stepRow(P.sel, NROWS, -1, row_usable);
     else if (wp == VK_DOWN) P.sel = fc::stepRow(P.sel, NROWS, 1, row_usable);
     else if (!row_usable(P.sel)) return;   // went away this frame: the press wasn't meant for another row
-    else if (wp == VK_LEFT) row_change(-1, big);
-    else if (wp == VK_RIGHT) row_change(1, big);
+    else if (wp == VK_LEFT) row_change(-1, steps);
+    else if (wp == VK_RIGHT) row_change(1, steps);
     else if (wp == 'R') row_reset(P.sel);
     else return;
     panel_redraw();
@@ -1746,8 +1749,8 @@ static fc::Controls read_controls() {
     if (!C.on) return in;
     if (in.panel) panel_toggle();
     if (in.pause) toggle_pause();
-    if (in.panelKey) panel_key(in.panelKey, in.fast, in.panelRepeat);
-    if (in.reset) panel_key('R', false);
+    if (in.panelKey) panel_key(in.panelKey, in.steps, in.panelRepeat);
+    if (in.reset) panel_key('R', 1);
     if (in.notches) speed_notches((float)in.notches);
     return in;
 }
@@ -1907,19 +1910,19 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
     if (!C.on) return false;
     *res = 0;
     switch (msg) {
-    case WM_KEYDOWN: case WM_KEYUP:
-        if ((int)wp == fc::K.exit) {  // Esc leaves the camera; the game sees neither the press nor the release
+    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: {   // SYS: with Alt held (slow)
+        bool press = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+        if ((int)wp == fc::K.exit && (msg == WM_KEYDOWN || msg == WM_KEYUP)) {  // Esc leaves the camera; the game sees neither the press nor the release
             if (msg == WM_KEYDOWN && !(lp & (1 << 30))) freecam_off("Esc");
             return true;
         }
-        if (msg == WM_KEYDOWN) {
+        if (press) {
             bool first = !(lp & (1 << 30));
-            if ((int)wp == fc::K.panel && first) panel_toggle();
-            if (first || wp != 'R') panel_key(wp, key(VK_SHIFT), !first);   // auto-repeat for the arrows
+            if ((int)wp == fc::K.panel && first && msg == WM_KEYDOWN) panel_toggle();
+            if (first || wp != 'R') panel_key(wp, fc::panelSteps(), !first);   // auto-repeat for the arrows
         }
-        return is_cam_key(wp);
-    case WM_SYSKEYDOWN: case WM_SYSKEYUP:
-        return wp == VK_MENU;  // Alt = slow; hidden so it doesn't reach the game (Alt+F4 etc. still pass)
+        return is_cam_key(wp) || wp == VK_MENU;   // Alt+F4 etc. still pass
+    }
     case WM_CHAR:
         return wp < 128 && strchr("wasdqezxrWASDQEZXR \t", (int)wp) && wp;
     case WM_RBUTTONDOWN:
@@ -2011,7 +2014,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 40 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 42 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
