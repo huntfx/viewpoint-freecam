@@ -2,6 +2,8 @@
 
 Keys and settings not listed here follow [the conventions](../../conventions.md).
 
+![The free camera above a village on Zeffo, with the settings panel open](image.jpg)
+
 ## Install
 - `xinput1_3.dll`, in `SwGame\Binaries\Win64\`, next to `starwarsjedifallenorder.exe` and `SwGame-Win64-Shipping.exe`. Start the game as usual.
 
