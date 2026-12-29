@@ -1,84 +1,160 @@
 # Conventions
 
-What every camera does the same way, so the games feel alike. Each game's own README (`games/<game>/README.md`) lists only where that camera differs from this page and what it adds. When adding a game, follow this page; where the game can't, say so in its README.
+How the cameras work in every game. Each game's own README only lists what's different there.
+
+- [Using the camera](#using-the-camera): keys, controller, settings and the panel.
+- [For developers](#for-developers): the rules to follow when adding or changing a game.
+
+# Using the camera
 
 ## Keys
-Keys in **bold** are in `[Keys]` of `%APPDATA%\viewpoint-freecam\settings.ini` and can be remapped there for every game, or in the game's own file for that game alone ([README](README.md#settings-and-logs)).
+Keys in **bold** can be changed under `[Keys]` in `%APPDATA%\viewpoint-freecam\settings.ini`. To change one for a single game, put it in that game's file instead ([more about the files](README.md#settings-and-logs)).
 
-| Key | Does | Notes |
-|---|---|---|
-| **Open** = F5 | camera on / off | |
-| **Exit** = Esc | return to the game | |
-| W S A D | fly forward / back / sideways, in the look direction | |
-| Space / Ctrl | up / down | along the world's up; with `FreeRotation`, along the screen's up |
-| Shift / Alt, held | flying ×4 faster / ×0.25 slower; rolling ×2 / ×0.25 | the same factors with a controller |
-| Mouse wheel | base speed × / ÷ `WheelSpeedStep` (1.25) a notch | `fc::wheelSpeed` |
-| Mouse | look | `MouseSensitivity`: degrees a mouse count, 0.1 in every game. `MouseLook`: `always`, or `hold` = only with the right button held. `FreeRotation`: 0 = turns about the world's up, up / down stops just short of straight up / down; 1 = turns about the camera's own axes (as in a spaceship, `fc_frame.h`). Every camera except Titan Quest (no roll); No Man's Sky's "world up" is the planet's, only inside its atmosphere (free in space), and its own default is 1 |
-| Arrow keys | look, while the panel is hidden | |
-| Z / X | zoom in / out (field of view), 30° a second | `fc::zoom` |
-| Q / E | roll, `RollSpeed` (45) degrees a second | if the game's camera can roll |
-| **Panel** = Tab | settings panel shown / hidden | `PanelOnStart` = shown when the camera goes on |
-| ↑ ↓ / ← → (panel shown) | select a row / change it; Shift = 5 steps, Alt = a fifth of one; held keys repeat | `fc::panelSteps`. Alt works here in every game, also where it doesn't slow the flying |
-| R (panel shown) | reset the row | every row: close and open the camera |
-| R (panel hidden) | reset roll and zoom | |
-| **Pause** = none | game paused / running | if the game can be paused; no key by default, because the panel's Game row does it (set e.g. `Pause=F6`) |
-| F7–F11 | free for the game's own extras | |
-| Print Screen | screenshot | if the engine has a screenshot command |
+| Key | Action |
+|---|---|
+| F5 (**Open**) | Camera on / off |
+| Esc (**Exit**) | Return to the game |
+| W A S D | Fly |
+| Space / Ctrl | Up / down |
+| Shift / Alt (hold) | Fly 4× faster / slower, roll 2× faster / 4× slower |
+| Mouse wheel | Change the flying speed |
+| Mouse | Look around |
+| Arrow keys | Look around, while the panel is hidden |
+| Z / X | Zoom in / out |
+| Q / E | Roll, if the game's camera can |
+| R | Reset roll and zoom, while the panel is hidden |
+| Tab (**Panel**) | Show / hide the settings panel |
+| Not set (**Pause**) | Pause / unpause the game, if the camera can, for example `Pause=F6`. The panel's Game row does the same |
+| F7–F11 | Extras in some games |
+| Print Screen | Screenshot, if the game's engine has a command for it |
 
-## HUD
-The game's menus and HUD are always hidden while the camera is on, where the game lets them be, and come back when it goes off. There is no key or setting for it.
+While the panel is shown:
+
+| Key | Action |
+|---|---|
+| ↑ / ↓ | Select a row |
+| ← / → | Change it. Hold Shift for steps 5 times as big, Alt for a fifth |
+| R | Reset the row |
+
+To reset everything, close the camera and open it again.
+
+The game's menus and HUD are hidden while the camera is on, where the game allows it.
 
 ## Controller
-Works in every camera. The buttons (bold) are in `[Pad]` of `settings.ini` (or the game's own file) and can all be remapped, PlayStation names included; the sticks and the D-pad are fixed.
+Buttons in **bold** can be changed under `[Pad]` in the same files. PlayStation button names work too. The sticks and the D-pad are fixed.
 
-| Control | Does | Notes |
-|---|---|---|
-| Left stick / right stick | fly / look | `LookSpeed` (120° a second), `DeadZone`, `InvertY` |
-| **Up** = RT / **Down** = LT | up / down | faster the further the trigger is pressed |
-| **ZoomIn** = A / **ZoomOut** = X | zoom in / out | |
-| **RollLeft** = LB / **RollRight** = RB | roll | as Q / E |
-| **Fast** = left stick click / **Slow** = right stick click, held | as Shift / Alt | |
-| **Panel** = Back / **Pause** = Start / **Exit** = B | as the keys of the same name | only while the camera is on |
-| **Reset** = Y | as R: panel hidden, roll and zoom; panel shown, the row | |
-| D-pad, panel hidden | up / down: speed, one wheel notch | |
-| D-pad, panel shown | select a row / change it; with Fast: 5 steps, with Slow: a fifth of one | |
-| **Open** = none | camera on / off | off by default, because the game sees the buttons that open the camera; e.g. `Open=LS+RS` for both sticks clicked |
+| Control | Action |
+|---|---|
+| Left stick | Fly |
+| Right stick | Look around |
+| RT (**Up**) / LT (**Down**) | Up / down. Press further to go faster |
+| A (**ZoomIn**) / X (**ZoomOut**) | Zoom in / out |
+| LB (**RollLeft**) / RB (**RollRight**) | Roll |
+| Left stick click (**Fast**) / right stick click (**Slow**) | Hold to fly faster / slower, same as Shift / Alt |
+| Back (**Panel**) | Show / hide the settings panel |
+| Start (**Pause**) | Pause / unpause the game |
+| B (**Exit**) | Return to the game |
+| Y (**Reset**) | Reset roll and zoom, or the selected row while the panel is shown |
+| D-pad up / down | Change the flying speed |
+| D-pad, panel shown | Select a row / change it. Fast and Slow change the step size |
+| Not set (**Open**) | Camera on / off, for example `Open=LS+RS` to click both sticks |
 
-- Works with XInput controllers (Xbox, most others, and anything Steam Input turns into one); if XInput has none (games that use Steam Input themselves), an Xbox controller is read at Windows' driver, and with none there either, a DualShock 4 or DualSense is read directly.
-- While the camera is on the game sees a controller with nothing pressed. Buttons still held when the camera goes off stay hidden until they are let go. This covers Unreal Engine games however they read it, and others that read it through XInput (directly or through a library such as SDL) or Steam Input, whether or not the game runs through Steam; another way isn't held back.
+Panel, Pause and Exit only work while the camera is on. Open isn't set because the game also sees the buttons used for it, so pick some it doesn't use.
+
+Xbox controllers, DualShock 4, DualSense and anything set up through Steam Input should work. The game ignores the controller while the camera is on.
 
 ## Settings
-- **Shared** (`settings.ini`): `[Keys]` Open, Exit, Panel, Pause; `[Camera]` PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, MouseSensitivity, InvertY, RollSpeed, FreeRotation, KeepOnLevelChange, PauseOnOpen, KeepLook; `[Pad]` (Controller, above). A setting belongs here only if it means the same in at least two games. A game that has no use for one ignores it; its README says which.
-- A game can give a shared setting its own default (`fc::gameDefault`, before `loadSettings`): it's written as a commented default into the game's file, and an active line in either file still wins. Use it only to keep a camera's earlier behaviour (No Man's Sky: FreeRotation=1).
-- **The game's own** (`<Game>.ini`): every camera has `[Camera] Speed` (start speed, in the game's units a second). Anything else goes under a section named for what it's about.
-- Every setting is written into its file with a description, so a game's README needn't repeat them: list the sections and what they cover.
+Every setting has a description in its file, and the files are read again each time the camera is opened. Changes made while flying (in the panel, with the mouse wheel or by zooming) are lost when the camera is closed, so put anything you want to keep in a file.
 
-## Opening the camera
-- Opening always starts fresh, the same in every camera: the settings files are read again (`fc::reloadSettings`) and every panel row starts from them, or from the game's own value where the files set none. Nothing changed in the panel, with the wheel or by zooming survives closing. This is also how to reset everything.
-- Exception: a camera that comes back by itself after a level change (`KeepOnLevelChange`) keeps the changed values, as the player didn't close it. Place, direction and roll start from the new level's view.
+`FreeRotation` changes how looking around works:
+- **0:** the horizon stays level, and you can't look past straight up or down. Space / Ctrl move along the world's up.
+- **1:** turn freely in any direction, like a spaceship. Space / Ctrl move along the screen's up.
+
+If the game can reopen the camera after a level change (`KeepOnLevelChange`), your changes are kept, but the camera starts from the new level's view.
 
 ## Panel
-- A camera that supports `FreeRotation` has a "Free rotation" row (On / Off) to switch it while flying; R hands it back to the file's value. Switching keeps the view where it is (only within 1° of straight up / down does level mode go back to the last view it could follow). Switching back to level mode turns a view that is rolled past 90° (as after going over the top) upright (roll 0, same view direction; `fc::uprightRoll`), so level mode never stays upside down.
-- It's drawn into the game's own picture, so it shows in exclusive fullscreen too (Direct3D 11 and Vulkan games; opaque in Vulkan, where it's copied in rather than blended). Where that isn't possible (other renderers, or `PanelInFrame=0`), it's a window on top of the game's and shows only in windowed or borderless mode.
-- The title is "Viewpoint Freecam - <Game>" (`fc::panelTitle`), with the game that is running where one DLL serves several.
-- Rows sit under headings (Camera, Lens / view, Depth of field, Picture, Effects, ...).
-- Colours: a white name = the row can be changed, a white value = the player changed it; a grey value is the one the row started with, from the files or the game's own (`PanelDef::edited`). So white + white = changed, white + grey = unchanged, grey + grey = can't be changed right now. A value stepped back to the start is grey again. R makes the value grey. The Game row's paused / running is a state, always white while it can be changed.
-- A row whose change would have no effect right now (a race-only effect outside a race, say) is **off** (`PanelDef::off`): grey + grey, skipped by the selection, never changed or reset. Its setting is kept for when it works again. If the selected row goes off, the selection moves to the nearest usable row below, else above. Not off: a row that is only waiting for a place (No Man's Sky's Free rotation in space, Titan Quest's cave light outside caves), so it can be set beforehand; a row whose change switches its effect on (Focal distance with depth of field off).
-- A read-only **Status** block below the rows, the same in every camera (`fc::commonStatus`), in this order:
-  1. Position (in the unit the speed row uses; metres in Unreal games).
-  2. Heading / pitch, in degrees: heading grows to the right, pitch is + looking up.
-  3. The game's own lines, if it needs any (Titan Quest: areas and memory).
+- White values have been changed, grey ones haven't. If the name is grey too, the row can't be changed right now.
+- The Status lines at the bottom show the camera's position, heading (grows to the right) and pitch (positive is up).
+- If the panel doesn't show in fullscreen, use windowed or borderless mode. It can only be drawn over exclusive fullscreen in Direct3D 11 and Vulkan games.
+
+# For developers
+
+Follow the section above and these rules when adding a game. If the game can't follow one, say so in its README.
+
+## Controls
+- The keys, buttons and speed factors are in `fc_controls.h`. Shift / Alt are ×4 / ×0.25 for flying and ×2 / ×0.25 for rolling, the same as Fast / Slow.
+- Mouse wheel: the speed is multiplied or divided by `WheelSpeedStep` (1.25) per notch (`fc::wheelSpeed`). The D-pad does one notch.
+- Zoom changes the field of view by 30° a second (`fc::zoom`). Roll is `RollSpeed` (45° a second).
+- `MouseSensitivity` is in degrees per mouse count, 0.1 in every game. `MouseLook` is `always`, or `hold` for only while the right button is held.
+- Panel steps come from `fc::panelSteps`, and held keys repeat. Alt works in the panel in every game, even where it doesn't slow the flying.
+- F7–F11 are free for a game's own extras.
+- Always hide the HUD while the camera is on, and bring it back when it goes off. There's no key or setting for it.
+
+`FreeRotation=1` turns about the camera's own axes (`fc_frame.h`). `0` turns about the world's up and stops just short of straight up / down. Every camera supports it except Titan Quest, which can't roll. In No Man's Sky the default is 1, and "world up" is the planet's: it only applies inside the atmosphere, and space is always free.
+
+## Controllers
+- XInput is tried first, which covers Xbox controllers, most others, and anything Steam Input turns into one. If it has none (games that use Steam Input themselves), an Xbox controller is read from Windows' driver. If there's none there either, a DualShock 4 or DualSense is read directly.
+- While the camera is on, the game sees a controller with nothing pressed. Buttons still held when it goes off stay hidden until they're let go.
+- This works in Unreal Engine games however they read the controller. In others it works if they use XInput (directly or through a library such as SDL) or Steam Input, whether or not the game runs through Steam. Any other way isn't blocked.
+- `fc::g_padInUse` says whether a controller is being used. It switches on with the first button, trigger or clear stick movement, and off with a key, mouse button or clear mouse movement. Stick drift, a bumped mouse and the Open key don't count.
+
+## Settings files
+- **Shared settings** go in `settings.ini`, and only if they mean the same in at least two games:
+  - `[Keys]`: Open, Exit, Panel, Pause
+  - `[Camera]`: PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, MouseSensitivity, InvertY, RollSpeed, FreeRotation, KeepOnLevelChange, PauseOnOpen, KeepLook
+  - `[Pad]`: Enabled, the buttons in the controller table, LookSpeed (120° a second), DeadZone, InvertY
+- A game ignores the shared settings it has no use for, and its README says which.
+- **A game's own settings** go in `<Game>.ini`. Every camera has `[Camera] Speed`, the start speed in the game's units per second. Anything else goes under a section named after what it's about.
+- A game can have its own default for a shared setting (`fc::gameDefault`, before `loadSettings`). It's written as a commented default into the game's file, and an active line in either file still wins. Only use it to keep a camera's earlier behaviour, as with No Man's Sky's `FreeRotation=1`.
+- Every setting needs a description. It's written into the file, so the README doesn't have to repeat it.
+
+## Opening the camera
+- Read the files again with `fc::reloadSettings`. Every panel row starts from them, or from the game's own value if the files don't set one.
+- The exception is a camera that comes back by itself after a level change (`KeepOnLevelChange`). The player didn't close it, so it keeps the changed values. Position, direction and roll still start from the new level's view.
+
+## Panel layout
+- The title is `Viewpoint Freecam - <Game>` (`fc::panelTitle`). If one DLL serves several games, use the one that's running.
+- Group rows under headings (Camera, Lens / view, Depth of field, Picture, Effects, ...).
+- Show enough decimals for a fifth of a step to be visible.
 - Roll is a row under Camera, not a status line.
-- Values show enough decimals for a fifth of a step to be seen.
-- **Look sensitivity** comes after the speed (Redout, which has no speed row: after Free rotation): "Mouse sensitivity" in degrees a mouse count, or "Controller sensitivity" (`[Pad] LookSpeed`, degrees a second) while a controller is used (`fc::LOOK_ROW`). R hands the one shown back to the files' value.
-- **Game** is the last row under Camera (Redout: under Lens): `paused` / `running`; ← / → does what the Pause key does, once per press. R leaves it alone. Left out where the camera can't pause the game.
-- Three help lines at the bottom (`fc::helpText`), with the keys as they are set: only what works the panel, and the way back to the game. Other keys (pause, zoom, roll, ...) aren't listed. While a controller is used they name its buttons instead, as set in `[Pad]`; an action with no button is left out. Shift / Alt steps aren't mentioned there, to keep the lines short. Shown as printed on an Xbox controller (Ⓐ Ⓑ Ⓧ Ⓨ, ☰ for Start, ⧉ for Back), or a PlayStation one (✕ ○ □ △, Options, Share) when a DualShock 4 / DualSense is read directly.
-- A controller counts as used from the first button, trigger or clear stick movement until a key, a mouse button or clear mouse movement, and the other way round; stick drift and a bumped mouse don't count, nor does the Open key (`fc::g_padInUse`).
+
+Some rows are the same in every game:
+- **Look sensitivity** (`fc::LOOK_ROW`) comes after the speed, or after Free rotation in Redout, which has no speed row. It shows "Mouse sensitivity" in degrees per mouse count, or "Controller sensitivity" (`[Pad] LookSpeed`, degrees a second) while a controller is used. R resets the one shown to the files' value.
+- **Free rotation** (On / Off) is in every camera that supports `FreeRotation`. R resets it to the files' value.
+  - Switching keeps the current view. Within 1° of straight up / down, level mode goes back to the last view it could follow.
+  - Switching to level mode with more than 90° of roll turns the view upright: roll 0, same direction (`fc::uprightRoll`). Level mode never stays upside down.
+- **Game** (`paused` / `running`) is the last row under Camera, or under Lens in Redout. ← / → does the same as the Pause key, once per press. R does nothing to it. Leave it out if the camera can't pause the game.
+
+### Colours
+| Name | Value | Meaning |
+|---|---|---|
+| white | white | changed by the player |
+| white | grey | unchanged: the value from the files or the game |
+| grey | grey | can't be changed right now |
+
+- A value stepped back to where it started is grey again, and so is one reset with R (`PanelDef::edited`).
+- The Game row's value is always white while it can be changed.
+- Turn a row off (`PanelDef::off`) when changing it would do nothing right now, such as a race-only effect outside a race. The selection skips it, it's never changed or reset, and its setting is kept for when it works again. If the selected row turns off, the selection moves to the nearest usable row below, or above if there is none.
+- Leave a row on if it can usefully be set in advance (No Man's Sky's Free rotation in space, Titan Quest's cave light outside caves), or if changing it switches its effect on (Focal distance with depth of field off).
+
+### Status
+Read-only lines below the rows (`fc::commonStatus`), in this order:
+1. Position, in the same unit as the speed row (metres in Unreal games).
+2. Heading and pitch, in degrees.
+3. The game's own lines, if it needs any (Titan Quest: areas and memory).
+
+### Help lines
+- Three lines at the bottom (`fc::helpText`) show the current keys for working the panel and returning to the game. To keep them short, they leave out the other keys (pause, zoom, roll, ...) and the Shift / Alt steps.
+- While a controller is used, they show its buttons as set in `[Pad]`. Actions with no button are left out.
+- Buttons are shown as printed on an Xbox controller (Ⓐ Ⓑ Ⓧ Ⓨ, ☰ for Start, ⧉ for Back), or a PlayStation one (✕ ○ □ △, Options, Share) if a DualShock 4 / DualSense is read directly.
+
+### Drawing
+The panel is drawn into the game's own picture in Direct3D 11 and Vulkan games, so it also shows in exclusive fullscreen. In Vulkan it's opaque, because it's copied in rather than blended. With other renderers, or `PanelInFrame=0`, it's a window on top of the game that only shows in windowed or borderless mode.
 
 ## A game's README
-`games/<game>/README.md`, with these parts (copy another game's):
-1. **Install:** the game, engine and 32 / 64-bit; the DLL's name; the folder it goes in (next to which exe).
-2. **Keys:** only differences from the table above and keys of its own.
-3. **Panel rows.**
-4. **Settings:** the file's name, the start value of `Speed` with its unit, the other sections, and shared settings it ignores.
-5. **Limits:** known things that don't work or look wrong.
+Copy another game's `games/<game>/README.md` and keep the same parts:
+1. **Install:** the game, engine and 32 / 64-bit, the DLL's name, and the folder it goes in (next to which exe).
+2. **Keys:** only what differs from the tables above, and any extra keys.
+3. **Panel rows**
+4. **Settings:** the file's name, the start value of `Speed` with its unit, the other sections and what they cover, and the shared settings it ignores.
+5. **Limits:** known things that don't work or look wrong. Leave out anything obvious.
