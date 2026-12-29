@@ -34,6 +34,12 @@
 //    that come after out; a whole large level needs 370. While flying, a full batch is finished and the next one started
 //    (batch_gate). What stands behind walls is judged by one ray per point of a coarse grid, which goes wrong for small,
 //    far things and makes them flicker, so that check is off while flying (hidden_gate).
+//  - Graphics buffers: the game can hold 64,000 of them. Each object gets one for its position, only written again when it
+//    moves; objects made after they ran out share one, and were drawn wherever the last moving object put it (rooms
+//    gone, flickering or turning with a fan). Those now write their position at every draw (place_gate_a / _b), and the
+//    last BUFFERS_KEPT are left for models and the like (place_buffer). The same buffer holds where an object's baked
+//    lighting is and its material's or light's values, also written only when they change: those too (light_changed, place_rest).
+//  - Cursor: the game shows Windows' cursor and lets it go while paused; hidden and kept in the window while flying (cursor_frame).
 //  - HUD: every Flash movie is drawn by one function, which skips the ones marked hidden. While our camera is on, it also
 //    skips the ones drawn straight to the screen (hud_gate); those drawn on a texture (screens in the world) stay.
 //  - World: metres, Y up. Rotation is a quaternion x, y, z, w; its columns are screen right, screen up, view direction.
@@ -51,11 +57,12 @@ using fc::logf;
 using fc::down;
 
 typedef unsigned char u8;
+typedef unsigned short u16;
 typedef unsigned int u32;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 7;
+static const int BUILD = 9;
 
 // ---- addresses (offsets from the exe's base) ----
 const u32 IMAGE_SIZE = 0x1F9F000;
@@ -82,6 +89,14 @@ const u32 JOBS_FULL = 0x5430A8, JOBS_NEXT = 0x5430B4, JOBS_STOP = 0x54317B,   //
           G_JOBS = 0x15DBA10, G_JOBS_AFTER = 0x15DC620,                        // the jobs, and what is done with each one's result after
           G_RESULTS = 0x15CA1C0,                                               // the results, 0x200 bytes a job
           HIDDEN_GET = 0x542E57;                                               // mov eax, [ebx + 310h]: the view's "behind walls" check
+const u32 PLACE_A = 0x504586, PLACE_A_WRITE = 0x504591, PLACE_A_SKIP = 0x50468E,   // "has the object moved" in the two functions that
+          PLACE_B = 0x504725, PLACE_B_WRITE = 0x504730, PLACE_B_SKIP = 0x50480F,   // set up an object's draw; write its position; don't
+          CALL_BUFFER = 0x53E0EF, F_BUFFER = 0x577250,             // the call that makes an object's position buffer; the function
+          LIGHT_A = 0x55F391, LIGHT_B = 0x5677ED,                  // "has its baked lighting changed", two kinds of object
+          F_CHANGED = 0x5022E0,                                    // what they ask (object, mark)
+          F_RECORD = 0x53C170, F_WRITE = 0x574110,                 // an object's record; write values into the bound buffer
+          G_GROUPS = 0x15DA1C0,                                    // the objects' groups; +0x54 their buffer numbers
+          G_DEVICE = 0x17EF77C, DEV_BUFFERS_LEFT = 0x1B5234;       // pointer: the renderer's device; u16 there: buffers still free
 const u32 G_PICTURE = 0x15E0B20;    // the renderer's picture settings (an object, not a pointer)
 const u32 PIC_BLUR = 0x1B2D, PIC_DOF = 0x1B2E;                    // u8: motion blur / depth of field are drawn
 const u32 PIC_BLUR_AMOUNT = 0x1988, PIC_DOF_AMOUNT = 0x1A34;      // float: how strong the level has them now
@@ -119,6 +134,17 @@ static const Sig kSigs[] = {
     {"drawing jobs, empty", F_EMPTY, 10, {0xC7, 0x41, 0x08, 0x00, 0x00, 0x00, 0x00, 0x33, 0xC0, 0x83}},
     {"drawing jobs, take", F_TAKE, 10, {0x8D, 0x51, 0x0C, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xF0, 0x0F}},
     {"behind walls check", HIDDEN_GET, 6, {0x8B, 0x83, 0x10, 0x03, 0x00, 0x00}},
+    {"object position, draw", PLACE_A, 16, {0x83, 0xC4, 0x08, 0x84, 0xC0, 0x0F, 0x84, 0xFD, 0x00, 0x00, 0x00, 0x8B, 0x43, 0x30, 0x6A, 0x06}},
+    {"object position, draw 2", PLACE_B, 16, {0x83, 0xC4, 0x08, 0x84, 0xC0, 0x0F, 0x84, 0xDF, 0x00, 0x00, 0x00, 0x8B, 0x47, 0x30, 0x6A, 0x02}},
+    {"object position, buffer number", PLACE_A - 0x61, 6, {0x66, 0x83, 0x7C, 0x24, 0x0C, 0x00}},
+    {"object position, buffer number 2", PLACE_B - 0x61, 6, {0x66, 0x83, 0x7C, 0x24, 0x0C, 0x00}},
+    {"object position, new buffer", CALL_BUFFER, 8, {0xE8, 0x5C, 0x91, 0x03, 0x00, 0x83, 0xC4, 0x10}},
+    {"baked lighting changed", LIGHT_A - 4, 9, {0x6A, 0x08, 0x8B, 0xCE, 0xE8, 0x4A, 0x2F, 0xFA, 0xFF}},
+    {"baked lighting changed 2", LIGHT_B - 4, 9, {0x6A, 0x08, 0x8B, 0xCE, 0xE8, 0xEE, 0xAA, 0xF9, 0xFF}},
+    {"object changed", F_CHANGED, 14, {0x8B, 0x44, 0x24, 0x04, 0x8B, 0x49, 0x30, 0x50, 0x51, 0xE8, 0xF2, 0x9D, 0x03, 0x00}},
+    {"object record", F_RECORD, 15, {0x8B, 0x44, 0x24, 0x04, 0x8B, 0xC8, 0xC1, 0xE8, 0x0D, 0xC1, 0xE9, 0x04, 0x8D, 0x04, 0x80}},
+    {"buffer write", F_WRITE, 16, {0x55, 0x8B, 0xEC, 0x56, 0x8B, 0x75, 0x08, 0x57, 0x8B, 0x7D, 0x0C, 0x8B, 0x84, 0xBE, 0x90, 0x04}},
+    {"buffers left", F_BUFFER + 0x12, 12, {0x8B, 0x75, 0x0C, 0x33, 0xD2, 0x66, 0x39, 0x96, 0x34, 0x52, 0x1B, 0x00}},
     {"pause check, view room", GATE_VIEW, 2, {0x8B, 0x0D}},
     {"pause check, view room", GATE_VIEW + 6, 5, {0x85, 0x4A, 0x04, 0x0F, 0x85}},
 };
@@ -215,6 +241,9 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return DefWindowProcA(h, msg, wp, lp);
         }
         break;
+    case WM_SETCURSOR:
+        if (C.on && LOWORD(lp) == HTCLIENT) { SetCursor(nullptr); return TRUE; }
+        break;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
         if (hold_back((UINT)wp, lp)) return 0;
         break;
@@ -235,6 +264,30 @@ static void hook_window() {
     if (!p) return;
     g_origProc = p;
     g_hwnd = h;
+}
+
+// ---- cursor ----
+// While the camera is on: hidden (WM_SETCURSOR above) and held in the middle of the window, as the game does in play; loose,
+// it could leave for another screen, where a click takes the focus away. The game's own limits are put back after.
+static struct { bool ours; RECT game, set; } g_clip;
+
+static void cursor_frame(bool on, bool focused) {
+    if (on && focused && g_hwnd) {
+        RECT now, w;
+        if (!GetClipCursor(&now) || !GetWindowRect(g_hwnd, &w)) return;
+        LONG x = (w.left + w.right) / 2, y = (w.top + w.bottom) / 2;
+        RECT mid = {x - 1, y - 1, x + 1, y + 1};   // not quite the game's own (1 x 1), to tell them apart
+        if (!g_clip.ours) PostMessageA(g_hwnd, WM_SETCURSOR, (WPARAM)g_hwnd, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+        if (!g_clip.ours || !EqualRect(&now, &g_clip.set)) g_clip.game = now;   // the game changed it (pausing does)
+        if (!EqualRect(&now, &mid)) ClipCursor(&mid);
+        g_clip.set = mid;
+        g_clip.ours = true;
+    } else if (g_clip.ours) {
+        g_clip.ours = false;
+        RECT now;
+        if (GetClipCursor(&now) && EqualRect(&now, &g_clip.set)) ClipCursor(focused ? &g_clip.game : nullptr);
+        PostMessageA(g_hwnd, WM_SETCURSOR, (WPARAM)g_hwnd, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+    }
 }
 
 // ---- the game's cameras ----
@@ -285,6 +338,11 @@ static void log_state(const char* when, void* mgr) {
 
 static volatile u8 g_flying;      // the camera is on, for the code that runs on other threads
 static volatile LONG g_batches;   // drawing batches past the first since the last log line
+static volatile LONG g_shared;    // objects made without a position buffer since the last log line
+static u32 buffers_left() {
+    u8* dev = *at<u8*>(G_DEVICE);
+    return dev ? field<u16>(dev, DEV_BUFFERS_LEFT) : 0;
+}
 
 // ---- rooms ----
 static volatile u8 g_roomsRun;   // 1: the pause doesn't stop the rooms (our pause, camera on)
@@ -587,10 +645,10 @@ static void rooms_frame(void* mgr) {   // every frame, camera on or off
     next = now + 500;
     u32 n = rooms_loaded();
     if (r != room || n != loaded || (u32)g_held.size() != held_n || (int)(now - nextLine) > 0) {
-        logf("rooms: camera in %d, %u of %u loaded or loading, %u held, at %.1f %.1f %.1f; free: models %u of %u MB, textures %u of %u MB, address space %u MB; blocks %u / %u, %u / %u; waiting: %u + %u requests, %d; at most %u physics commands; %ld extra drawing batches",
+        logf("rooms: camera in %d, %u of %u loaded or loading, %u held, at %.1f %.1f %.1f; free: models %u of %u MB, textures %u of %u MB, address space %u MB; blocks %u / %u, %u / %u; waiting: %u + %u requests, %d; at most %u physics commands; %ld extra drawing batches; graphics buffers left %u, new objects without one %ld",
              (int)r, n, (u32)g_levelIds.size(), (u32)g_held.size(), C.pos.x, C.pos.y, C.pos.z, g_models.freeMb, g_models.sizeMb, g_textures.freeMb, g_textures.sizeMb, mb,
              g_models.blocks, g_models.blocksMost, g_textures.blocks, g_textures.blocksMost, *at<u32>(G_MODELS + 0x4C), *at<u32>(G_TEXTURES + 0x4C),
-             rooms ? field<int>(rooms, 0xC) : 0, most, InterlockedExchange(&g_batches, 0));
+             rooms ? field<int>(rooms, 0xC) : 0, most, InterlockedExchange(&g_batches, 0), buffers_left(), InterlockedExchange(&g_shared, 0));
         nextLine = now + 10000;
     }
     room = r;
@@ -636,6 +694,63 @@ static __declspec(naked) void batch_gate() {
     stop:
         jmp dword ptr [g_jobsStop]
     }
+}
+
+// ---- objects without a position buffer of their own ----
+static const u32 BUFFERS_KEPT = 10000;   // not used for positions; a whole large level needs about 39,000 for everything else
+static void *g_placeA, *g_placeASkip, *g_placeB, *g_placeBSkip;
+// Stands in for the game's "make a buffer" for positions. The number 0 is the game's own answer when there are none left.
+static u16* __cdecl place_buffer(u16* number, u8* dev, void* what, int data) {
+    typedef u16*(__cdecl* MakeFn)(u16*, u8*, void*, int);
+    if (field<u16>(dev, DEV_BUFFERS_LEFT) > BUFFERS_KEPT) return ((MakeFn)(g_base + F_BUFFER))(number, dev, what, data);
+    InterlockedIncrement(&g_shared);
+    *number = 0;
+    return number;
+}
+// Stand in for "add esp, 8 / test al, al / jz": al = the object has moved, word [esp + 0Ch] = the number of its buffer.
+static __declspec(naked) void place_gate_a() {
+    __asm {
+        add esp, 8
+        test al, al
+        jne write
+        cmp word ptr [esp + 0x0C], 0
+        je write
+        jmp dword ptr [g_placeASkip]
+    write:
+        jmp dword ptr [g_placeA]
+    }
+}
+// The second function (edi = the object, esi = what it is drawn with) only writes the position. The first also writes the
+// object's 5 or 6 other values, which one with its own buffer still has there from before.
+static void __cdecl place_rest(u8* obj, void** context) {
+    typedef u32*(__cdecl* RecordFn)(u32 id);
+    typedef void(__cdecl* WriteFn)(void* dev, int slot, int start, u32 values, u32 count);
+    u32* rec = ((RecordFn)(g_base + F_RECORD))(field<u32>(obj, 0x30));   // +0 the values (in the object), +4 how many
+    if (rec[0] - (u32)obj < 0x100 && rec[1] <= 6) ((WriteFn)(g_base + F_WRITE))(*context, 10, 5, rec[0], rec[1]);
+}
+static __declspec(naked) void place_gate_b() {
+    __asm {
+        add esp, 8
+        cmp word ptr [esp + 0x0C], 0
+        je shared
+        test al, al
+        jne write
+        jmp dword ptr [g_placeBSkip]
+    shared:
+        push esi
+        push edi
+        call place_rest
+        add esp, 8
+    write:
+        jmp dword ptr [g_placeB]
+    }
+}
+// Stands in for "has the object's baked lighting changed" before the place of its lighting is written.
+static bool __fastcall light_changed(u8* obj, void*, u32 mark) {
+    typedef u32(__thiscall* ChangedFn)(void* obj, u32 mark);
+    if ((u8)((ChangedFn)(g_base + F_CHANGED))(obj, mark)) return true;
+    u32 id = field<u32>(obj, 0x30);
+    return !field<u16*>(at<u8*>(G_GROUPS)[id >> 4 & 0x1FF], 0x54)[id >> 13];
 }
 static __declspec(naked) void hidden_gate() {   // none while flying; ebx = the view
     __asm {
@@ -904,6 +1019,7 @@ static void camera_frame(void* mgr) {
         move(frame_dt(), focused, in);
     }
     if (C.on) write_view(mgr, cam, src);
+    cursor_frame(C.on, focused);
     g_hideHud = g_flying = C.on;
     rooms_frame(mgr);
     if (g_hwnd) fc::panelUpdate(g_hwnd, C.on);
@@ -989,6 +1105,12 @@ static bool install_hook() {
     g_jobsStop = at<void>(JOBS_STOP);
     g_results = at<void>(G_RESULTS);
     ok = ok && patch_jump(JOBS_FULL, &batch_gate, 12) && patch_call(HIDDEN_GET, &hidden_gate, 6);
+    g_placeA = at<void>(PLACE_A_WRITE);
+    g_placeASkip = at<void>(PLACE_A_SKIP);
+    g_placeB = at<void>(PLACE_B_WRITE);
+    g_placeBSkip = at<void>(PLACE_B_SKIP);
+    ok = ok && patch_jump(PLACE_A, &place_gate_a, 11) && patch_jump(PLACE_B, &place_gate_b, 11) &&
+         patch_call(CALL_BUFFER, &place_buffer, 5) && patch_call(LIGHT_A, &light_changed, 5) && patch_call(LIGHT_B, &light_changed, 5);
     ok = ok && enlarge_heaps() && patch_call(CALL_HANDOFF, &view_hook, 5);
     if (ok) logf("view hand-off, rooms and HUD hooked (exe+0x%x, +0x%x, +0x%x)", CALL_HANDOFF, CALL_ROOMS, HUD_CHECK);
     return ok;
