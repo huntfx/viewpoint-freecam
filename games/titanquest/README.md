@@ -2,6 +2,8 @@
 
 Drives the game's own free-fly camera. Keys and settings not listed here follow [the conventions](../../conventions.md).
 
+![The free camera high above the Village of Tegea, with the settings panel open](image.jpg)
+
 ## Install
 - `dinput8.dll`, in the game's folder next to `TQ.exe`.
 
