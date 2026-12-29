@@ -14,8 +14,6 @@ Flies the free camera the developers left in the game. Keys and settings not lis
 | Camera | Speed, Mouse / Controller sensitivity, Field of view, Roll, Free rotation, Game (paused / running) |
 | Status (read-only) | Position, Heading / pitch |
 
-A grey field of view follows the game's own camera.
-
 ## Settings
 This game's own settings are described in `%APPDATA%\viewpoint-freecam\AlienIsolation.ini`.
 

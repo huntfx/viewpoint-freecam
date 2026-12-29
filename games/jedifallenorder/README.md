@@ -21,7 +21,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 | Effects | Bloom, Vignette, Chromatic aberration, Grain |
 | Status (read-only) | Position, Heading / pitch, Areas loaded |
 
-Grey values: the game's own look, unchanged. The panel is its own copy, not the shared panel.
+The panel is its own copy, not the shared panel.
 
 *Areas loaded*: the rest of the current planet or district loads while the camera is open, and unloads when it closes.
 

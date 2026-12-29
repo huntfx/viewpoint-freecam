@@ -21,8 +21,6 @@ The camera works only during play (not in menus), including while a tip or messa
 | Camera | Fly speed, Mouse / Controller sensitivity, Field of view, Roll, Free rotation, Game (paused / running) |
 | Status (read-only) | Position, Heading / pitch |
 
-A grey field of view is the game's own.
-
 ## Settings
 This game's own settings are described in `%APPDATA%\viewpoint-freecam\FromDust.ini`.
 

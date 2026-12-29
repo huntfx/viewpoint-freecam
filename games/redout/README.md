@@ -22,7 +22,7 @@ One DLL for both games. Keys and settings not listed here follow [the convention
 | Motion blur | Motion blur, Shutter speed (Redout 2) |
 | Status (read-only) | Position, Heading / pitch |
 
-Grey values: the level's own look, unchanged. Rows that can't be changed at times: Kinetic lines, Kinetic intensity, Motion blur and Shutter speed outside a race, Focus on ship without a ship, Aberration offset while Chromatic aberration is 0. The panel has no speed or mouse rows. It is its own copy, not the shared panel.
+Rows that can't be changed at times: Kinetic lines, Kinetic intensity, Motion blur and Shutter speed outside a race, Focus on ship without a ship, Aberration offset while Chromatic aberration is 0. The panel has no speed or mouse rows. It is its own copy, not the shared panel.
 
 ## Settings
 This game's own settings are described in `Redout2.ini` or `Redout.ini`, in `%APPDATA%\viewpoint-freecam\`.
