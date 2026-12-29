@@ -7,7 +7,7 @@
 // How it works (addresses for the 2026-12-21 exe):
 //  - cGcCameraManager's constructor stores `this` in a global (pattern MGR_PATTERN). A background thread
 //    waits for it, checks the object's RTTI name, then gives the object a copy of its vtable whose
-//    slot +0x10 (per-frame update) goes through flycam_update_thunk (hook.asm) -> flycam_on_frame.
+//    slot +0x10 (per-frame update) goes through freecam_update_thunk (hook.asm) -> freecam_on_frame.
 //    So all camera calls below run on the game thread, inside the camera manager's own update.
 //  - The game's "detached debug camera" mode (manager+0x3FB0 = 1, applied by manager vtable +0xE8) keeps the
 //    game camera with the player and draws the view from a second camera state (manager+0x230). While it is on,
@@ -44,7 +44,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
-extern "C" void flycam_update_thunk();
+extern "C" void freecam_update_thunk();
 
 static const int BUILD = 29;
 
@@ -576,7 +576,7 @@ static void write_state(u8* m, u8* st) {
     }
 }
 
-static fc::Controls g_in;   // this frame's keys and controller (flycam_on_frame); the update below can run twice on it
+static fc::Controls g_in;   // this frame's keys and controller (freecam_on_frame); the update below can run twice on it
 static int g_axisLogs;
 static void own_update(u8* m, u8* st) {
     if (C.needInit) { init_from_state(m, st); C.needInit = false; }
@@ -803,7 +803,7 @@ static void set_mode(u8* m, int want) {
     g_lastMode = want;
 }
 
-extern "C" void flycam_on_frame(void* mgr) {
+extern "C" void freecam_on_frame(void* mgr) {
     u8* m = (u8*)mgr;
     g_frames++;
     int st = g_appState ? *g_appState : 0;
@@ -916,7 +916,7 @@ static DWORD WINAPI worker(void*) {
     memcpy(copy, vt - 1, (N + 1) * sizeof(void*));  // [-1] = RTTI locator
     g_newVtable = copy + 1;
     g_orig_update = vt[SLOT_UPDATE / 8];
-    g_newVtable[SLOT_UPDATE / 8] = (void*)flycam_update_thunk;
+    g_newVtable[SLOT_UPDATE / 8] = (void*)freecam_update_thunk;
     InterlockedExchangePointer((void**)mgr, g_newVtable);
     logf("hooked camera manager update; F5 = free camera, Ctrl+F5 = the game's fly camera (movement logged), F9 = dump");
     for (int i = 0; i < 300; i++) {

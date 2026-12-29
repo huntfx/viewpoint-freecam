@@ -1,9 +1,9 @@
 ; Thunk placed in our copy of cGcCameraManager's vtable, slot +0x10 (per-frame update, this = rcx, dt = xmm1).
-; Calls flycam_on_frame(rcx) with every argument register saved, then jumps to the original update.
-EXTERN flycam_on_frame:PROC
+; Calls freecam_on_frame(rcx) with every argument register saved, then jumps to the original update.
+EXTERN freecam_on_frame:PROC
 EXTERN g_orig_update:QWORD
 .code
-flycam_update_thunk PROC
+freecam_update_thunk PROC
   push rcx
   push rdx
   push r8
@@ -13,7 +13,7 @@ flycam_update_thunk PROC
   movdqu xmmword ptr [rsp+30h], xmm1
   movdqu xmmword ptr [rsp+40h], xmm2
   movdqu xmmword ptr [rsp+50h], xmm3
-  call flycam_on_frame            ; rcx = manager
+  call freecam_on_frame            ; rcx = manager
   movdqu xmm0, xmmword ptr [rsp+20h]
   movdqu xmm1, xmmword ptr [rsp+30h]
   movdqu xmm2, xmmword ptr [rsp+40h]
@@ -24,5 +24,5 @@ flycam_update_thunk PROC
   pop rdx
   pop rcx
   jmp QWORD PTR [g_orig_update]
-flycam_update_thunk ENDP
+freecam_update_thunk ENDP
 END
