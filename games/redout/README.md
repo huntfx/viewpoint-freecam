@@ -21,6 +21,7 @@ One DLL for both games. Keys and settings not listed here follow [the convention
 | Picture | Exposure, Brightness, Contrast, Highlights, Shadows, Temperature, Tint |
 | Effects | Vignette, Chromatic aberration, Aberration offset, Grain, Kinetic lines and Kinetic intensity (Redout 2) |
 | Motion blur | Motion blur, Shutter speed (Redout 2) |
+| Status (read-only) | Position, Heading / pitch, Game |
 
 Grey rows show "(scene)": the level's own value. The panel has no speed or mouse rows. It is its own copy, not the shared panel.
 

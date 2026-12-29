@@ -46,7 +46,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void flycam_update_thunk();
 
-static const int BUILD = 25;
+static const int BUILD = 26;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -679,15 +679,31 @@ static void fly_update(void* fly, float dt, u8* state) {
 // ---- settings panel (Tab while the camera is on; common/viewpoint-freecam/fc_panel.h) ----
 // No Man's Sky draws with Vulkan, so the shared code shows the panel as its own window over the game (windowed /
 // borderless only). Keys are polled; the window procedure keeps Tab and the arrows from the game.
-enum { R_SPEED, R_SENS, R_FREE, R_FOV, NROWS };
-static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Free rotation", L"Field of view"};
-static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Lens"};
+enum { R_SPEED, R_SENS, R_ROLL, R_FREE, R_FOV, NROWS };
+static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Roll", L"Free rotation", L"Field of view"};
+static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Lens"};
+// The view against a level one: about the planet's up inside an atmosphere, about the game's own up axis (y) in space.
+struct Level { V3 W, right, up; double roll, pitch; };   // right / up: the screen's without roll; degrees
+static Level level_view() {
+    Level l;
+    if (planet_up(C.pos, &l.W) < 0) l.W = kWorldUp;
+    l.up = lvl_up(C.F, l.W);
+    l.right = lvl_right(C.F, l.up);
+    l.roll = atan2(dot(C.Up, l.right), dot(C.Up, l.up)) / kRad;
+    l.pitch = asin(fmax(-1.0, fmin(1.0, dot(C.F, l.W)))) / kRad;
+    return l;
+}
+static void add_roll(double deg) {   // + = up towards right (E); level mode builds the view from C.roll again
+    turn(C.Up, C.R, deg);
+    C.roll += deg;
+}
 static bool rowIsGame(int i) { return i == R_FOV && !C.fovSet; }
 static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
     case R_SPEED: swprintf(v, n, L"%.3g m/s", C.speed); break;
     case R_SENS: swprintf(v, n, L"%.3g", S.mouse); break;
     case R_FOV: swprintf(v, n, L"%.0f\u00b0", C.fovSet ? C.fov : C.gameFov); break;
+    case R_ROLL: swprintf(v, n, L"%.1f\u00b0", level_view().roll); break;
     case R_FREE: wcscpy_s(v, n, fc::K.freeRotation ? L"On" : (C.planet == -1 ? L"Off (free in space)" : L"Off")); break;
     }
 }
@@ -704,6 +720,7 @@ static void rowChange(int i, int dir, bool big) {
         C.fovSet = true;
         break;
     }
+    case R_ROLL: add_roll(dir * k); break;
     case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; C.planet = -2; break;
     }
 }
@@ -727,14 +744,25 @@ static void rowReset(int i) {
     case R_SPEED: C.speed = g_iniS.speed; break;
     case R_SENS: S.mouse = g_iniS.mouse; break;
     case R_FOV: resetFov(); break;
+    case R_ROLL: add_roll(-level_view().roll); C.roll = 0; break;
     case R_FREE: fc::readSharedNow(&fc::K.freeRotation); C.planet = -2; break;
     }
+}
+static void viewInfo(fc::ViewInfo& v) {
+    Level l = level_view();
+    // Heading 0: towards the game's z axis along the ground (x where z points straight up or down).
+    V3 a = fabs(l.W.z) < 0.9 ? V3{0, 0, 1} : V3{1, 0, 0};
+    V3 north = norm(a - l.W * dot(a, l.W)), east = lvl_right(north, l.W);
+    v.x = C.pos.x; v.y = C.pos.y; v.z = C.pos.z;
+    v.heading = atan2(dot(C.F, east), dot(C.F, north)) / kRad;
+    v.pitch = l.pitch;
 }
 static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.title = L"Free camera";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
     d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
+    d.view = viewInfo;   // no pause key yet, and whether the game is paused isn't known: no Game line
 }
 
 // ---- per-frame, on the game thread (manager update) ----
@@ -804,7 +832,7 @@ extern "C" void flycam_on_frame(void* mgr) {
         QueryPerformanceFrequency(&freq);
         float dt = last.QuadPart ? (float)(now.QuadPart - last.QuadPart) / (float)freq.QuadPart : 0.0f;
         last = now;
-        if (C.on && focused) fc::panelPoll(dt, g_in);
+        if (C.on && focused) fc::panelPoll(g_in);
         fc::panelUpdate(g_hwnd, C.on);
     }
     if (g_dump(VK_F9, focused)) dump(m);

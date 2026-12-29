@@ -20,6 +20,7 @@ F5 does nothing while the game's own menu has it paused.
 | Heading | Rows |
 |---|---|
 | Camera | Speed, Field of view, Roll, Free rotation, Mouse |
+| Status (read-only) | Position, Heading / pitch, Game |
 
 Grey row: the game's field of view when the camera went on, unchanged.
 

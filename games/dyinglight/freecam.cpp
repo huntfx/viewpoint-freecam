@@ -43,7 +43,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 18;
+static const int BUILD = 19;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -531,17 +531,14 @@ static void row_reset(int r) {
     }
 }
 static bool row_dim(int r) { return r == R_FOV && !C.fovSet; }
-static int status(fc::PanelLine* o, int max) {
-    if (max < 3) return 0;
-    o[0].name = L"Position";
-    swprintf(o[0].value, 80, L"%.1f  %.1f  %.1f", C.pos.x, C.pos.y, C.pos.z);
-    o[1].name = L"Game";
-    swprintf(o[1].value, 80, L"%ls", C.pausedByUs ? L"paused (F6)" : L"running");
-    o[2].name = L"Frame";
-    swprintf(o[2].value, 80, L"%.1f ms", fc::P.frameMs);
-    for (int i = 0; i < 3; i++) o[i].color = fc::col::status;
-    return 3;
+static void view_info(fc::ViewInfo& v) {
+    V3 north = fabs(C.W.y) > 0.5 ? V3{0, 0, 1} : V3{0, 1, 0};   // heading 0: along the game's z (y if z is up)
+    V3 east = norm(cross(north, C.W));                          // the level right when facing north
+    v.x = C.pos.x; v.y = C.pos.y; v.z = C.pos.z;
+    v.heading = atan2(dot(C.fwd, east), dot(C.fwd, north)) / kRad;
+    v.pitch = asin(fmax(-1.0, fmin(1.0, dot(C.fwd, C.W)))) / kRad;
 }
+static bool is_paused() { return C.pausedByUs || (C.on && C.level && E.isTimerFrozen(C.level)); }
 static void panel_setup() {
     fc::PanelDef& d = fc::P.def;
     d.title = L"Dying Light free camera";
@@ -553,9 +550,9 @@ static void panel_setup() {
     d.reset = row_reset;
     d.resetView = reset_view;
     d.dim = row_dim;
-    d.statusTitle = L"Status";
-    d.statusMax = 3;
-    d.status = status;
+    d.view = view_info;
+    d.paused = is_paused;
+    d.pauseKey = true;
 }
 
 // ---- pause (F6): every level's timer stopped, as the game's developer free camera does ----
@@ -645,7 +642,7 @@ static void after_update(void* mgr, void* level, void* cam, bool focused, const 
     if (C.on && (level != C.level || cam != C.cam)) turn_off(level != C.level ? "the level changed" : "the game switched camera");
     if (C.on) {
         float dt = frame_dt();
-        if (focused) fc::panelPoll(dt, in);
+        if (focused) fc::panelPoll(in);
         move(dt, focused, in);
         write_view(cam);
     }

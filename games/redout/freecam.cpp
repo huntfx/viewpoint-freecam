@@ -1218,6 +1218,18 @@ static void row_reset(int i) {
     else P.set[i] = false;
 }
 
+// The Status block's pause line, looked up once a frame with a controller known to be right; the numbers are
+// repainted twice a second.
+static bool g_paused;
+static void status_update(void* pc) {
+    static DWORD last;
+    bool p = g_isPaused && g_isPaused(pc);
+    DWORD now = GetTickCount();
+    if (p == g_paused && now - last < 500) return;
+    g_paused = p; last = now;
+    fc::surfaceRedraw();
+}
+
 // Paints the whole panel into `mem` (w x h); fc_overlay.h shows it in the game's frame or in its own window.
 static void panel_paint(HDC mem, int w, int h) {
     RECT rc = {0, 0, w, h};
@@ -1272,12 +1284,31 @@ static void panel_paint(HDC mem, int w, int h) {
         DrawTextW(mem, v, -1, &t, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
         y += lh;
     }
+    // Status block and help lines: the shared ones (fc_panel.h)
+    fc::PanelLine st[fc::STATUS_COMMON];
+    fc::ViewInfo vi;
+    vi.x = C.x / 100; vi.y = C.y / 100; vi.z = C.z / 100;   // cm -> m
+    vi.heading = C.yaw; vi.pitch = C.pitch;
+    int ns = fc::commonStatus(st, vi, g_paused ? 1 : 0);
+    y += lh / 4;
+    SelectObject(mem, P.bold);
+    SetTextColor(mem, fc::col::heading);
+    t = {pad, y, rc.right - pad, y + lh};
+    DrawTextW(mem, L"Status", -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    SelectObject(mem, P.font);
+    y += lh;
+    for (int i = 0; i < ns; i++) {
+        SetTextColor(mem, st[i].color);
+        t = {pad * 2, y, rc.right - pad, y + lh};
+        DrawTextW(mem, st[i].name, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        DrawTextW(mem, st[i].value, -1, &t, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+        y += lh;
+    }
     y += lh / 3;
     SetTextColor(mem, RGB(150, 150, 160));
-    const wchar_t* help[] = {L"\u2191\u2193 select   \u2190\u2192 change   Shift: \u00d75",
-                             L"R reset row   Shift+R reset all   Tab hide",
-                             L"F6 pause/resume"};
-    for (const wchar_t* s : help) {
+    wchar_t help[fc::HELP_LINES][96];
+    fc::helpText(help, true);
+    for (const wchar_t (&s)[96] : help) {
         t = {pad, y, rc.right - pad, y + lh};
         DrawTextW(mem, s, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         y += lh;
@@ -1292,7 +1323,7 @@ static int panel_height() {
         rows++;
         if (!cat || wcscmp(cat, ROWS[i].cat) != 0) { cat = ROWS[i].cat; cats++; }
     }
-    return P.fontH + lh * (1 + rows + cats + 3) + cats * lh / 4 + lh / 3;
+    return P.fontH + lh * (1 + rows + cats + 1 + fc::STATUS_COMMON + fc::HELP_LINES) + (cats + 1) * lh / 4 + lh / 3;
 }
 
 // Shows / hides / moves the panel to the game window's top-left; called on the game thread (fc_overlay.h: drawn into
@@ -1581,6 +1612,7 @@ static void freecam_on(bool afterLevelChange = false) {
         write_view(pcm);
         C.on = true;
         ignore_camera_cuts(true);
+        status_update(pc);
         panel_update();
         logf("F5: free camera on; controller %p, camera manager %p, was viewing %p%s, style 0x%llx, "
              "at (%.0f %.0f %.0f) pitch %.1f yaw %.1f fov %.1f, NAME_Fixed 0x%llx",
@@ -1775,6 +1807,7 @@ static void freecam_frame() {
         if (C.fov != shownFov || P.roll != shownRoll) { shownFov = C.fov; shownRoll = P.roll; panel_redraw(); }
         static float shownDist;  // autofocus distance shown in the panel: redrawn on a 1% change
         if (af_on() && fabsf(AF.dist - shownDist) > shownDist * 0.01f) { shownDist = AF.dist; panel_redraw(); }
+        status_update(pc);
         panel_update();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         logf("exception 0x%08lx in the free camera's frame update; switching it off", GetExceptionCode());
@@ -1939,7 +1972,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 31 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 32 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

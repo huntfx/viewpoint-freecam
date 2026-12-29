@@ -58,7 +58,13 @@ Works in every camera. The buttons (bold) are in `[Pad]` of `settings.ini` (or t
 - It's drawn into the game's own picture, so it shows in exclusive fullscreen too (Direct3D 11 and Vulkan games; opaque in Vulkan, where it's copied in rather than blended). Where that isn't possible (other renderers, or `PanelInFrame=0`), it's a window on top of the game's and shows only in windowed or borderless mode.
 - Rows sit under headings (Camera, Lens / view, Depth of field, Picture, Effects, ...).
 - A grey row shows the game's own value, left unchanged. Changing it takes it over; R hands it back.
-- Read-only numbers (loading, memory, frame time) go in a status block below the rows.
+- A read-only **Status** block below the rows, the same in every camera (`fc::commonStatus`), in this order:
+  1. Position (in the unit the speed row uses; metres in Unreal games).
+  2. Heading / pitch, in degrees: heading grows to the right, pitch is + looking up.
+  3. Game: running / paused, whoever paused it. Left out where the camera can't tell.
+  4. The game's own lines, if it needs any (Titan Quest: areas and memory).
+- Roll is a row under Camera, not a status line.
+- Three help lines at the bottom (`fc::helpText`), with the keys as they are set; the Pause key is left out where the camera has none.
 
 ## A game's README
 `games/<game>/README.md`, with these parts (copy another game's):

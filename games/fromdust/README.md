@@ -19,8 +19,8 @@ The camera works only during play (not in menus), including while a tip or messa
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Fly speed, Mouse sensitivity, Field of view, Free rotation |
-| Status (read-only) | Position, Heading / pitch, Roll, Frame time |
+| Camera | Fly speed, Mouse sensitivity, Field of view, Roll, Free rotation |
+| Status (read-only) | Position, Heading / pitch, Game |
 
 Grey row: the game's own field of view.
 

@@ -11,24 +11,57 @@
 //   dim(row)                  optional: drawn grey (e.g. showing the game's own value)
 //   resetView()               R while the panel is hidden: roll and zoom back to normal
 //   shown(row)                optional: row left out (e.g. not available in this game / level)
-//   statusTitle / status()    optional read-only block under the rows (loading, memory, frame time...)
+//   view(ViewInfo&)           the camera's position and direction, for the Status block under the rows
+//   paused()                  whether the game is paused, for the same block (null = can't tell: line left out)
+//   pauseKey                  the camera has a Pause key: shown in the help lines
+//   status() / statusMax      optional: the game's own lines in the Status block, below the common ones (loading, memory...)
 //   refresh()                 optional: called twice a second while shown, to gather status data
 // Keys and controller: panelPoll() once a frame with fc::controls()'s result.
 #pragma once
 #include "fc_controls.h"
 #include "fc_settings.h"
 #include "fc_overlay.h"
+#include <math.h>
 #include <wchar.h>
 
 namespace fc {
 
 struct PanelLine { const wchar_t* name; wchar_t value[80]; COLORREF color; };
+// Position in the unit the panel shows speed in; heading in degrees growing to the right, pitch in degrees with up = +.
+struct ViewInfo { double x = 0, y = 0, z = 0, heading = 0, pitch = 0; };
 
 namespace col {
 constexpr COLORREF text = RGB(235, 235, 240), dim = RGB(130, 130, 140), status = RGB(190, 190, 200),
                    amber = RGB(240, 200, 80), red = RGB(240, 90, 80), heading = RGB(240, 170, 60),
                    title = RGB(255, 255, 255), help = RGB(150, 150, 160), back = RGB(16, 18, 24),
                    select = RGB(60, 70, 100);
+}
+
+// ---- the parts every panel shows the same way (also used by panels that paint themselves: Redout, Gravel) ----
+constexpr int STATUS_COMMON = 3, HELP_LINES = 3;
+// Position, Heading / pitch, Game. paused: 1 / 0, or -1 to leave the line out. Returns the number of lines.
+inline int commonStatus(PanelLine* o, const ViewInfo& v, int paused) {
+    for (int i = 0; i < STATUS_COMMON; i++) o[i].color = col::status;
+    o[0].name = L"Position";
+    bool wide = fabs(v.x) >= 1e5 || fabs(v.y) >= 1e5 || fabs(v.z) >= 1e5;   // decimals wouldn't fit
+    swprintf(o[0].value, 80, wide ? L"%.0f  %.0f  %.0f" : L"%.1f  %.1f  %.1f", v.x, v.y, v.z);
+    o[1].name = L"Heading / pitch";
+    int h = (int)lround(fmod(v.heading, 360.0));
+    swprintf(o[1].value, 80, L"%d\u00b0  %ld\u00b0", (h + 360) % 360, lround(v.pitch));
+    if (paused < 0) return 2;
+    o[2].name = L"Game";
+    wcscpy_s(o[2].value, paused ? L"paused" : L"running");
+    return 3;
+}
+// The help lines at the bottom, with the keys as they are set.
+inline void helpText(wchar_t out[HELP_LINES][96], bool pauseKey) {
+    char panel[32], pause[32], open[32], exit[32];
+    keyName(K.panel, panel, sizeof panel); keyName(K.pause, pause, sizeof pause);
+    keyName(K.open, open, sizeof open); keyName(K.exit, exit, sizeof exit);
+    wcscpy_s(out[0], L"\u2191\u2193 select   \u2190\u2192 change   Shift: \u00d75");
+    swprintf(out[1], 96, L"R reset row   Shift+R reset all   %S hide", panel);
+    if (pauseKey) swprintf(out[2], 96, L"%S pause/resume   %S / %S camera off", pause, exit, open);
+    else swprintf(out[2], 96, L"%S / %S camera off", exit, open);
 }
 
 struct PanelDef {
@@ -42,12 +75,12 @@ struct PanelDef {
     void (*resetView)() = nullptr;
     bool (*dim)(int row) = nullptr;
     bool (*shown)(int row) = nullptr;
-    const wchar_t* statusTitle = nullptr;
-    int statusMax = 0;                                   // most lines status() fills (sets the panel height)
+    void (*view)(ViewInfo& v) = nullptr;
+    bool (*paused)() = nullptr;
+    bool pauseKey = false;
+    int statusMax = 0;                                   // lines status() fills (sets the panel height)
     int (*status)(PanelLine* out, int max) = nullptr;
     void (*refresh)() = nullptr;
-    const wchar_t* const* help = nullptr;                // null = the standard two help lines
-    int helpLines = 0;
     int widthEm = 21;                                    // width in font heights
 };
 
@@ -55,7 +88,7 @@ struct PanelState {
     PanelDef def;
     bool visible = false;
     int sel = 0;
-    float frameMs = 0;           // smoothed frame time (panelFrame)
+    bool wasPaused = false;      // paused() last frame (a change repaints at once)
     HFONT font = nullptr, bold = nullptr;
     int fontH = 0;
     DWORD lastRefresh = 0;
@@ -65,10 +98,10 @@ inline PanelState P;
 inline bool panelRowShown(int i) { return !P.def.shown || P.def.shown(i); }
 inline void panelRedraw() { surfaceRedraw(); }
 
-inline void panelKeyName(wchar_t* out, int n) {
-    char k[32];
-    keyName(K.panel, k, sizeof k);
-    swprintf(out, n, L"%S", k);
+// Lines in the Status block, heading not counted (0 = no block).
+inline int panelStatusLines() {
+    const PanelDef& d = P.def;
+    return (d.view ? (d.paused ? 3 : 2) : 0) + (d.status ? d.statusMax : 0);
 }
 
 inline void panelPaint(HDC mem, int w, int h) {
@@ -115,22 +148,24 @@ inline void panelPaint(HDC mem, int w, int h) {
         if (i == P.sel) { swprintf(w, 80, L"\u25C2 %s \u25B8", v); wcscpy_s(v, w); }
         line(d.rowName[i], v, d.dim && d.dim(i) ? col::dim : col::text);
     }
-    if (d.status && d.statusMax > 0) {
+    if (panelStatusLines() > 0) {
         PanelLine lines[32];
-        int n = d.status(lines, d.statusMax < 32 ? d.statusMax : 32);
+        int n = 0;
+        if (d.view) {
+            ViewInfo v;
+            d.view(v);
+            n = commonStatus(lines, v, d.paused ? (d.paused() ? 1 : 0) : -1);
+        }
+        if (d.status) n += d.status(lines + n, d.statusMax < 32 - n ? d.statusMax : 32 - n);
         y += lh / 4;
-        if (d.statusTitle) heading(d.statusTitle, col::heading);
+        heading(L"Status", col::heading);
         for (int i = 0; i < n; i++) line(lines[i].name, lines[i].value, lines[i].color);
     }
     y += lh / 3;
     SetTextColor(mem, col::help);
-    wchar_t kn[32], last[96];
-    panelKeyName(kn, 32);
-    swprintf(last, 96, L"R reset row   Shift+R reset all   %s hide", kn);
-    const wchar_t* stdHelp[] = {L"\u2191\u2193 select   \u2190\u2192 change   Shift: \u00d75", last};
-    const wchar_t* const* help = d.help ? d.help : stdHelp;
-    int nh = d.help ? d.helpLines : 2;
-    for (int i = 0; i < nh; i++) {
+    wchar_t help[HELP_LINES][96];
+    helpText(help, d.pauseKey);
+    for (int i = 0; i < HELP_LINES; i++) {
         t = {pad, y, rc.right - pad, y + lh};
         DrawTextW(mem, help[i], -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         y += lh;
@@ -146,10 +181,9 @@ inline int panelHeight() {
         rows++;
         if (!cat || wcscmp(cat, d.rowCat[i]) != 0) { cat = d.rowCat[i]; cats++; }
     }
-    int status = 0, gaps = cats;
-    if (d.status && d.statusMax > 0) { status = d.statusMax + (d.statusTitle ? 1 : 0); gaps++; }
-    int help = d.help ? d.helpLines : 2;
-    return P.fontH + lh * (1 + rows + cats + status + help) + gaps * lh / 4 + lh / 3;
+    int status = panelStatusLines(), gaps = cats;
+    if (status > 0) { status++; gaps++; }                // + its heading
+    return P.fontH + lh * (1 + rows + cats + status + HELP_LINES) + gaps * lh / 4 + lh / 3;
 }
 
 // Shows / hides / moves the panel to `game`'s client top-left. Game thread, once per frame. `want` = the camera is on
@@ -209,10 +243,13 @@ inline bool panelPress(int vk, bool big) {
     return true;
 }
 
-// Frame time and the twice-a-second refresh; call once a frame while the camera is on (panelPoll does it too).
-inline void panelFrame(float dt) {
-    if (dt > 0) P.frameMs = P.frameMs > 0 ? P.frameMs * 0.9f + dt * 1000 * 0.1f : dt * 1000;
+// The twice-a-second refresh, and at once when the game is paused / resumed (panelPoll calls it).
+inline void panelFrame() {
     DWORD now = GetTickCount();
+    if (P.visible && P.def.paused) {
+        bool p = P.def.paused();
+        if (p != P.wasPaused) { P.wasPaused = p; panelRedraw(); }
+    }
     if (P.visible && now - P.lastRefresh >= 500) {
         P.lastRefresh = now;
         if (P.def.refresh) P.def.refresh();
@@ -221,12 +258,12 @@ inline void panelFrame(float dt) {
 }
 
 // Once a frame while the camera is on and the game has focus: show / hide, then the panel's keys and buttons.
-inline void panelPoll(float dt, const Controls& in) {
+inline void panelPoll(const Controls& in) {
     if (in.panel) panelToggle();
     if (in.panelKey) panelPress(in.panelKey, in.fast);
     if (in.reset && P.visible) panelPress('R', in.fast);
     else if (in.reset && P.def.resetView) { P.def.resetView(); logf("roll and zoom reset"); }
-    panelFrame(dt);
+    panelFrame();
 }
 
 }  // namespace fc

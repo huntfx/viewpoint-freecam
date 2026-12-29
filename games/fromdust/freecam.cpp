@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 25
+#define BUILD 26
 
 #include <d3d9.h>
 
@@ -718,15 +718,16 @@ static bool ownHandOver(BYTE* m) {
 }
 
 // ---------------------------------------------------------------- settings panel
-enum { R_SPEED, R_SENS, R_FOV, R_FREE, NROWS };
-static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Field of view", L"Free rotation"};
-static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera"};
+enum { R_SPEED, R_SENS, R_FOV, R_ROLL, R_FREE, NROWS };
+static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Field of view", L"Roll", L"Free rotation"};
+static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
 static bool rowIsGame(int i) { return i == R_FOV && S.fov <= 0; }
 static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
     case R_SPEED: swprintf(v, n, L"%.3g", g_speed); break;
     case R_SENS: swprintf(v, n, L"%.3g", S.sens); break;
     case R_FOV: swprintf(v, n, L"%.0f\u00b0", S.fov > 0 ? S.fov : g_gameFocal * 57.29578f); break;
+    case R_ROLL: swprintf(v, n, L"%.1f\u00b0", remainderf(g_roll * 57.29578f, 360)); break;
     case R_FREE: swprintf(v, n, L"%ls", fc::K.freeRotation ? L"On" : L"Off"); break;
     }
 }
@@ -740,6 +741,10 @@ static void rowChange(int i, int dir, bool big) {
         S.fov = f < 1 ? 1 : f > 179 ? 179 : f;   // a projection needs 0 < fov < 180
         break;
     }
+    case R_ROLL:
+        if (g_fr) { g_frame.look(0, 0, dir * k); levelFromFrame(); }
+        else g_roll += dir * k / 57.29578f;
+        break;
     case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; break;
     }
 }
@@ -749,25 +754,22 @@ static void rowReset(int i) {
     case R_SPEED: g_speed = g_iniS.speed; break;
     case R_SENS: S.sens = g_iniS.sens; break;
     case R_FOV: S.fov = g_iniS.fov; break;
+    case R_ROLL: g_roll = 0; g_fr = false; break;   // free: the frame is built again with no roll
     case R_FREE: fc::readSharedNow(&fc::K.freeRotation); break;
     }
 }
-static int panelStatus(fc::PanelLine* o, int max) {
-    if (max < 5) return 0;
-    for (int i = 0; i < 5; i++) o[i].color = fc::col::status;
-    o[0].name = L"Position"; swprintf(o[0].value, 80, L"%.0f  %.0f  %.0f", g_pos.x, g_pos.y, g_pos.z);
-    o[1].name = L"Heading / pitch"; swprintf(o[1].value, 80, L"%.0f\u00b0  %.0f\u00b0", g_yaw * 57.29578f, g_pitch * 57.29578f);
-    o[2].name = L"Roll"; swprintf(o[2].value, 80, L"%.0f\u00b0", g_roll * 57.29578f);
-    o[3].name = L"Frame time"; swprintf(o[3].value, 80, L"%.0f ms", fc::P.frameMs);
-    o[4].name = L"World"; swprintf(o[4].value, 80, L"%s", g_paused ? L"paused (F6)" : L"running");
-    return 5;
+static void viewInfo(fc::ViewInfo& v) {
+    v.x = g_pos.x; v.y = g_pos.y; v.z = g_pos.z;
+    v.heading = -g_yaw * 57.29578f;   // g_yaw grows to the left
+    v.pitch = g_pitch * 57.29578f;
 }
+static bool isPaused() { return g_paused; }
 static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.title = L"Free camera";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
     d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
-    d.statusTitle = L"Status"; d.statusMax = 5; d.status = panelStatus;
+    d.view = viewInfo; d.paused = isPaused; d.pauseKey = g_pauseApply != nullptr;
 }
 
 // ---------------------------------------------------------------- the hook
@@ -802,7 +804,7 @@ static void cameraFrame(BYTE* m) {
     if (in.pause && g_flying) setPause(!g_paused, "Pause key");
     if (g_flying && keys) {
         flyFrame(dt, rc, in);
-        fc::panelPoll(dt, in);
+        fc::panelPoll(in);
     }
     hudApply(g_flying && inPlay);
     InterlockedExchange(&g_uiHide, g_flying && inPlay ? 1 : 0);

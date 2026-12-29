@@ -335,6 +335,7 @@ struct Cand { void* r; float d; bool rd; };
 static Cand g_cand[1024];
 static int g_candN;
 static volatile LONG g_candLock;
+static float g_viewYaw, g_viewPitch;    // the view's angles as the game has them, radians (set each flying frame)
 static Vec3 g_camPos;                   // camera target position in its region's space (set each flying frame)
 static void addCandidate(void* r, float d, bool rd) {
     while (InterlockedExchange(&g_candLock, 1)) Sleep(0);
@@ -1528,6 +1529,7 @@ static void flyFrame(void* cam, float dt, const RECT& rc, const fc::Controls& in
     yaw = fmodf(yaw, 2 * 3.14159265f);
     SetYaw(cam, 0, yaw);
     SetPitch(cam, 0, pitch);
+    g_viewYaw = yaw; g_viewPitch = pitch;
 
     // movement: forward = from eye towards target = -(cos p sin y, sin p, cos p cos y); right = (cos y, 0, -sin y)
     float f = in.fwd, r = in.right, u = in.up;
@@ -1608,6 +1610,20 @@ static void rowReset(int i) {
     case R_CAVEL: g_caveLightOn = d.caveLight > 0; break;
     }
 }
+// Position: the camera target's place in its area plus the area's own offset in the world (Region::GetOffsetFromWorld),
+// so it doesn't jump at area borders; without that export, the place in the area.
+static void viewInfo(fc::ViewInfo& v) {
+    typedef const int*(__fastcall* OffsetFn)(void* region, void*);
+    static OffsetFn offset;
+    if (!offset) offset = (OffsetFn)GetProcAddress(g_eng, "?GetOffsetFromWorld@Region@GAME@@QBEABVIntVec3@2@XZ");
+    v.x = g_camPos.x; v.y = g_camPos.y; v.z = g_camPos.z;
+    __try {
+        const int* o = offset && g_camRegion ? offset(g_camRegion, 0) : nullptr;
+        if (o) { v.x += o[0]; v.y += o[1]; v.z += o[2]; }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    v.heading = -g_viewYaw * 57.29578f;    // the game's yaw grows to the left, its pitch downwards
+    v.pitch = -g_viewPitch * 57.29578f;
+}
 static void countAreas() {
     int total = 0, loaded = 0, waiting = 0;
     __try {
@@ -1624,12 +1640,12 @@ static void countAreas() {
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
     A.total = total; A.loaded = loaded; A.waiting = waiting;
 }
-// Status block: areas, memory against the guard, guard state, frame time.
+// This game's own Status lines: areas, memory against the guard, guard state.
 // Guard states (flyFrame): normal; freeing = over MaxCommittedMB or the free-block trigger: areas out of view unload
 // after LowMemUnloadFrames and unused textures / meshes are freed each second; full = over StopCommittedMB or half the
 // free-block trigger: no new area loads, far plane moves in while areas in view wait.
 static int panelStatus(fc::PanelLine* o, int max) {
-    if (max < 6) return 0;
+    if (max < 4) return 0;
     o[0].name = L"Areas loaded"; o[0].color = fc::col::status;
     swprintf(o[0].value, 80, L"%d of %d", A.loaded, A.total);
     o[1].name = L"Areas waiting"; o[1].color = fc::col::status;
@@ -1641,18 +1657,15 @@ static int panelStatus(fc::PanelLine* o, int max) {
     else swprintf(o[2].value, 80, L"%u MB", cm);
     o[3].name = L"Memory state"; o[3].color = mc;
     wcscpy_s(o[3].value, g_memCritical ? L"full: new loads paused" : g_memLow ? L"freeing unused areas" : L"normal");
-    o[4].name = L"Frame time"; o[4].color = fc::col::status;
-    swprintf(o[4].value, 80, L"%.0f ms", fc::P.frameMs);
-    o[5].name = L"Game"; o[5].color = fc::col::status;
-    wcscpy_s(o[5].value, gamePaused() ? (g_pausedByUs ? L"paused (F6)" : L"paused (by the game)") : L"running");
-    return 6;
+    return 4;
 }
 static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.title = L"Free camera";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
     d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
-    d.statusTitle = L"Status"; d.statusMax = 6; d.status = panelStatus; d.refresh = countAreas;
+    d.view = viewInfo; d.paused = gamePaused; d.pauseKey = true;
+    d.statusMax = 4; d.status = panelStatus; d.refresh = countAreas;
 }
 
 static void __fastcall hookUpdate(void* cam, void* edx) {
@@ -1741,7 +1754,7 @@ static void __fastcall hookUpdate(void* cam, void* edx) {
             }
             g_anchor = {(rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2};
             flyFrame(cam, dt, rc, in);
-            fc::panelPoll(dt, in);
+            fc::panelPoll(in);
         }
         fc::panelUpdate(g_hwnd, g_flying != 0);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -1882,7 +1895,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 73 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 74 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         g_iniS = S;
         fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game

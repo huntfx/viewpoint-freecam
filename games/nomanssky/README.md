@@ -20,10 +20,11 @@ No **Pause** (F6) yet.
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Fly speed, Mouse sensitivity, Free rotation |
+| Camera | Fly speed, Mouse sensitivity, Roll, Free rotation |
 | Lens | Field of view |
+| Status (read-only) | Position, Heading / pitch |
 
-Grey field of view: the game's value, unchanged.
+Grey field of view: the game's value, unchanged. Roll and pitch are measured against the planet's up inside its atmosphere, against the game's own up axis in space.
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\NoMansSky.ini`:

@@ -17,6 +17,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 | Heading | Rows |
 |---|---|
 | Camera | Speed, Field of view, Roll, Free rotation, Mouse |
+| Status (read-only) | Position, Heading / pitch, Game (always paused: photo mode) |
 
 Grey row: the field of view photo mode started with, unchanged.
 

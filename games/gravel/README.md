@@ -19,6 +19,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 | Depth of field | On / off, Focal distance, Aperture |
 | Picture | Exposure, Contrast, Saturation, Temperature, Tint |
 | Effects | Bloom, Vignette, Chromatic aberration, Grain |
+| Status (read-only) | Position, Heading / pitch, Game |
 
 Grey rows: the game's look, unchanged. The panel is its own copy, not the shared panel.
 

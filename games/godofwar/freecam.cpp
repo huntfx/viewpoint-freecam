@@ -37,7 +37,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 16;
+static const int BUILD = 17;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -388,16 +388,12 @@ static void row_reset(int r) {
     }
 }
 static bool row_dim(int r) { return r == R_FOV && !C.fovSet; }
-static int status(fc::PanelLine* o, int max) {
-    if (max < 2) return 0;
-    o[0].name = L"Position";
-    swprintf(o[0].value, 80, L"%.1f  %.1f  %.1f", C.pos.x, C.pos.y, C.pos.z);
-    o[0].color = fc::col::status;
-    o[1].name = L"Frame";
-    swprintf(o[1].value, 80, L"%.1f ms", fc::P.frameMs);
-    o[1].color = fc::col::status;
-    return 2;
+static void view_info(fc::ViewInfo& v) {
+    v.x = C.pos.x; v.y = C.pos.y; v.z = C.pos.z;
+    v.heading = C.yaw * C.yawSign;
+    v.pitch = C.pitch;
 }
+static bool is_paused() { return true; }   // photo mode always pauses the game (no Pause key)
 static void panel_setup() {
     fc::PanelDef& d = fc::P.def;
     d.title = L"God of War free camera";
@@ -409,9 +405,8 @@ static void panel_setup() {
     d.reset = row_reset;
     d.resetView = reset_view;
     d.dim = row_dim;
-    d.statusTitle = L"Status";
-    d.statusMax = 2;
-    d.status = status;
+    d.view = view_info;
+    d.paused = is_paused;
 }
 
 // ---- the controller detour (game thread) ----
@@ -518,7 +513,7 @@ static void after_controller() {
     if (C.on && state != 0 && cam) {
         if (C.needInit) { init_from_rows(); C.needInit = false; }
         float dt = frame_dt();
-        if (focused) fc::panelPoll(dt, g_in);
+        if (focused) fc::panelPoll(g_in);
         move(dt, focused, g_in);
         write_view(cam);
     }
