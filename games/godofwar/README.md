@@ -2,6 +2,8 @@
 
 Keys and settings not listed here follow [the conventions](../../conventions.md).
 
+![The free camera high above Kratos and Atreus, with the settings panel open](image.jpg)
+
 ## Install
 - `xinput1_4.dll`, in the game's install folder, next to `GoW.exe`.
 - Made for the exe dated 2022-05-25.
