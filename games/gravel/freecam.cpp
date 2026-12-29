@@ -293,20 +293,14 @@ static void toggle_pause() {
 static struct {
     float speed = 5000;
     int streamTiles = 1, hideFades = 1, borderless = 1;
-    char f7[256] = "r.ViewDistanceScale 10", f8[256] = "r.ViewDistanceScale 1", f9[256] = "r.StaticMeshLODDistanceScale 0.1",
-         f10[256] = "r.StaticMeshLODDistanceScale 1", f11[256] = "", prt[256] = "HighResShot 1";
+    char prt[256] = "HighResShot 1";
 } RS;
 static fc::Setting kSettings[] = {
     {"Camera", "Speed", fc::ST_FLOAT, &RS.speed, 0, "Flying speed at the start, in cm per second (5000 = 50 m/s). The mouse wheel changes it."},
     {"Camera", "StreamTiles", fc::ST_INT, &RS.streamTiles, 0, "1 = while paused, load the track tiles (World Composition) around the free camera, so far-away parts\nget their full-detail version; camera off reloads the tiles around the car before unpausing."},
     {"Camera", "HideFades", fc::ST_INT, &RS.hideFades, 0, "1 = the game's camera fades (e.g. to black between pre-race shots) aren't drawn while the camera is on."},
     {"Display", "ForceBorderless", fc::ST_INT, &RS.borderless, 0, "1 = whenever the game switches to fullscreen (video options, loading, Alt+Enter), it gets borderless\nfullscreen instead (the settings panel needs it only with PanelInFrame=0). Read when the game asks."},
-    {"Commands", "F7", fc::ST_STR, RS.f7, sizeof RS.f7, "Console commands run by a key (F7-F11, PrintScreen), sent to the local player's controller. Several\ncommands on one key: separate with |. Read on every key press.\nr.ViewDistanceScale: how far away objects with their own cull distance are still drawn (1 = normal).\nr.StaticMeshLODDistanceScale: lower = models keep their detailed versions further away (1 = normal)."},
-    {"Commands", "F8", fc::ST_STR, RS.f8, sizeof RS.f8, nullptr},
-    {"Commands", "F9", fc::ST_STR, RS.f9, sizeof RS.f9, nullptr},
-    {"Commands", "F10", fc::ST_STR, RS.f10, sizeof RS.f10, nullptr},
-    {"Commands", "F11", fc::ST_STR, RS.f11, sizeof RS.f11, nullptr},
-    {"Commands", "PrintScreen", fc::ST_STR, RS.prt, sizeof RS.prt, "Screenshot without menus, saved under %LOCALAPPDATA%\\gravel\\Saved\\Screenshots\\ (HighResShot 2 = twice\nthe resolution). Works with the camera off too."},
+    {"Commands", "PrintScreen", fc::ST_STR, RS.prt, sizeof RS.prt, "Console command run by Print Screen: a screenshot without menus, saved under %LOCALAPPDATA%\\gravel\\Saved\\Screenshots\\ (HighResShot 2 = twice\nthe resolution). Works with the camera off too."},
 };
 static const int kSettingCount = sizeof kSettings / sizeof *kSettings;
 static const char* game_id() { return "Gravel"; }
@@ -315,41 +309,14 @@ static bool borderless_now() {   // read when the game asks to change the displa
     return RS.borderless != 0;
 }
 static void load_settings() { fc::loadSettings(game_id(), "Gravel", kSettings, kSettingCount); }
-static fc::Setting* command_for(const char* key) {
-    for (fc::Setting& s : kSettings) if (strcmp(s.section, "Commands") == 0 && _stricmp(s.key, key) == 0) return &s;
-    return nullptr;
-}
-// Keys the window hook takes from the game: Open, Pause and the command keys F7-F11 (PrintScreen: handled apart).
-static bool is_action_key(WPARAM wp) {
-    int vk = (int)wp;
-    if (vk == fc::K.open || vk == fc::K.pause) return true;
-    if (vk == VK_SNAPSHOT) return false;
-    char k[32];
-    fc::keyName(vk, k, sizeof k);
-    return command_for(k) != nullptr;
-}
 
-static void run_bound(const char* key) {
-    fc::Setting* cmd = command_for(key);
-    if (!cmd) return;
-    fc::readSettingNow(*cmd);     // re-read on every press, so the file can be edited while the game runs
-    char found[1024];
-    snprintf(found, sizeof found, "%s", (char*)cmd->ptr);
-    if (!found[0]) { logf("%s: nothing bound ([Commands] in %s.ini)", key, game_id()); return; }
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp);
-        if (!pc) return;
-        for (char* cmd = strtok(found, "|"); cmd; cmd = strtok(nullptr, "|")) {
-            while (*cmd == ' ') cmd++;
-            wchar_t w[1024];
-            MultiByteToWideChar(CP_UTF8, 0, cmd, -1, w, 1024);
-            logf("%s: %s", key, cmd);
-            run(vp, pc, w);
-        }
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx running %s commands", GetExceptionCode(), key);
-    }
+// Keys the window hook takes from the game (PrintScreen: handled apart).
+static bool is_action_key(WPARAM wp) { return (int)wp == fc::K.open || (int)wp == fc::K.pause; }
+
+static void screenshot() {
+    wchar_t w[256];
+    MultiByteToWideChar(CP_UTF8, 0, RS.prt, -1, w, 256);
+    if (w[0]) run_cmd(w);
 }
 
 // ---- free camera state ----
@@ -1723,19 +1690,15 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (msg == WM_KEYDOWN && !(lp & (1 << 30))) {
             if ((int)wp == fc::K.open) {
                 open_pressed("F5");
-            } else if ((int)wp == fc::K.pause) {
-                if (g_ok) toggle_pause();
-            } else {
-                char k[32];
-                fc::keyName((int)wp, k, sizeof k);
-                run_bound(k);
+            } else if (g_ok) {
+                toggle_pause();
             }
         }
-        return 0;  // the game does not see the camera's keys (Open, Pause, command keys)
+        return 0;  // the game does not see the camera's keys (Open, Pause)
     }
     // Print Screen: Windows normally sends only the key-up to apps, so act on that.
     if (wp == VK_SNAPSHOT && (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP)) {
-        if (msg == WM_KEYUP || msg == WM_SYSKEYUP) run_bound("PrintScreen");
+        if (msg == WM_KEYUP || msg == WM_SYSKEYUP) screenshot();
         return 0;
     }
     LRESULT res;
@@ -1782,7 +1745,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 33 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 34 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

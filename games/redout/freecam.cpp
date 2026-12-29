@@ -1,5 +1,4 @@
 // F5 free camera (with pause from its panel) for Redout 2 and Redout 1: stand-in xinput1_3.dll.
-// (The Ctrl+F5 debug camera described below has no key since build 13: it crashed Redout 1. Code kept.)
 //
 // Loaded as xinput1_3.dll next to the game's exe (install.ps1 puts it there; the game imports that Windows DLL,
 // and Windows looks in the exe's folder first). Every export jumps to the original (stubs from
@@ -11,10 +10,7 @@
 // It then subclasses the game window ("UnrealWindow"). Window messages are handled on the game
 // thread, so on F5 the window procedure can call engine code safely:
 //   PC = GEngine->GameViewport->GameInstance->LocalPlayers[0]->PlayerController
-//   ExecuteConsoleCommand(GameViewport, "EnableCheats", PC)     (creates the CheatManager; standalone allows it)
-//   ExecuteConsoleCommand(GameViewport, "ToggleDebugCamera", PC)   (Ctrl+F5 since 2026-12-21; F5 = free camera below)
-// The player controller is looked up on every press because the debug camera takes over the local
-// player: switching back has to be sent to the DebugCameraController.
+//   ExecuteConsoleCommand(GameViewport, "<command>", PC)   (Pause, HighResShot)
 // Offsets come from the exe's reflection tables (UPROPERTY offsets), identical in Redout 1 and 2:
 //   UEngine.GameViewport 0x780, UGameViewportClient.GameInstance 0x80, UGameInstance.LocalPlayers 0x38,
 //   UPlayer.PlayerController 0x30, ULocalPlayer.ViewportClient 0x70 (checked == GameViewport).
@@ -50,9 +46,6 @@ const int OFF_GAMEINSTANCE_LOCALPLAYERS = 0x38;
 const int OFF_PLAYER_PLAYERCONTROLLER = 0x30;
 const int OFF_LOCALPLAYER_VIEWPORTCLIENT = 0x70;
 const int OFF_VIEWPORT_WORLD = 0x78;
-const int OFF_WORLD_GAMESTATE = 0x120;
-const int OFF_GAMESTATE_PLAYERARRAY = 0x238;
-const int OFF_CONTROLLER_PLAYERSTATE = 0x228;  // most likely AController.PlayerState (reflection: 0x228)
 
 // ExecuteConsoleCommand's start; bytes 0x1b.. are `mov rcx, [rip+disp32]` loading GEngine.
 // Found in Redout 2 (0x1434DCBE0) and Redout 1 (0x142DF7190).
@@ -123,140 +116,12 @@ static void* local_controller(void** viewportOut, bool quiet = false) {
     return rd(lp, OFF_PLAYER_PLAYERCONTROLLER);
 }
 
-// GameState.PlayerArray of the viewport's world, or null.
-struct TArrayPtr { void** data; int num; int max; };
-static TArrayPtr* player_array() {
-    void* engine = *g_gengine;
-    if (!engine) return nullptr;
-    void* vp = rd(engine, OFF_ENGINE_GAMEVIEWPORT);
-    if (!vp) return nullptr;
-    void* world = rd(vp, OFF_VIEWPORT_WORLD);
-    if (!world) return nullptr;
-    void* gs = rd(world, OFF_WORLD_GAMESTATE);
-    if (!gs) return nullptr;
-    return (TArrayPtr*)((u8*)gs + OFF_GAMESTATE_PLAYERARRAY);
-}
-
-static void log_players(const char* tag) {
-    TArrayPtr* a = player_array();
-    if (!a) { logf("%s: no PlayerArray", tag); return; }
-    char buf[512];
-    int n = 0;
-    for (int i = 0; i < a->num && i < 16; i++) n += snprintf(buf + n, sizeof(buf) - n, " %p", a->data[i]);
-    buf[n] = 0;
-    logf("%s: PlayerArray num %d:%s", tag, a->num, buf);
-}
-
-// The engine's map change iterates PlayerArray without null checks (crash 2026-12-20 at exe+0x36d06e0,
-// writing PlayerState+0x22a). A null entry appeared after using the debug camera. Remove nulls.
-static void sweep_players() {
-    __try {
-        TArrayPtr* a = player_array();
-        if (!a || a->num <= 0 || a->num > 64) return;
-        int j = 0;
-        for (int i = 0; i < a->num; i++)
-            if (a->data[i]) a->data[j++] = a->data[i];
-        if (j != a->num) {
-            logf("removed %d null PlayerArray entries (num %d -> %d)", a->num - j, a->num, j);
-            a->num = j;
-            log_players("  after sweep");
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logf("exception 0x%08lx in sweep", GetExceptionCode());
-    }
-}
-
-// The active DebugCameraController and the HUD / PlayerState it spawned with (its PlayerState is
-// added to PlayerArray at spawn). While it's on, it borrows the original controller's HUD and
-// PlayerState, because game code expects Redout's own classes there.
-const int OFF_PC_MYHUD = 0x2B0;  // APlayerController.MyHUD (reflection)
-static void* g_dcc;
-static void* g_dccWorld;
-static void* g_dccOwnHud;
-static void* g_dccOwnState;
-static void* g_dccOrigPc;    // the game's controller the camera was switched on from
-static void* g_dccOrigPawn;  // its Pawn at that moment
+const int OFF_PC_MYHUD = 0x2B0;         // APlayerController.MyHUD (reflection)
 const int OFF_CONTROLLER_PAWN = 0x250;  // AController.Pawn (reflection)
-
-static void wr(void* obj, int off, void* v) { *(void**)((u8*)obj + off) = v; }
-
-static void remove_player(void* ps) {
-    TArrayPtr* a = player_array();
-    if (!a || !ps) return;
-    for (int i = 0; i < a->num; i++)
-        if (a->data[i] == ps) {
-            for (int k = i; k + 1 < a->num; k++) a->data[k] = a->data[k + 1];
-            a->num--;
-            logf("  removed the debug camera's PlayerState %p from PlayerArray", ps);
-            return;
-        }
-}
 
 static void run(void* vp, void* pc, const wchar_t* cmd) {
     FString s = {cmd, (int)wcslen(cmd) + 1, (int)wcslen(cmd) + 1};
     g_exec(vp, &s, pc);
-}
-
-static void toggle_camera() {
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp);
-        if (!pc) return;
-        logf("F5: controller %p (PlayerState %p)", pc, rd(pc, OFF_CONTROLLER_PLAYERSTATE));
-        log_players("  before");
-        run(vp, pc, L"EnableCheats");
-        run(vp, pc, L"ToggleDebugCamera");
-        void* vp2 = nullptr;
-        void* pc2 = local_controller(&vp2);
-        logf("  controller now %p (PlayerState %p)", pc2, pc2 ? rd(pc2, OFF_CONTROLLER_PLAYERSTATE) : nullptr);
-        void* world = rd(vp, OFF_VIEWPORT_WORLD);
-        if (world != g_dccWorld) g_dcc = nullptr;  // new level: the old DebugCameraController is gone
-        if (pc2 && pc2 != pc) {
-            if (pc == g_dcc) {
-                // switched off: give the debug camera its own HUD / PlayerState back
-                wr(pc, OFF_PC_MYHUD, g_dccOwnHud);
-                wr(pc, OFF_CONTROLLER_PLAYERSTATE, g_dccOwnState);
-                g_dccOrigPc = nullptr;
-                logf("  switched off; debug camera's own HUD %p / PlayerState %p restored", g_dccOwnHud, g_dccOwnState);
-            } else {
-                // switched on: lend it the game's HUD and PlayerState (game UI casts the current
-                // controller's MyHUD to its own HUD class: crash at exe+0xc5e628 on the pre-race screen)
-                g_dcc = pc2;
-                g_dccWorld = world;
-                g_dccOrigPc = pc;
-                g_dccOrigPawn = rd(pc, OFF_CONTROLLER_PAWN);
-                g_dccOwnHud = rd(pc2, OFF_PC_MYHUD);
-                g_dccOwnState = rd(pc2, OFF_CONTROLLER_PLAYERSTATE);
-                wr(pc2, OFF_PC_MYHUD, rd(pc, OFF_PC_MYHUD));
-                wr(pc2, OFF_CONTROLLER_PLAYERSTATE, rd(pc, OFF_CONTROLLER_PLAYERSTATE));
-                remove_player(g_dccOwnState);
-                logf("  switched on; debug camera now uses HUD %p / PlayerState %p (own %p / %p)",
-                     rd(pc2, OFF_PC_MYHUD), rd(pc2, OFF_CONTROLLER_PLAYERSTATE), g_dccOwnHud, g_dccOwnState);
-            }
-        }
-        log_players("  after");
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logf("exception 0x%08lx while running commands", GetExceptionCode());
-    }
-}
-
-// Pressing Start on the pre-race screen with the camera on left the view stuck there (2026-12-20):
-// the race starts on the game's own controller while the debug camera still owns the player.
-// Guess: the race start gives that controller a new Pawn (the ship). If it does, switch the camera off.
-static void watch_race_start() {
-    if (!g_dccOrigPc) return;
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp);
-        if (!pc || rd(vp, OFF_VIEWPORT_WORLD) != g_dccWorld || pc != g_dcc) { g_dccOrigPc = nullptr; return; }
-        void* pawn = rd(g_dccOrigPc, OFF_CONTROLLER_PAWN);
-        if (pawn == g_dccOrigPawn) return;
-        logf("game controller's Pawn changed %p -> %p while the camera was on: switching it off", g_dccOrigPawn, pawn);
-        toggle_camera();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logf("exception 0x%08lx in race-start check", GetExceptionCode());
-        g_dccOrigPc = nullptr;
-    }
 }
 
 // Pause key / panel row: the engine's Pause exec on the local controller (AGameModeBase allows pausing in standalone).
@@ -277,17 +142,11 @@ static void toggle_pause() {
 // shared (fc::K, common/viewpoint-freecam/fc_settings.h). Read when the game starts and each time the camera goes on.
 static struct {
     float speed = 3000;
-    char f7[256] = "r.ForceLOD 0", f8[256] = "r.ForceLOD -1", f9[256] = "r.HLOD 0", f10[256] = "r.HLOD 1", f11[256] = "",
-         prt[256] = "HighResShot 1";
+    char prt[256] = "HighResShot 1";
 } RS;
 static fc::Setting kSettings[] = {
     {"Camera", "Speed", fc::ST_FLOAT, &RS.speed, 0, "Flying speed at the start, in cm per second (3000 = 30 m/s). The mouse wheel changes it."},
-    {"Commands", "F7", fc::ST_STR, RS.f7, sizeof RS.f7, "Console commands run by a key (F7-F11, PrintScreen), sent to the local player's controller. Several\ncommands on one key: separate with |. Read on every key press. Cheat commands need EnableCheats first,\ne.g. F11=EnableCheats|StreamLevelIn NeoTokyo_City_Port"},
-    {"Commands", "F8", fc::ST_STR, RS.f8, sizeof RS.f8, nullptr},
-    {"Commands", "F9", fc::ST_STR, RS.f9, sizeof RS.f9, nullptr},
-    {"Commands", "F10", fc::ST_STR, RS.f10, sizeof RS.f10, nullptr},
-    {"Commands", "F11", fc::ST_STR, RS.f11, sizeof RS.f11, nullptr},
-    {"Commands", "PrintScreen", fc::ST_STR, RS.prt, sizeof RS.prt, "Screenshot, saved under %LOCALAPPDATA%\\Redout2 (Redout 1: \\redout)\\Saved\\Screenshots\\\n(HighResShot 2 = twice the resolution). Works with the camera off too."},
+    {"Commands", "PrintScreen", fc::ST_STR, RS.prt, sizeof RS.prt, "Console command run by Print Screen: a screenshot, saved under %LOCALAPPDATA%\\Redout2 (Redout 1: \\redout)\\Saved\\Screenshots\\\n(HighResShot 2 = twice the resolution). Works with the camera off too."},
 };
 static const int kSettingCount = sizeof kSettings / sizeof *kSettings;
 static const char* game_id() {   // Redout 2 and Redout 1 keep separate settings files and logs
@@ -301,40 +160,21 @@ static const char* game_id() {   // Redout 2 and Redout 1 keep separate settings
     return id;
 }
 static void load_settings() { fc::loadSettings(game_id(), strcmp(game_id(), "Redout2") == 0 ? "Redout 2" : "Redout", kSettings, kSettingCount); }
-static fc::Setting* command_for(const char* key) {
-    for (fc::Setting& s : kSettings) if (strcmp(s.section, "Commands") == 0 && _stricmp(s.key, key) == 0) return &s;
-    return nullptr;
-}
-// Keys the window hook takes from the game: Open, Pause and the command keys F7-F11 (PrintScreen: handled apart).
-static bool is_action_key(WPARAM wp) {
-    int vk = (int)wp;
-    if (vk == fc::K.open || vk == fc::K.pause) return true;
-    if (vk == VK_SNAPSHOT) return false;
-    char k[32];
-    fc::keyName(vk, k, sizeof k);
-    return command_for(k) != nullptr;
-}
 
-static void run_bound(const char* key) {
-    fc::Setting* cmd = command_for(key);
-    if (!cmd) return;
-    fc::readSettingNow(*cmd);     // re-read on every press, so the file can be edited while the game runs
-    char found[1024];
-    snprintf(found, sizeof found, "%s", (char*)cmd->ptr);
-    if (!found[0]) { logf("%s: nothing bound ([Commands] in %s.ini)", key, game_id()); return; }
+// Keys the window hook takes from the game (PrintScreen: handled apart).
+static bool is_action_key(WPARAM wp) { return (int)wp == fc::K.open || (int)wp == fc::K.pause; }
+
+static void screenshot() {
     __try {
         void* vp = nullptr;
         void* pc = local_controller(&vp);
-        if (!pc) return;
-        for (char* cmd = strtok(found, "|"); cmd; cmd = strtok(nullptr, "|")) {
-            while (*cmd == ' ') cmd++;
-            wchar_t w[1024];
-            MultiByteToWideChar(CP_UTF8, 0, cmd, -1, w, 1024);
-            logf("%s: %s", key, cmd);
-            run(vp, pc, w);
-        }
+        wchar_t w[256];
+        MultiByteToWideChar(CP_UTF8, 0, RS.prt, -1, w, 256);
+        if (!pc || !w[0]) return;
+        logf("PrintScreen: %s", RS.prt);
+        run(vp, pc, w);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logf("exception 0x%08lx running %s commands", GetExceptionCode(), key);
+        logf("exception 0x%08lx while taking a screenshot", GetExceptionCode());
     }
 }
 
@@ -342,10 +182,8 @@ static void run_bound(const char* key) {
 static HWND g_hwnd;
 static WNDPROC g_orig;
 
-const UINT_PTR TIMER_ID = 0x46726565;  // 'Free'
-
 // ---- free camera (F5, since 2026-12-21) ----
-// The game's own controller stays in charge (the debug camera's controller swap caused both crashes
+// The game's own controller stays in charge (the engine's own debug camera swaps it, which crashed the game,
 // and doesn't move in menus). Instead:
 //   1. the camera manager's view target is set to the game's controller itself (not a CameraActor,
 //      whose camera component would win over everything else), via APlayerController::SetViewTargetWithBlend
@@ -1597,7 +1435,6 @@ static void freecam_on(bool afterLevelChange = false) {
         memset(P.set, 0, sizeof P.set);
         C.speed = RS.speed;
     }
-    if (g_dccOrigPc) { logf("F5: the debug camera (Ctrl+F5) is on; switch it off first"); return; }
     if (!g_nameFixed || !g_slotSetViewTarget) { logf("F5: free camera unavailable (code not found)"); return; }
     __try {
         void* vp = nullptr;
@@ -1959,20 +1796,16 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
 }
 
 static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_TIMER && wp == TIMER_ID) { sweep_players(); watch_race_start(); return 0; }
     if ((msg == WM_KEYDOWN || msg == WM_KEYUP) && is_action_key(wp)) {
         if (msg == WM_KEYDOWN && !(lp & (1 << 30))) {
-            // Ctrl+F5 debug camera removed (build 13): it crashed Redout 1 right after switching on (2026-12-22)
-            // and the F5 free camera does the job. Ctrl+F5 now acts as F5 (toggle_camera() stays, unused).
             if ((int)wp == fc::K.open) open_pressed("F5");
-            else if ((int)wp == fc::K.pause) toggle_pause();
-            else { char k[32]; fc::keyName((int)wp, k, sizeof k); run_bound(k); }
+            else toggle_pause();
         }
-        return 0;  // the game does not see the camera's keys (Open, Pause, command keys)
+        return 0;  // the game does not see the camera's keys (Open, Pause)
     }
     // Print Screen: Windows normally sends only the key-up (the key-down goes to the system), so act on that.
     if (wp == VK_SNAPSHOT && (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP)) {
-        if (msg == WM_KEYUP || msg == WM_SYSKEYUP) run_bound("PrintScreen");
+        if (msg == WM_KEYUP || msg == WM_SYSKEYUP) screenshot();
         return 0;
     }
     LRESULT res;
@@ -2006,7 +1839,6 @@ static DWORD WINAPI worker(void*) {
                 g_hwnd = h;
                 g_gameThread = GetWindowThreadProcessId(h, nullptr);
                 fc::pad::unreal::start(h, 17);   // OnControllerAnalog's place (both games)
-                SetTimer(h, TIMER_ID, USER_TIMER_MINIMUM, nullptr);  // sweep on the game thread
                 logf("hooked game window %p; keys from %ls\\settings.ini / %s.ini", h, fc::g_settingsDir, game_id());
             }
         }
@@ -2020,7 +1852,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 44 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 45 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

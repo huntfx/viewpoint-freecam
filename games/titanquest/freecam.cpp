@@ -27,7 +27,6 @@
 // ---------------------------------------------------------------- shared code (common/viewpoint-freecam: log, ini, keys, panel)
 #include "freecam_common.h"
 using fc::logf;
-using fc::down;
 
 // ---------------------------------------------------------------- settings (freecam.ini next to the DLL)
 static struct {
@@ -43,9 +42,7 @@ static struct {
     int lowMemUnloadFrames = 300;// memory guard: areas out of view unload after this many frames (game: ~1000)
     int unloadFrames = 600;      // while flying: areas out of view unload after this many frames (0 = game's ~1000)
     int drawPortals = 1;         // while flying: draw the view through doors / cave entrances (portals); 0 = off
-    int portalKey = VK_F7;       // while flying: toggles DrawPortals
     float caveLight = 0.1f;      // while flying in a cave: minimum ambient light (0..1 per colour; 0 = game's)
-    int caveLightKey = VK_F9;    // while flying: toggles CaveLight
     int maxQueuedLoads = 8;      // while flying: at most this many areas waiting in the game's background loader (0 = no limit)
     int loadCostMB = 100;        // memory guard: memory one area load is assumed to add; loads in flight are limited to the
                                  // room left below StopCommittedMB / the free-block trigger divided by this (0 = no limit)
@@ -62,8 +59,7 @@ static struct {
     float strayDistance = 300;   // HideStrayAreas: caves drawn farther than this from the view's origin count as stray
     int doorFade = 0;            // while flying: let the game blend a door's view over the screen near it (the oval)
     int hideCaves = 0;           // while the camera is outside, caves aren't drawn or loaded
-    int shadowsWhileFlying = 1;  // 0 = shadows off while flying (the Shadows key toggles either way)
-    int shadowKey = VK_F11;      // F6 until build 66; F6 is the shared Pause key since build 67
+    int shadowsWhileFlying = 1;  // 0 = shadows off while flying
     int enterCaves = 1;          // camera moves through portals into caves (0 = stays in the overworld)
     char hideRegions[256] = "";  // while flying, areas whose file path starts with one of these
                                                       // folders aren't drawn (';'-separated, case ignored; empty = none)
@@ -72,9 +68,6 @@ static struct {
 // Panel / Pause, PanelOnStart, PauseOnOpen, WheelSpeedStep, InvertY: fc::K). Defaults are the values above; see common/viewpoint-freecam/fc_settings.h.
 #define SET(sec, key, type, field, help) {sec, key, type, &S.field, 0, help}
 static fc::Setting kSettings[] = {
-    SET("Keys", "Shadows", fc::ST_KEY, shadowKey, "Shadows on / off while flying."),
-    SET("Keys", "Portals", fc::ST_KEY, portalKey, "View through doors and cave entrances on / off while flying (DrawPortals)."),
-    SET("Keys", "CaveLight", fc::ST_KEY, caveLightKey, "Minimum cave light on / off while flying ([View] CaveLight)."),
     SET("Camera", "Speed", fc::ST_FLOAT, speed, "Flying speed at the start, in game units (about metres) per second. The mouse wheel changes it."),
     SET("Camera", "FastMultiplier", fc::ST_FLOAT, fast, "Hold Shift to fly this many times faster."),
     SET("Camera", "FieldOfView", fc::ST_FLOAT, fov, "Field of view in degrees while flying. 0 = the game's own. Z / X zoom in / out."),
@@ -83,7 +76,7 @@ static fc::Setting kSettings[] = {
     SET("View", "NearPlane", fc::ST_FLOAT, nearPlane, "Things closer than this are cut off. 0 = the game's own (1)."),
     SET("View", "FarPlane", fc::ST_FLOAT, farPlane, "How far the view reaches. Areas flash invisible past about 12000. Under the memory guard it moves in\nwhile areas in view wait to load, and grows back afterwards. 0 = free-fly's 750."),
     SET("View", "ShadowDistance", fc::ST_FLOAT, shadowDistance, "The sun's shadow map covers the view only this far (the game fits it to the whole view, so with a\nlong far plane shadows go faint). 0 = whole view, like the game."),
-    SET("View", "ShadowsWhileFlying", fc::ST_INT, shadowsWhileFlying, "1 = shadows drawn while flying, 0 = off (the Shadows key switches them)."),
+    SET("View", "ShadowsWhileFlying", fc::ST_INT, shadowsWhileFlying, "1 = shadows drawn while flying, 0 = off."),
     SET("View", "CaveLight", fc::ST_FLOAT, caveLight, "In a cave: minimum ambient light, 0..1 per colour (caves are lit mostly by the hero's own light, so\nfar from the hero they are black). 0 = the game's own."),
     SET("Loading", "BackgroundLoad", fc::ST_INT, backgroundLoad, "1 = areas coming into view load in the background (they pop in a moment later) instead of freezing\nthe game until they are loaded. 0 = the game's own behaviour."),
     SET("Loading", "MaxQueuedLoads", fc::ST_INT, maxQueuedLoads, "Areas load nearest first; at most this many wait in the game's background loader. 0 = no limit."),
@@ -699,13 +692,13 @@ static bool __fastcall hookShadow11(void* self, void* edx, void* canvas, void* c
 static bool __fastcall hookShadow9(void* self, void* edx, void* canvas, void* cam, void* fr, int alg, void* surf, void* m) {
     return shadowCall(g_trShadow9, self, edx, canvas, cam, fr, alg, surf, m);
 }
-static volatile LONG g_shadowsOff;      // current F6 state while flying
+static volatile LONG g_shadowsOff;      // ShadowsWhileFlying=0, while flying
 // Renderer bytes (setters
 // GraphicsDeferredRendererX::Enable*, 0x167AB0..0x167B10, 0x1625E0/F0): +0x960 shadows, +0x961 lighting,
 // +0x962 wireframe, +0x963 rendering, +0x964 fog, +0x965 show lights, +0x967 see-through, +0x968 bloom,
 // +0x969 depth-map binding. GraphicsEngine: +0xCF fog (EnableFog 0x155EB0), +0x150 SSAO (ToggleSSAO 0x156010).
 static volatile LONG g_renderCalls;
-static volatile LONG g_caveLightOn;     // CaveLight in effect (F9 toggles)
+static volatile LONG g_caveLightOn;     // CaveLight in effect (the panel row toggles it)
 // Hooked: the full Render (Engine.dll 0x166130, 7 stack args), called by Render(Canvas&,bool,bool) and directly by the
 // portal renderer (0x17FC9B), which draws the main view as several passes with a renderer object of its own each.
 static void* __fastcall hookRender(void* self, void* edx, DWORD a1, DWORD a2, DWORD a3, DWORD a4, DWORD a5, DWORD a6,
@@ -1614,28 +1607,7 @@ static void __fastcall hookUpdate(void* cam, void* edx) {
             leaveFly(cam); InterlockedExchange(&g_flying, 0);
             logf("free camera off (Exit key)");
         }
-        static bool shadowKeyWasDown;
-        bool sk = focused && g_flying && down(S.shadowKey);
-        if (sk && !shadowKeyWasDown) {
-            g_shadowsOff = !g_shadowsOff;
-            logf("shadows while flying: %s (Shadows key)", g_shadowsOff ? "off" : "on");
-        }
-        shadowKeyWasDown = sk;
         if (in.pause && g_flying) setPause(!gamePaused(), "Pause key");
-        static bool portalKeyWasDown;
-        bool pk = focused && g_flying && down(S.portalKey);
-        if (pk && !portalKeyWasDown) {
-            g_portalsOff = !g_portalsOff;
-            logf("view through doors / portals while flying: %s (F7)", g_portalsOff ? "off" : "on");
-        }
-        portalKeyWasDown = pk;
-        static bool caveKeyWasDown;
-        bool ck = focused && g_flying && down(S.caveLightKey);
-        if (ck && !caveKeyWasDown) {
-            g_caveLightOn = !g_caveLightOn;
-            logf("minimum cave light while flying: %s (F9)", g_caveLightOn ? "on" : "off");
-        }
-        caveKeyWasDown = ck;
         if (g_flying && !GetFreeFly(cam, 0)) {   // something else (level change, menu) switched it off
             InterlockedExchange(&g_flying, 0);
             // left paused: the game switches free-fly off on a level load (which unpauses by itself) or for a menu
@@ -1792,7 +1764,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 87 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 88 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         applySettings();
         fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game

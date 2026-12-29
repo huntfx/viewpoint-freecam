@@ -9,7 +9,6 @@ One DLL for both games. Keys and settings not listed here follow [the convention
 | Key | Does |
 |---|---|
 | Mouse | with `MouseLook=always`, a right click pauses mouse look |
-| F7–F11 | console commands from `[Commands]`: F7 / F8 `r.ForceLOD` 0 / -1, F9 / F10 `r.HLOD` 0 / 1, F11 empty |
 | Print Screen | `HighResShot 1` (`[Commands] PrintScreen`) |
 
 ## Panel rows
@@ -28,5 +27,5 @@ Rows that can't be changed at times: Kinetic lines, Kinetic intensity, Motion bl
 This game's own settings are described in `Redout2.ini` or `Redout.ini`, in `%APPDATA%\viewpoint-freecam\`.
 
 ## Limits
-- Scenery away from the track is low-detail by design; the default F7–F10 detail commands make no visible difference.
+- Scenery away from the track is low-detail by design.
 - Redout has no photo mode, so its panel lacks the effects only photo mode provides.

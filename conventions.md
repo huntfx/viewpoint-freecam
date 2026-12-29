@@ -25,7 +25,6 @@ Keys in **bold** can be changed under `[Keys]` in `%APPDATA%\viewpoint-freecam\s
 | R | Reset roll and zoom, while the panel is hidden |
 | Tab (**Panel**) | Show / hide the settings panel |
 | Not set (**Pause**) | Pause / unpause the game, if the camera can, for example `Pause=F6`. The panel's Game row does the same |
-| F7–F11 | Extras in some games |
 | Print Screen | Screenshot, if the game's engine has a command for it |
 
 While the panel is shown:
@@ -87,7 +86,6 @@ Follow the section above and these rules when adding a game. If the game can't f
 - Zoom changes the field of view by 30° a second (`fc::zoom`). Roll is `RollSpeed` (45° a second).
 - `MouseSensitivity` is in degrees per mouse count, 0.1 in every game. `MouseLook` is `always`, or `hold` for only while the right button is held.
 - Panel steps come from `fc::panelSteps`, and held keys repeat. Alt works in the panel in every game, even where it doesn't slow the flying.
-- F7–F11 are free for a game's own extras.
 - Always hide the HUD while the camera is on, and bring it back when it goes off. There's no key or setting for it.
 
 `FreeRotation=1` turns about the camera's own axes (`fc_frame.h`). `0` turns about the world's up and stops just short of straight up / down. Every camera supports it except Titan Quest, which can't roll. In No Man's Sky the default is 1, and "world up" is the planet's: it only applies inside the atmosphere, and space is always free.

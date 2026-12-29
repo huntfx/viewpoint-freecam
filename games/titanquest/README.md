@@ -11,12 +11,7 @@ Drives the game's own free-fly camera. Keys and settings not listed here follow 
 | Shift, held | flies ×5 faster (`FastMultiplier`; also the controller's Fast); no slow key for flying (Alt shows item labels in the game), only the controller's Slow; Alt's small steps in the panel work |
 | R (panel hidden) | resets the zoom |
 | Q / E | not used: the game's camera has no roll |
-| **Shadows** = F11 | shadows on / off while flying |
-| **Portals** = F7 | view through doors and cave entrances on / off |
-| **CaveLight** = F9 | minimum cave light on / off |
 | Print Screen | not used: the game's own screenshot key works |
-
-The bold keys are in `[Keys]` of `TitanQuest.ini`.
 
 ## Panel rows
 | Heading | Rows |
