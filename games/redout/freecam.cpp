@@ -1121,7 +1121,7 @@ static void start_looking() {
     C.looking = true;
 }
 
-// ---- hiding the UMG widgets (menus, race HUD; build 14) ----
+// ---- hiding the UMG widgets (menus, Redout 2's race HUD; build 14) ----
 // Every UMG widget on screen lives under one Slate widget, the viewport's SGameLayerManager: AddToViewport goes
 // into its overlay (UGameViewportClient.ViewportOverlayWidget), AddToPlayerScreen into its per-player canvas. It
 // is the child of the SViewport that draws the 3D scene, so hiding it hides all widgets and leaves the scene.
@@ -1254,6 +1254,91 @@ static void widgets_show(void*) {
     }
 }
 
+// ---- hiding Redout 1's race HUD (build 50) ----
+// Speed, health and so on aren't on-screen widgets there. The ship has a component that draws them into an atlas
+// and blends that over the picture with a post-process material (/Game/Materials/00_PostProcess/HUD/Post_HUD_*);
+// the opponent markers (Post_Pursuit_*) are a second component of the same kind. Each owns a post-process component
+// whose first blendable's weight shows / hides it (0x141163ED0 and 0x141163E20 set it). The components' updates set
+// that weight again every frame, so it can't just be written: both have a flag, set by the game when it takes them
+// down, that makes their update and weight functions return at once. F5 sets that flag and weight 0. F5 off clears
+// it; the next update then sets the right weight.
+// Redout 2's ship HUD is part of its on-screen widgets (T4GameHUDWidget.ShipHUDWidget), hidden above.
+// Classes are recognised by their vtable in Redout 1's exe; in another build of it nothing is touched.
+struct ShipHudPart {
+    const char* name;
+    int offPawn;    // component pointer in the ship (reflection: RaceHUD, OpponentsIndicatorComponent)
+    u64 vtable;     // exe offset
+    int offOff;     // the "taken down" flag
+    int offBuilt;   // its widgets and materials exist
+    int offPP;      // its UPostProcessComponent
+    void* comp;     // hidden by us (null = none)
+    float weight;   // what it had
+} g_shipHud[] = {
+    {"race HUD", 0x7F0, 0x3E252D0, 0x12C, 0x164, 0x130},
+    {"opponent markers", 0x7F8, 0x3E25708, 0x158, 0x0C9, 0x160},
+};
+const int OFF_PPC_SETTINGS = 0x200;       // UPostProcessComponent.Settings
+const u64 RACING_HUD_VTABLE = 0x3E31350;  // ARacingHUD
+const int OFF_RACINGHUD_WEIGHT = 0x338;   // the race HUD weight the game wants now (0 after the race)
+
+static float* ship_hud_weight(ShipHudPart& h, void* comp) {
+    void* pp = rd(comp, h.offPP);
+    if (!looks_alive(pp)) return nullptr;
+    BlendArray* a = (BlendArray*)((u8*)pp + OFF_PPC_SETTINGS + OFF_PP_BLENDABLES);
+    return a->data && a->num > 0 ? &a->data[0].w : nullptr;
+}
+
+static void ship_hud_show(void* pc) {
+    for (ShipHudPart& h : g_shipHud) {
+        void* comp = h.comp;
+        h.comp = nullptr;
+        if (!comp) continue;
+        __try {
+            if (vt_of(comp) != h.vtable || !looks_alive(comp)) continue;
+            // The race ended meanwhile: the game's request to hide them was ignored, so they stay hidden.
+            void* hud = pc ? rd(pc, OFF_PC_MYHUD) : nullptr;
+            bool over = vt_of(hud) == RACING_HUD_VTABLE && *(float*)((u8*)hud + OFF_RACINGHUD_WEIGHT) <= 0;
+            float* w = ship_hud_weight(h, comp);
+            if (w) *w = over ? 0 : h.weight;
+            *((u8*)comp + h.offOff) = 0;
+            logf("%s shown (weight %.2f)", h.name, w ? *w : -1.0f);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            logf("exception 0x%08lx showing the %s", GetExceptionCode(), h.name);
+        }
+    }
+}
+
+// Every frame while the camera is on: the ship can appear, or be replaced, later.
+static void ship_hud_hide(void* pc) {
+    if (g_r2) return;
+    __try {
+        void* pawn = rd(pc, OFF_CONTROLLER_PAWN);
+        if (!pawn) return;
+        for (ShipHudPart& h : g_shipHud) {
+            u8* comp = (u8*)rd(pawn, h.offPawn);
+            if (comp == h.comp) continue;
+            if (vt_of(comp) != h.vtable || !looks_alive(comp)) continue;   // not a ship
+            if (!comp[h.offBuilt] || comp[h.offOff]) continue;             // not built yet, or already taken down
+            float* w = ship_hud_weight(h, comp);
+            if (!w) continue;
+            if (h.comp && vt_of(h.comp) == h.vtable && looks_alive(h.comp)) *((u8*)h.comp + h.offOff) = 0;  // old ship
+            h.weight = *w;
+            comp[h.offOff] = 1;
+            *w = 0;
+            h.comp = comp;
+            logf("%s hidden (component %p, weight was %.2f)", h.name, comp, h.weight);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        static bool logged;
+        if (!logged) logf("exception 0x%08lx hiding the race HUD", GetExceptionCode());
+        logged = true;
+    }
+}
+
+static void ship_hud_forget() {   // its level is gone
+    for (ShipHudPart& h : g_shipHud) h.comp = nullptr;
+}
+
 static void freecam_off(const char* why) {
     if (!C.on) return;
     C.on = false;
@@ -1263,6 +1348,8 @@ static void freecam_off(const char* why) {
         void* vp = nullptr;
         void* pc = local_controller(&vp, true);
         widgets_show(vp);
+        if (vp && rd(vp, OFF_VIEWPORT_WORLD) == C.world) ship_hud_show(pc);
+        else ship_hud_forget();
         if (pc && pc == C.pc && rd(vp, OFF_VIEWPORT_WORLD) == C.world && rd(pc, OFF_PC_CAMERAMANAGER) == C.pcm) {
             *(u64*)((u8*)C.pcm + OFF_PCM_CAMERASTYLE) = C.restoreStyle;
             *(float*)((u8*)C.pcm + OFF_PCM_LOCKEDFOV) = C.gameLockedFov;
@@ -1353,6 +1440,7 @@ static void freecam_on(bool afterLevelChange = false) {
             C.hiddenHud = hud;
         }
         widgets_hide(vp);
+        ship_hud_hide(pc);
         QueryPerformanceCounter(&C.last);
         set_view_target(pc, pc);
         apply_fixed_style(pcm);
@@ -1473,6 +1561,7 @@ static void freecam_frame() {
         }
         apply_fixed_style(pcm);
         if (C.hiddenHud && rd(pc, OFF_PC_MYHUD) == C.hiddenHud) ((u8*)C.hiddenHud)[OFF_HUD_FLAGS] &= ~HUD_SHOW_BIT;
+        ship_hud_hide(pc);
 
         LARGE_INTEGER now, freq;
         QueryPerformanceCounter(&now);
@@ -1703,7 +1792,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 49 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 50 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
