@@ -5,7 +5,7 @@ Test build. Flies the free camera the developers left in the game. Keys and sett
 ## Install
 - Creative Assembly's own engine, 32-bit, Direct3D 11.
 - `xinput1_3.dll`, in the game's install folder, next to `AI.exe`.
-- Made for the Epic Games Store version (exe of December 2020). With another exe the camera stays off and the log says so; the game runs as normal.
+- **Only tested with the Epic Games Store version** (exe of December 2020). With another version, such as Steam's, the camera looks for the same code in that exe when the game starts. If all of it is there, the camera works from that, untested; if not, it stays off, the log says what is missing, and the game runs as normal.
 
 ## Keys
 | Key | Does |

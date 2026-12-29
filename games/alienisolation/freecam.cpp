@@ -3,7 +3,8 @@
 // Loaded as xinput1_3.dll next to AI.exe (install.ps1 puts it there; the game imports that Windows DLL, and Windows
 // looks in the exe's folder first). Every export jumps to the original (stubs from proxies/xinput1_3_x86/, fc_proxy.h).
 //
-// How it works (addresses for the AI.exe with PE timestamp 0x5FD25676; code bytes are checked before use):
+// How it works (offsets are those in the Epic Games Store version's AI.exe, PE timestamp 0x5FD25676; in
+// another version the same code is searched for at start, see find_code):
 //  - The developers' own free camera is still in the game: the camera manager creates it (manager +0x1F0) and draws from
 //    it instead of the player's camera while the manager's byte +0x221 is set. Its own movement code only runs if the
 //    camera's byte +0x14D is set too; we leave that at 0 and write position and rotation ourselves.
@@ -62,92 +63,38 @@ typedef unsigned int u32;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 9;
+static const int BUILD = 10;
 
-// ---- addresses (offsets from the exe's base) ----
-const u32 IMAGE_SIZE = 0x1F9F000;
-const u32 F_HANDOFF = 0x41CC0, CALL_HANDOFF = 0x3C4FBE, F_PAUSE = 0x385380, F_RESUME = 0x385450, F_UPDATE = 0x44E50;
-const u32 G_GAME = 0x130D1A8,       // pointer: the game's systems; +0x58 = camera manager
-          G_PAUSE = 0x130DE6C,      // pointer: +0 reasons to pause asked for, +4 the ones in effect
-          G_HWND = 0x12614B8,       // the game's window
-          G_ZONE_ON = 0x13682F4,    // u8: drawing locked to one zone
-          G_ZONE = 0x13682F0;       // int: that zone
-const u32 F_ROOMS = 0x64DBE0, CALL_ROOMS = 0x50254A,             // lists the rooms to draw; the renderer's call to it
-          F_VIEWPOINT = 0x64DA90,                                // keeps a room (and what is linked to it) loaded for 20 frames
-          GATE_ZONES = 0x39416D, GATE_RAYS = 0x39409C, GATE_VIEW = 0x35D828,   // pause checks: room manager, rays, the view's ray
-          G_ROOMS = 0x17F87D0,      // pointer: room manager; +0x34 = its viewpoints
-          G_VIEWS = 0x1376BB0;      // pointer: the renderer's views; +0x8C = the main one, its room at +0x330
-const u32 G_MODELS = 0x15E3E38, G_TEXTURES = 0x15E5EC0,           // the two streamers (objects): +0x4C requests waiting, +0x60 heap
-          V_HEAP_FREE = 0x20;       // heap's vtable: free bytes; heap +0x0C / +0x10 blocks taken / given back, +0xB0 blocks at most
-const u32 SIZE_MODELS = 0x5491F7, SIZE_TEXTURES = 0x549357,       // where the streamers read their heap's size from the settings
-          BLOCKS_MODELS = 0x549230, BLOCKS_TEXTURES = 0x54939B;   // push: blocks at most
-const u32 GATE_PHYSICS = 0x385D87,  // pause check of the task that empties the physics command queue
-          G_QUEUE_IN = 0x1323F54, G_QUEUE_OUT = 0x1323F58, G_QUEUE_SIZE = 0x125DF60;   // u32: commands put in / taken out so far, room for
-const u32 HUD_CHECK = 0x433528, HUD_DRAW = 0x43352E, HUD_SKIP = 0x433585;   // a movie's "is it hidden", and where it goes from there
-const u32 JOBS_FULL = 0x5430A8, JOBS_NEXT = 0x5430B4, JOBS_STOP = 0x54317B,   // the 128 jobs check; job made; no more jobs
-          F_RUN_JOBS = 0x53B900, F_EMPTY = 0x50D3D0, F_TAKE = 0x50D3E0,        // run the jobs and wait; empty a queue; run its next entry
-          G_JOBS = 0x15DBA10, G_JOBS_AFTER = 0x15DC620,                        // the jobs, and what is done with each one's result after
-          G_RESULTS = 0x15CA1C0,                                               // the results, 0x200 bytes a job
-          HIDDEN_GET = 0x542E57;                                               // mov eax, [ebx + 310h]: the view's "behind walls" check
-const u32 PLACE_A = 0x504586, PLACE_A_WRITE = 0x504591, PLACE_A_SKIP = 0x50468E,   // "has the object moved" in the two functions that
-          PLACE_B = 0x504725, PLACE_B_WRITE = 0x504730, PLACE_B_SKIP = 0x50480F,   // set up an object's draw; write its position; don't
-          CALL_BUFFER = 0x53E0EF, F_BUFFER = 0x577250,             // the call that makes an object's position buffer; the function
-          LIGHT_A = 0x55F391, LIGHT_B = 0x5677ED,                  // "has its baked lighting changed", two kinds of object
-          F_CHANGED = 0x5022E0,                                    // what they ask (object, mark)
-          F_RECORD = 0x53C170, F_WRITE = 0x574110,                 // an object's record; write values into the bound buffer
-          G_GROUPS = 0x15DA1C0,                                    // the objects' groups; +0x54 their buffer numbers
-          G_DEVICE = 0x17EF77C, DEV_BUFFERS_LEFT = 0x1B5234;       // pointer: the renderer's device; u16 there: buffers still free
-const u32 G_PICTURE = 0x15E0B20;    // the renderer's picture settings (an object, not a pointer)
+// ---- places in the game's code and data (offsets from the exe's base) ----
+// Functions F_, calls CALL_, pause checks GATE_ and so on are in the code, G_ in the data: values in places.h.
+//  F_ROOMS lists the rooms to draw (CALL_ROOMS: the renderer's call to it), F_VIEWPOINT keeps a room and what is linked to
+//      it loaded for 20 frames, GATE_ZONES / _RAYS / _VIEW: pause checks of the room manager, the rays, the view's ray
+//  SIZE_ / BLOCKS_ where the streamers read their heap's size from the settings; push: blocks at most
+//  GATE_PHYSICS pause check of the task that empties the physics command queue
+//  HUD_CHECK a movie's "is it hidden", HUD_DRAW / HUD_SKIP where it goes from there
+//  JOBS_FULL the 128 jobs check, JOBS_NEXT job made, JOBS_STOP no more jobs; F_RUN_JOBS run them and wait, F_EMPTY empty a
+//      queue, F_TAKE run its next entry; HIDDEN_GET mov eax, [ebx + 310h]: the view's "behind walls" check
+//  PLACE_A / _B "has the object moved" in the two functions that set up an object's draw; _WRITE its position; _SKIP don't
+//  CALL_BUFFER the call that makes an object's position buffer, F_BUFFER the function; LIGHT_A / _B "has its baked lighting
+//      changed", two kinds of object; F_CHANGED what they ask (object, mark); F_RECORD an object's record; F_WRITE write
+//      values into the bound buffer
+//  G_GAME pointer: the game's systems, +0x58 camera manager      G_PAUSE pointer: +0 reasons to pause asked for, +4 in effect
+//  G_HWND the game's window                                      G_ZONE_ON u8: drawing locked to one zone, G_ZONE int: that one
+//  G_ROOMS pointer: room manager, +0x34 its viewpoints           G_VIEWS pointer: the views, +0x8C the main one, its room +0x330
+//  G_MODELS, G_TEXTURES the two streamers (objects): +0x4C requests waiting, +0x60 heap
+//  G_QUEUE_IN / _OUT / _SIZE u32: physics commands put in / taken out so far, room for
+//  G_JOBS, G_JOBS_AFTER the jobs, and what is done with each one's result after; G_RESULTS the results, 0x200 bytes a job
+//  G_GROUPS the objects' groups, +0x54 their buffer numbers      G_DEVICE pointer: the renderer's device
+//  G_PICTURE the renderer's picture settings (an object, not a pointer)
+#include "places.h"
+const u32 V_HEAP_FREE = 0x20;            // heap's vtable: free bytes; heap +0x0C / +0x10 blocks taken / given back, +0xB0 blocks at most
+const u32 DEV_BUFFERS_LEFT = 0x1B5234;   // u16 in the device: buffers still free
 const u32 PIC_BLUR = 0x1B2D, PIC_DOF = 0x1B2E;                    // u8: motion blur / depth of field are drawn
 const u32 PIC_BLUR_AMOUNT = 0x1988, PIC_DOF_AMOUNT = 0x1A34;      // float: how strong the level has them now
 const u32 M_ACTIVE = 0x1D8, M_FREE = 0x1F0, M_ROOM = 0x21C, M_USE_FREE = 0x221;   // camera manager; +0x21C the player's room
 const u32 CAM_ROT = 0x2C, CAM_POS = 0x3C, CAM_FOV = 0x48, CAM_NEAR = 0x4C, CAM_FAR = 0x50, CAM_OWNER = 0x148, CAM_MOVES = 0x14D, CAM_NO_ROOM = 0x150;
 const u32 PAUSE_MENU = 0x401, PAUSE_ANY = 0x179FF;                // what the menu uses; what stops the game's clock
 
-// Bytes checked at start; none of them are addresses, which Windows changes when it loads the exe elsewhere.
-struct Sig { const char* name; u32 rva; int n; u8 bytes[16]; };
-static const Sig kSigs[] = {
-    {"view hand-off call", CALL_HANDOFF - 3, 10, {0x8B, 0x4A, 0x58, 0xE8, 0xFD, 0xCC, 0xC7, 0xFF, 0x8B, 0x0D}},
-    {"view hand-off", F_HANDOFF, 16, {0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF0, 0x81, 0xEC, 0x74, 0x01, 0x00, 0x00, 0x53, 0x56, 0x8B, 0xF1}},
-    {"camera update", F_UPDATE, 16, {0x83, 0xEC, 0x10, 0x56, 0x8B, 0xF1, 0x80, 0xBE, 0x26, 0x02, 0x00, 0x00, 0x00, 0x0F, 0x85, 0x05}},
-    {"pause", F_PAUSE, 16, {0x8B, 0x11, 0x8B, 0x44, 0x24, 0x04, 0x56, 0x8B, 0xF2, 0x23, 0xF0, 0x3B, 0xF0, 0xC6, 0x41, 0x0F}},
-    {"resume", F_RESUME, 16, {0x8B, 0x11, 0x8B, 0x44, 0x24, 0x04, 0x85, 0xD0, 0x74, 0x1F, 0x56, 0x8B, 0xF0, 0xF7, 0xD6, 0x23}},
-    {"rooms to draw", F_ROOMS, 5, {0x55, 0x8B, 0xEC, 0x6A, 0xFF}},
-    {"rooms to draw, call", CALL_ROOMS - 2, 7, {0x6A, 0x01, 0xE8, 0x91, 0xB6, 0x14, 0x00}},
-    {"room viewpoint", F_VIEWPOINT, 5, {0x55, 0x8B, 0xEC, 0x6A, 0xFF}},
-    {"no-room flag", 0x506767, 6, {0x8A, 0x90, 0x6D, 0x03, 0x00, 0x00}},   // the view's bit from camera +0x150
-    {"picture switches", 0x55B8F3, 7, {0x80, 0xBB, 0x2D, 0x1B, 0x00, 0x00, 0x00}},
-    {"picture switches", 0x55B911, 7, {0x80, 0xBB, 0x2E, 0x1B, 0x00, 0x00, 0x00}},
-    {"pause check, rooms", GATE_ZONES, 8, {0xF7, 0x40, 0x04, 0xFF, 0x79, 0x01, 0x00, 0x74}},
-    {"pause check, rays", GATE_RAYS, 8, {0xF7, 0x41, 0x04, 0xFF, 0x79, 0x01, 0x00, 0x74}},
-    {"pause check, physics queue", GATE_PHYSICS, 8, {0xF7, 0x40, 0x04, 0xFF, 0x79, 0x01, 0x00, 0x75}},
-    {"heap, free bytes", 0x4BC790, 11, {0x53, 0x56, 0x8B, 0xF1, 0x57, 0x8D, 0x5E, 0x7C, 0x53, 0xFF, 0x15}},
-    {"heap size, models", SIZE_MODELS, 11, {0x8B, 0x78, 0x50, 0x68, 0xCC, 0x00, 0x00, 0x00, 0xC1, 0xE7, 0x14}},
-    {"heap size, textures", SIZE_TEXTURES, 12, {0x8B, 0x78, 0x50, 0x8B, 0x86, 0x90, 0x20, 0x00, 0x00, 0xC1, 0xE7, 0x14}},
-    {"heap blocks, models", BLOCKS_MODELS, 5, {0x68, 0x00, 0x10, 0x00, 0x00}},
-    {"heap blocks, textures", BLOCKS_TEXTURES, 5, {0x68, 0x00, 0x04, 0x00, 0x00}},
-    {"physics queue full", 0x3FD350, 5, {0x33, 0xC9, 0x89, 0x09, 0x3B}},
-    {"movie hidden check", HUD_CHECK, 12, {0x80, 0x7E, 0x0D, 0x00, 0x75, 0x57, 0x80, 0x7E, 0x50, 0x00, 0x74, 0x21}},
-    {"drawing jobs full", JOBS_FULL, 16, {0x81, 0xFA, 0x80, 0x00, 0x00, 0x00, 0x0F, 0x83, 0xC7, 0x00, 0x00, 0x00, 0x8D, 0x50, 0x01, 0x8B}},
-    {"drawing jobs, stop", JOBS_STOP, 5, {0x8B, 0x7C, 0x24, 0x3C, 0x47}},
-    {"drawing jobs, run", F_RUN_JOBS, 11, {0x8B, 0x44, 0x24, 0x04, 0x56, 0x6A, 0x01, 0x6A, 0xFF, 0x6A, 0x00}},
-    {"drawing jobs, empty", F_EMPTY, 10, {0xC7, 0x41, 0x08, 0x00, 0x00, 0x00, 0x00, 0x33, 0xC0, 0x83}},
-    {"drawing jobs, take", F_TAKE, 10, {0x8D, 0x51, 0x0C, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xF0, 0x0F}},
-    {"behind walls check", HIDDEN_GET, 6, {0x8B, 0x83, 0x10, 0x03, 0x00, 0x00}},
-    {"object position, draw", PLACE_A, 16, {0x83, 0xC4, 0x08, 0x84, 0xC0, 0x0F, 0x84, 0xFD, 0x00, 0x00, 0x00, 0x8B, 0x43, 0x30, 0x6A, 0x06}},
-    {"object position, draw 2", PLACE_B, 16, {0x83, 0xC4, 0x08, 0x84, 0xC0, 0x0F, 0x84, 0xDF, 0x00, 0x00, 0x00, 0x8B, 0x47, 0x30, 0x6A, 0x02}},
-    {"object position, buffer number", PLACE_A - 0x61, 6, {0x66, 0x83, 0x7C, 0x24, 0x0C, 0x00}},
-    {"object position, buffer number 2", PLACE_B - 0x61, 6, {0x66, 0x83, 0x7C, 0x24, 0x0C, 0x00}},
-    {"object position, new buffer", CALL_BUFFER, 8, {0xE8, 0x5C, 0x91, 0x03, 0x00, 0x83, 0xC4, 0x10}},
-    {"baked lighting changed", LIGHT_A - 4, 9, {0x6A, 0x08, 0x8B, 0xCE, 0xE8, 0x4A, 0x2F, 0xFA, 0xFF}},
-    {"baked lighting changed 2", LIGHT_B - 4, 9, {0x6A, 0x08, 0x8B, 0xCE, 0xE8, 0xEE, 0xAA, 0xF9, 0xFF}},
-    {"object changed", F_CHANGED, 14, {0x8B, 0x44, 0x24, 0x04, 0x8B, 0x49, 0x30, 0x50, 0x51, 0xE8, 0xF2, 0x9D, 0x03, 0x00}},
-    {"object record", F_RECORD, 15, {0x8B, 0x44, 0x24, 0x04, 0x8B, 0xC8, 0xC1, 0xE8, 0x0D, 0xC1, 0xE9, 0x04, 0x8D, 0x04, 0x80}},
-    {"buffer write", F_WRITE, 16, {0x55, 0x8B, 0xEC, 0x56, 0x8B, 0x75, 0x08, 0x57, 0x8B, 0x7D, 0x0C, 0x8B, 0x84, 0xBE, 0x90, 0x04}},
-    {"buffers left", F_BUFFER + 0x12, 12, {0x8B, 0x75, 0x0C, 0x33, 0xD2, 0x66, 0x39, 0x96, 0x34, 0x52, 0x1B, 0x00}},
-    {"pause check, view room", GATE_VIEW, 2, {0x8B, 0x0D}},
-    {"pause check, view room", GATE_VIEW + 6, 5, {0x85, 0x4A, 0x04, 0x0F, 0x85}},
-};
 static u8* g_base;
 template <class T> static T* at(u32 rva) { return (T*)(g_base + rva); }
 template <class T> static T& field(void* o, u32 offset) { return *(T*)((u8*)o + offset); }
@@ -1032,19 +979,86 @@ static void __fastcall view_hook(void* mgr, void*) {
 }
 
 // ---- setup ----
-static bool check_sigs() {
+// Finds the patterns of places.h in the exe and sets the places from them. In the Epic Games Store version, which they were
+// made from, they are where places.h says; the other stores' exes are the same code built again, so it is elsewhere in them.
+// Nothing is changed unless every pattern is there exactly once.
+struct Match { std::vector<u8> bytes, same; u32 key, keyAt, at; int found; };
+static bool matches(const Match& m, const u8* p) {
+    for (size_t i = 0; i < m.bytes.size(); i++) if (m.same[i] && p[i] != m.bytes[i]) return false;
+    return true;
+}
+static u32 key_slot(u32 k) { return k * 0x9E3779B1u >> 20; }
+static bool find_code() {
+    const int N = sizeof kPatterns / sizeof *kPatterns;
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(g_base + ((IMAGE_DOS_HEADER*)g_base)->e_lfanew);
-    logf("exe at %p, timestamp %08lx, image size 0x%lx", g_base, nt->FileHeader.TimeDateStamp, nt->OptionalHeader.SizeOfImage);
-    if (nt->OptionalHeader.SizeOfImage != IMAGE_SIZE) { logf("image size isn't 0x%x", IMAGE_SIZE); return false; }
-    bool ok = true;
-    for (const Sig& s : kSigs) {
-        const u8* b = g_base + s.rva;
-        if (memcmp(b, s.bytes, s.n) == 0) continue;
-        logf("%s (exe+0x%x) not as expected: %02x %02x %02x %02x %02x %02x %02x %02x", s.name, s.rva, b[0], b[1], b[2], b[3],
-             b[4], b[5], b[6], b[7]);
-        ok = false;
+    u32 size = nt->OptionalHeader.SizeOfImage;
+    const IMAGE_SECTION_HEADER& text = *IMAGE_FIRST_SECTION(nt);
+    u32 from = text.VirtualAddress, to = from + text.Misc.VirtualSize;
+    logf("exe at %p, timestamp %08lx, image size 0x%x, code 0x%x to 0x%x", g_base, nt->FileHeader.TimeDateStamp, size, from, to);
+    std::vector<Match> ms(N);
+    size_t longest = 0;
+    bool known = true;
+    for (int i = 0; i < N; i++) {
+        Match& m = ms[i];
+        auto digit = [](char c) { return (u8)(c <= '9' ? c - '0' : c - 'A' + 10); };
+        for (const char* c = kPatterns[i].bytes; *c; c += 2) {
+            m.same.push_back(*c != '?');
+            m.bytes.push_back(*c == '?' ? 0 : (u8)(digit(c[0]) << 4 | digit(c[1])));
+        }
+        longest = max(longest, m.bytes.size());
+        m.at = kPatterns[i].epic;
+        m.found = 0;
+        known = known && m.at + m.bytes.size() <= to && matches(m, g_base + m.at);
     }
-    return ok;
+    if (!known) {
+        // One pass over the code, comparing four bytes in a row of each pattern first.
+        DWORD start = GetTickCount();
+        std::vector<short> first(4096, -1), next(N, -1);
+        for (int i = 0; i < N; i++) {
+            Match& m = ms[i];
+            int best = -1;
+            for (u32 k = 0; k + 4 <= m.bytes.size(); k++) {   // the four with the most different, least common bytes
+                if (!(m.same[k] && m.same[k + 1] && m.same[k + 2] && m.same[k + 3])) continue;
+                int score = 0;
+                for (int b = 0; b < 4; b++) score += m.bytes[k + b] && m.bytes[k + b] != 0xFF && m.bytes[k + b] != 0x8B && m.bytes[k + b] != 0xCC;
+                if (score > best) { best = score; m.keyAt = k; memcpy(&m.key, &m.bytes[k], 4); }
+            }
+            next[i] = first[key_slot(m.key)];
+            first[key_slot(m.key)] = (short)i;
+        }
+        for (u32 r = from; r + longest + 4 <= to; r++) {
+            u32 k = *(u32*)(g_base + r);
+            for (int i = first[key_slot(k)]; i >= 0; i = next[i]) {
+                Match& m = ms[i];
+                if (k != m.key || r < from + m.keyAt || !matches(m, g_base + r - m.keyAt)) continue;
+                m.at = r - m.keyAt;
+                m.found++;
+            }
+        }
+        int bad = 0;
+        for (int i = 0; i < N; i++) if (ms[i].found != 1) {
+            logf("%s: found %d times", kPatterns[i].name, ms[i].found);
+            bad++;
+        }
+        logf("not the Epic Games Store version: %d of %d pieces of code found in %lu ms", N - bad, N, GetTickCount() - start);
+        if (bad) return false;
+    }
+    std::vector<u32> places;
+    for (const Ref& r : kRefs) {
+        u32 at = ms[r.pattern].at + r.offset, v = at;
+        if (r.kind == DISTANCE || r.kind == GIVEN) v = at + 4 + *(u32*)(g_base + at);
+        if (r.kind == ADDRESS) v = *(u32*)(g_base + at) - (u32)g_base;
+        if (r.kind == GIVEN) {   // mov eax, the address / ret
+            if (v < from || v + 6 > to || g_base[v] != 0xB8 || g_base[v + 5] != 0xC3) { logf("place %d not as expected", (int)places.size()); return false; }
+            v = *(u32*)(g_base + v + 1) - (u32)g_base;
+        }
+        bool data = r.kind == ADDRESS || r.kind == GIVEN;
+        if (data ? v < to || v >= size - 4 : v < from || v >= to) { logf("place %d not as expected (0x%x)", (int)places.size(), v); return false; }
+        places.push_back(v);
+    }
+    for (size_t i = 0; i < places.size(); i++) *kRefs[i].place = places[i];
+    if (!known) logf("the camera was only tested with the Epic Games Store version: it may not work right with this one");
+    return true;
 }
 
 static bool patch(u32 rva, const void* bytes, int n) {
@@ -1138,7 +1152,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
     g_base = (u8*)GetModuleHandleW(nullptr);
     // Hooked here, before the game's code runs, so no thread can be inside the bytes being replaced.
-    if (!check_sigs() || !install_hook()) { logf("camera not available: this isn't the AI.exe it was made for"); return TRUE; }
+    if (!find_code() || !install_hook()) { logf("camera not available: this AI.exe is too different from the one it was made for"); return TRUE; }
     fc::pad::hookImports();
     CloseHandle(CreateThread(nullptr, 0, worker, nullptr, 0, nullptr));
     return TRUE;
