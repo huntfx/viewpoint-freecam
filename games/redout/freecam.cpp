@@ -24,6 +24,7 @@
 #include "proxies/xinput1_3/stub_names.h"
 #include "freecam_common.h"   // common/viewpoint-freecam: log, settings files
 #include "fc_pad_unreal.h"
+#include "fc_rawmouse.h"
 using fc::logf;
 
 typedef unsigned char u8;
@@ -257,7 +258,7 @@ static struct {
     float gameLockedFov;  // the game's LockedFOV (0 = none), given back at switch-off
     float speed, mouse;
     LARGE_INTEGER last;
-    bool looking, ownRawInput;
+    bool looking;
     bool lookAlways, lookPaused;  // CamMouseLook=always (default): mouse look without a button; right click pauses it
     bool rearm;                   // level changed while on: switch on again once the new level's controller is stable
     void* rearmPc;
@@ -1104,26 +1105,12 @@ static void panel_init() {
 static void stop_looking() {
     if (!C.looking) return;
     C.looking = false;
-    if (C.ownRawInput) {
-        RAWINPUTDEVICE rid = {1, 2, RIDEV_REMOVE, nullptr};
-        RegisterRawInputDevices(&rid, 1, sizeof rid);
-        C.ownRawInput = false;
-    }
+    fc::rawMouseRelease();
 }
 
 static void start_looking() {
     if (C.looking) return;
-    // Mouse deltas come from raw input (WM_INPUT). Use the game's registration if it has one, else add ours.
-    RAWINPUTDEVICE regs[16];
-    UINT count = 16;
-    bool have = false;
-    int got = (int)GetRegisteredRawInputDevices(regs, &count, sizeof(RAWINPUTDEVICE));
-    for (int i = 0; i < got; i++)
-        if (regs[i].usUsagePage == 1 && regs[i].usUsage == 2) have = true;
-    if (!have) {
-        RAWINPUTDEVICE rid = {1, 2, 0, g_hwnd};
-        C.ownRawInput = RegisterRawInputDevices(&rid, 1, sizeof rid) != 0;
-    }
+    fc::rawMouseKeep(g_hwnd);
     GetCursorPos(&C.anchor);
     C.dx = C.dy = 0;
     C.looking = true;
@@ -1501,6 +1488,7 @@ static void freecam_frame() {
             if (wantLook && !C.looking) start_looking();
             if (!wantLook && C.looking) stop_looking();
             if (C.looking) {
+                fc::rawMouseKeep(g_hwnd);  // the engine may have removed it since the last frame (Alt+Tab)
                 fc::Look mouse = fc::mouseLook((float)C.dx, (float)C.dy);
                 lookR += mouse.right;
                 lookU += mouse.up;
@@ -1710,7 +1698,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 46 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 47 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

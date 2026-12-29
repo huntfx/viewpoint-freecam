@@ -146,6 +146,11 @@ Controllers, used through `fc_controls.h`. Reads XInput controllers, or a DualSh
 - `fc::replacePointer`: replaces a pointer.
 - `fc::Where`: writes an address as `name.dll+0x1234` for the log.
 
+### `fc_rawmouse.h`
+Raw mouse input in a game whose engine also uses it (Unreal). Included separately, by the cameras that need it.
+- `fc::rawMouseKeep(window)`: call every frame while the mouse looks around. Registers it if the engine has removed its own.
+- `fc::rawMouseRelease()`: removes only our own registration. Call it when the mouse stops looking around, also when the game loses focus.
+
 ### `fc_frame.h`
 The maths for `FreeRotation`.
 - `fc::Frame`: view direction, screen right and screen up, turned about its own axes with `look`.

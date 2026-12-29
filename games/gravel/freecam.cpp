@@ -27,6 +27,7 @@
 #include "proxies/xinput1_3/stub_names.h"
 #include "freecam_common.h"   // common/viewpoint-freecam: log, settings files
 #include "fc_pad_unreal.h"
+#include "fc_rawmouse.h"
 using fc::logf;
 
 typedef unsigned char u8;
@@ -926,42 +927,15 @@ static void write_view(void* pcm) {
     }
 }
 
-// Raw mouse input (WM_INPUT) is registered per process. The engine registers it while it captures the mouse and
-// removes it when it lets go (FWindowsApplication::SetHighPrecisionMouseMode): in Gravel's menus / pause that is
-// only while the left button is held, so build 3's camera turned only with the button down (2026-12-22). The DLL
-// registers its own whenever none is there, marked with RIDEV_DEVNOTIFY (the engine's has no flags), and removes
-// only that one again.
-const DWORD OWN_RAWINPUT_MARK = RIDEV_DEVNOTIFY;
-
-static int mouse_raw_input() {  // -1 none, 0 the engine's, 1 the DLL's
-    RAWINPUTDEVICE regs[16];
-    UINT count = 16;
-    int got = (int)GetRegisteredRawInputDevices(regs, &count, sizeof(RAWINPUTDEVICE));
-    for (int i = 0; i < got; i++)
-        if (regs[i].usUsagePage == 1 && regs[i].usUsage == 2) return (regs[i].dwFlags & OWN_RAWINPUT_MARK) ? 1 : 0;
-    return -1;
-}
-
-static void ensure_raw_input() {
-    if (mouse_raw_input() >= 0) return;
-    RAWINPUTDEVICE rid = {1, 2, OWN_RAWINPUT_MARK, g_hwnd};
-    bool ok = RegisterRawInputDevices(&rid, 1, sizeof rid) != 0;
-    static int logged;
-    if (logged++ < 3) logf("raw mouse input not registered by the game: own registration %s", ok ? "added" : "failed");
-}
-
 static void stop_looking() {
     if (!C.looking) return;
     C.looking = false;
-    if (mouse_raw_input() == 1) {
-        RAWINPUTDEVICE rid = {1, 2, RIDEV_REMOVE, nullptr};
-        RegisterRawInputDevices(&rid, 1, sizeof rid);
-    }
+    fc::rawMouseRelease();
 }
 
 static void start_looking() {
     if (C.looking) return;
-    ensure_raw_input();
+    fc::rawMouseKeep(g_hwnd);
     GetCursorPos(&C.anchor);
     C.dx = C.dy = 0;
     C.looking = true;
@@ -1353,7 +1327,7 @@ static void freecam_frame() {
             if (wantLook && !C.looking) start_looking();
             if (!wantLook && C.looking) stop_looking();
             if (C.looking) {
-                ensure_raw_input();  // the engine may have removed it since the last frame
+                fc::rawMouseKeep(g_hwnd);  // the engine may have removed it since the last frame
                 fc::Look mouse = fc::mouseLook((float)C.dx, (float)C.dy);
                 lookR += mouse.right;
                 lookU += mouse.up;
@@ -1614,7 +1588,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 35 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 36 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
