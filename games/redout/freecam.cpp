@@ -607,7 +607,8 @@ struct Row {
     int off;            // field offset in FPostProcessSettings
     int bitByte; u8 bitMask;
     float lo, hi, step;  // step: added per press (multiplied for `mul`); Shift = 5 steps
-    float def;           // engine default (shown when the field isn't overridden)
+    float def;           // shown when the field isn't overridden. Picture rows: the engine's own default, from the
+                         // FPostProcessSettings constructor (Redout 1 0x143033E90, Redout 2 0x143718BA0; same values)
     const wchar_t* fmt;
     bool mul;
 };
@@ -623,11 +624,12 @@ static constexpr Row ROWS[] = {
     // build 7: autofocus = focal distance follows the camera's distance to the ship (not in photo mode)
     {L"Depth of field", L"Focus on ship", K_AF, 0, 0, 0, 0, 1, 1, 0, nullptr},
     {L"Depth of field", L"Focal distance", K_PP, 0x484, 0x16, 0x08, 1, 10000000, 1.1f, 500, L"%.0f", true},
-    {L"Depth of field", L"Aperture", K_APERTURE, 0x308, 0x16, 0x10, 0.5f, 64, 1, 2.8f, L"f/%.3g"},
+    {L"Depth of field", L"Aperture", K_APERTURE, 0x308, 0x16, 0x10, 0.5f, 64, 1, 4, L"f/%.3g"},
     // build 9: sensor width (mm). Same field of view + bigger sensor = longer lens = shallower depth of field.
     // Default 24.576 (engine) while the panel's depth of field is on; 36 = full frame, 70 = IMAX-like.
     {L"Depth of field", L"Sensor width", K_SENSOR, 0x480, 0x16, 0x80, 0.1f, 100000, 1.1f, 24.576f, L"%.1f mm", true},
-    {L"Picture", L"Exposure", K_PP, 0x314, 0x0A, 0x80, -15, 15, 0.1f, 0, L"%+.2f"},
+    // Exposure: 1, from r.DefaultFeature.AutoExposure.Bias (neither game's config changes it).
+    {L"Picture", L"Exposure", K_PP, 0x314, 0x0A, 0x80, -15, 15, 0.1f, 1, L"%+.2f"},
     {L"Picture", L"Brightness", K_VEC, 0x60, 0x00, 0x40, 0, 20, 0.05f, 1, L"%.2f"},
     {L"Picture", L"Contrast", K_VEC, 0x40, 0x00, 0x10, 0, 20, 0.05f, 1, L"%.2f"},
     {L"Picture", L"Highlights", K_PP, 0x170, 0x03, 0x01, -10, 10, 0.05f, 0.5f, L"%.2f"},
@@ -1701,7 +1703,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 48 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 49 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
