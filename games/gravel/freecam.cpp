@@ -294,14 +294,12 @@ static void toggle_pause() {
 static struct {
     float speed = 5000;
     int streamTiles = 1, hideFades = 1, borderless = 1;
-    char prt[256] = "HighResShot 1";
 } RS;
 static fc::Setting kSettings[] = {
     {"Camera", "Speed", fc::ST_FLOAT, &RS.speed, 0, "Flying speed at the start, in cm per second (5000 = 50 m/s). The mouse wheel changes it."},
     {"Camera", "StreamTiles", fc::ST_INT, &RS.streamTiles, 0, "1 = while paused, load the track tiles (World Composition) around the free camera, so far-away parts\nget their full-detail version; camera off reloads the tiles around the car before unpausing."},
     {"Camera", "HideFades", fc::ST_INT, &RS.hideFades, 0, "1 = the game's camera fades (e.g. to black between pre-race shots) aren't drawn while the camera is on."},
     {"Display", "ForceBorderless", fc::ST_INT, &RS.borderless, 0, "1 = whenever the game switches to fullscreen (video options, loading, Alt+Enter), it gets borderless\nfullscreen instead (the settings panel needs it only with PanelInFrame=0). Read when the game asks."},
-    {"Commands", "PrintScreen", fc::ST_STR, RS.prt, sizeof RS.prt, "Console command run by Print Screen: a screenshot without menus, saved under %LOCALAPPDATA%\\gravel\\Saved\\Screenshots\\ (HighResShot 2 = twice\nthe resolution). Works with the camera off too."},
 };
 static const int kSettingCount = sizeof kSettings / sizeof *kSettings;
 static const char* game_id() { return "Gravel"; }
@@ -311,14 +309,8 @@ static bool borderless_now() {   // read when the game asks to change the displa
 }
 static void load_settings() { fc::loadSettings(game_id(), "Gravel", kSettings, kSettingCount); }
 
-// Keys the window hook takes from the game (PrintScreen: handled apart).
+// Keys the window hook takes from the game.
 static bool is_action_key(WPARAM wp) { return (int)wp == fc::K.open || (int)wp == fc::K.pause; }
-
-static void screenshot() {
-    wchar_t w[256];
-    MultiByteToWideChar(CP_UTF8, 0, RS.prt, -1, w, 256);
-    if (w[0]) run_cmd(w);
-}
 
 // ---- free camera state ----
 static HWND g_hwnd;
@@ -1543,11 +1535,6 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;  // the game does not see the camera's keys (Open, Pause)
     }
-    // Print Screen: Windows normally sends only the key-up to apps, so act on that.
-    if (wp == VK_SNAPSHOT && (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP)) {
-        if (msg == WM_KEYUP || msg == WM_SYSKEYUP) screenshot();
-        return 0;
-    }
     LRESULT res;
     if (freecam_input(h, msg, wp, lp, &res)) return res;
     return CallWindowProcW(g_orig, h, msg, wp, lp);
@@ -1593,7 +1580,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 37 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 38 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

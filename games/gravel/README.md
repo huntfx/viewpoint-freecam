@@ -5,11 +5,6 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 ## Install
 - `xinput1_3.dll`, in `gravel\Binaries\Win64\`, next to `gravel-Win64-Shipping.exe`.
 
-## Keys
-| Key | Does |
-|---|---|
-| Print Screen | `HighResShot 1` (`[Commands] PrintScreen`) |
-
 ## Panel rows
 | Heading | Rows |
 |---|---|
