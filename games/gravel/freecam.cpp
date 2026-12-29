@@ -810,11 +810,17 @@ static void panel_paint(HDC mem, int w, int h) {
     SelectObject(mem, P.bold);
     SetTextColor(mem, RGB(255, 255, 255));
     t = {pad, y, rc.right - pad, y + lh};
-    DrawTextW(mem, L"Free camera", -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    wchar_t title[64];
+    fc::panelTitle(title, L"Gravel");
+    DrawTextW(mem, title, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     SelectObject(mem, P.font);
-    SetTextColor(mem, RGB(150, 150, 160));   // the previous camera's look is kept unless KeepLook=0 (as in Redout)
-    if (!C.keepPP) DrawTextW(mem, L"game's settings ignored (ini)", -1, &t, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
     y += lh;
+    if (!C.keepPP) {   // KeepLook=0: the previous camera's look was dropped
+        SetTextColor(mem, RGB(150, 150, 160));
+        t = {pad, y, rc.right - pad, y + lh};
+        DrawTextW(mem, L"game's settings ignored (ini)", -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        y += lh;
+    }
     const wchar_t* cat = nullptr;
     for (int i = 0; i < NROWS; i++) {
         if (!cat || wcscmp(cat, ROWS[i].cat) != 0) {
@@ -886,7 +892,7 @@ static int panel_height() {
     const wchar_t* cat = nullptr;
     for (int i = 0; i < NROWS; i++)
         if (!cat || wcscmp(cat, ROWS[i].cat) != 0) { cat = ROWS[i].cat; cats++; }
-    return P.fontH + lh * (1 + NROWS + cats + 1 + fc::STATUS_COMMON + fc::HELP_LINES) + (cats + 1) * lh / 4 + lh / 3;
+    return P.fontH + lh * (1 + (C.keepPP ? 0 : 1) + NROWS + cats + 1 + fc::STATUS_COMMON + fc::HELP_LINES) + (cats + 1) * lh / 4 + lh / 3;
 }
 
 // Shows / hides / moves the panel to the game window's top-left; called on the game thread (fc_overlay.h: drawn into
@@ -1755,7 +1761,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 25 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 26 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

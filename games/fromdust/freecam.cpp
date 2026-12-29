@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 28
+#define BUILD 29
 
 #include <d3d9.h>
 
@@ -767,7 +767,7 @@ static bool isPaused() { return g_paused; }
 static void togglePause() { setPause(!g_paused, "panel"); }
 static void panelInit() {
     fc::PanelDef& d = fc::P.def;
-    d.title = L"Free camera";
+    d.game = L"From Dust";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
     d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
     d.view = viewInfo; d.paused = isPaused; d.pauseRow = R_PAUSE;

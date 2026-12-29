@@ -56,6 +56,7 @@ Works in every camera. The buttons (bold) are in `[Pad]` of `settings.ini` (or t
 ## Panel
 - A camera that supports `FreeRotation` has a "Free rotation" row (On / Off) to switch it while flying; R hands it back to the file's value. Switching keeps the view where it is (only within 1° of straight up / down does level mode go back to the last view it could follow). Switching back to level mode turns a view that is rolled past 90° (as after going over the top) upright (roll 0, same view direction; `fc::uprightRoll`), so level mode never stays upside down.
 - It's drawn into the game's own picture, so it shows in exclusive fullscreen too (Direct3D 11 and Vulkan games; opaque in Vulkan, where it's copied in rather than blended). Where that isn't possible (other renderers, or `PanelInFrame=0`), it's a window on top of the game's and shows only in windowed or borderless mode.
+- The title is "Viewpoint Freecam - <Game>" (`fc::panelTitle`), with the game that is running where one DLL serves several.
 - Rows sit under headings (Camera, Lens / view, Depth of field, Picture, Effects, ...).
 - A grey row shows the game's own value, left unchanged. Changing it takes it over; R hands it back.
 - A read-only **Status** block below the rows, the same in every camera (`fc::commonStatus`), in this order:

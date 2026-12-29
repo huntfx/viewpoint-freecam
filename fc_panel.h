@@ -64,8 +64,13 @@ inline void helpText(wchar_t out[HELP_LINES][96], bool canPause) {
     else swprintf(out[2], 96, L"%S / %S camera off", exit, open);
 }
 
+// The panel's first line, the same in every camera.
+inline void panelTitle(wchar_t (&out)[64], const wchar_t* game) {
+    swprintf(out, 64, L"Viewpoint Freecam - %s", game);
+}
+
 struct PanelDef {
-    const wchar_t* title = L"Free camera";
+    const wchar_t* game = L"";                           // the game's name, for the title (panelTitle)
     int rows = 0;
     const wchar_t* const* rowName = nullptr;
     const wchar_t* const* rowCat = nullptr;
@@ -137,7 +142,9 @@ inline void panelPaint(HDC mem, int w, int h) {
         if (val) DrawTextW(mem, val, -1, &t, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
         y += lh;
     };
-    heading(d.title, col::title);
+    wchar_t title[64];
+    panelTitle(title, d.game);
+    heading(title, col::title);
     const wchar_t* cat = nullptr;
     for (int i = 0; i < d.rows; i++) {
         if (!panelRowShown(i)) continue;
