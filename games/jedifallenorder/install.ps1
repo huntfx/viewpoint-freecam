@@ -1,4 +1,4 @@
-# Install / remove viewpoint-freecam for STAR WARS Jedi: Fallen Order: copies dist\jedifallenorder\xinput1_3.dll (made by build.bat) next to the game's exe.
+# Install / remove viewpoint-freecam for Star Wars Jedi: Fallen Order: copies dist\jedifallenorder\xinput1_3.dll (made by build.bat) next to the game's exe.
 #   powershell -File install.ps1 on|off|status "<game's install folder>"
 #   e.g. install.ps1 on "C:\Program Files (x86)\Steam\steamapps\common\Jedi Fallen Order"
 # Nothing of the game's is renamed or replaced; "off" deletes our DLL. Settings: %APPDATA%\viewpoint-freecam\ (created on

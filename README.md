@@ -14,15 +14,15 @@ Each game's page covers where to install it, anything that works differently the
 
 | Game | DLL | Download |
 |---|---|---|
-| [Titan Quest Anniversary Edition](games/titanquest/README.md) | `dinput8.dll` (32-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=titanquest-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Titan+Quest+Anniversary+Edition%22) |
-| [Redout 2 / Redout](games/redout/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=redout-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Redout+2+%2F+Redout%22) |
-| [Gravel](games/gravel/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=gravel-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Gravel%22) |
-| [STAR WARS Jedi: Fallen Order](games/jedifallenorder/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=jedifallenorder-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22STAR+WARS+Jedi%3A+Fallen+Order%22) |
-| [God of War (2018)](games/godofwar/README.md) | `xinput1_4.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=godofwar-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22God+of+War%22) |
-| [From Dust](games/fromdust/README.md) | `dinput8.dll` (32-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=fromdust-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22From+Dust%22) |
-| [No Man's Sky](games/nomanssky/README.md) | `xinput9_1_0.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=nomanssky-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22No+Man%27s+Sky%22) |
-| [Dying Light](games/dyinglight/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=dyinglight-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Dying+Light%22) |
-| [Alien: Isolation](games/alienisolation/README.md) | `xinput1_3.dll` (32-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=alienisolation-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Alien%3A+Isolation%22) |
+| [Titan Quest Anniversary Edition](games/titanquest/README.md) | `dinput8.dll` (32-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=TitanQuest-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Titan+Quest%22) |
+| [Redout / Redout 2](games/redout/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=Redout-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Redout+%2F+Redout+2%22) |
+| [Gravel](games/gravel/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=Gravel-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Gravel%22) |
+| [Star Wars Jedi: Fallen Order](games/jedifallenorder/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=JediFallenOrder-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Star+Wars+Jedi%3A+Fallen+Order%22) |
+| [God of War (2018)](games/godofwar/README.md) | `xinput1_4.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=GodOfWar-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22God+of+War%22) |
+| [From Dust](games/fromdust/README.md) | `dinput8.dll` (32-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=FromDust-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22From+Dust%22) |
+| [No Man's Sky](games/nomanssky/README.md) | `xinput9_1_0.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=NoMansSky-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22No+Man%27s+Sky%22) |
+| [Dying Light](games/dyinglight/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=DyingLight-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Dying+Light%22) |
+| [Alien: Isolation](games/alienisolation/README.md) | `xinput1_3.dll` (32-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=AlienIsolation-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Alien%3A+Isolation%22) |
 
 ## Installing
 1. Download the newest zip for your game from the [table above](#games).
@@ -75,7 +75,7 @@ powershell -ExecutionPolicy Bypass -File games\<game>\install.ps1 on "<game's in
 Use `off` instead of `on` to remove it, or `status` to see whether it's installed. If another mod already uses the same DLL name, the script leaves that mod alone and stops.
 
 ## Releasing
-On GitHub, go to **Actions > Release > Run workflow** and pick a game, or `all` for a separate release of every game. GitHub builds it from the default branch, then makes the tag (`dyinglight-2026.12.29`) and the release with the zip. Nothing is published if the build fails.
+On GitHub, go to **Actions > Release > Run workflow** and pick a game, or **All games** for a separate release of every game. GitHub builds it from the default branch, then makes the tag (`DyingLight-2026.12.29`) and the release with the zip (`DyingLight-VpFreecam-2026.12.29.zip`). Nothing is published if the build fails.
 
 - **Test run** only builds. The zip is on the run's page.
 - A change to the shared code reaches players of a game only when that game is released again.
@@ -199,4 +199,4 @@ Vulkan games only. A Vulkan layer in the game's own process draws the panel into
    - If the camera can pause the game, add a row named `fc::PAUSE_ROW` last under Camera, with `pauseRow`, `paused` and `togglePause`. The shared panel draws and works both of these rows.
    - When the camera opens, set `fc::P.visible = fc::K.panelOnStart != 0`.
    - Call `fc::panelUpdate(gameWindow, cameraOn)` every frame on the game thread, and `fc::panelPoll(in)` while the camera is on.
-8. **Follow [conventions.md](conventions.md)**, list any differences in the game's `README.md`, and add the game to the table above (copy the download column and change the game's folder and name in it) and to the list in `.github/workflows/release.yml`.
+8. **Follow [conventions.md](conventions.md)**, list any differences in the game's `README.md`, and add the game to the table above (copy the download column and change the game's short name and full name in it) and to both lists in `.github/workflows/release.yml`. The short name is the one its settings file uses.

@@ -1,4 +1,4 @@
-# Redout 2 / Redout
+# Redout / Redout 2
 
 One DLL for both games. Keys and settings not listed here follow [the conventions](../../conventions.md).
 

@@ -1,4 +1,4 @@
-// F5 free camera for STAR WARS Jedi: Fallen Order (Respawn's Unreal Engine 4.21): stand-in xinput1_3.dll.
+// F5 free camera for Star Wars Jedi: Fallen Order (Respawn's Unreal Engine 4.21): stand-in xinput1_3.dll.
 // Ported from the Gravel camera (UE 4.17).
 //
 // Loaded as xinput1_3.dll next to the game's exe (the game imports that Windows DLL, and Windows looks in the exe's
@@ -253,7 +253,7 @@ static fc::Setting kSettings[] = {
 };
 static const int kSettingCount = sizeof kSettings / sizeof *kSettings;
 static const char* game_id() { return "JediFallenOrder"; }
-static void load_settings() { fc::loadSettings(game_id(), "STAR WARS Jedi: Fallen Order", kSettings, kSettingCount); }
+static void load_settings() { fc::loadSettings(game_id(), "Star Wars Jedi: Fallen Order", kSettings, kSettingCount); }
 // Keys the window hook takes from the game (Print Screen: handled apart).
 static bool is_action_key(WPARAM wp) { return (int)wp == fc::K.open || (int)wp == fc::K.pause; }
 

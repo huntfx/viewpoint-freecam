@@ -1,4 +1,4 @@
-# STAR WARS Jedi: Fallen Order
+# Star Wars Jedi: Fallen Order
 
 Keys and settings not listed here follow [the conventions](../../conventions.md).
 

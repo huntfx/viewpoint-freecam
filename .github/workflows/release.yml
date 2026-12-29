@@ -1,5 +1,5 @@
 # Builds and releases one game's camera, or every game's: Actions > Release > Run workflow.
-# Each game gets its own tag (dyinglight-2026.12.29) and release (Dying Light - 2026.12.29).
+# Each game gets its own tag (DyingLight-2026.12.29) and release (Dying Light - 2026.12.29).
 name: Release
 run-name: Release ${{ inputs.game }}${{ inputs.test_run && ' (test run)' || '' }}
 
@@ -10,18 +10,18 @@ on:
         description: Game to release
         type: choice
         required: true
-        # The folder names under games/. GitHub can't fill this in by itself: add new games here.
+        # GitHub can't fill this in by itself: add new games here and to GAMES below.
         options:
-          - alienisolation
-          - dyinglight
-          - fromdust
-          - godofwar
-          - gravel
-          - jedifallenorder
-          - nomanssky
-          - redout
-          - titanquest
-          - all
+          - "Alien: Isolation"
+          - "Dying Light"
+          - "From Dust"
+          - "God of War"
+          - "Gravel"
+          - "No Man's Sky"
+          - "Redout / Redout 2"
+          - "Star Wars Jedi: Fallen Order"
+          - "Titan Quest"
+          - All games
       test_run:
         description: Test run (build and zip only, no release)
         type: boolean
@@ -50,26 +50,43 @@ jobs:
         id: list
         env:
           GAME: ${{ inputs.game }}
+          # name in the list above | folder under games/ | short name for the tag and zip
+          GAMES: |
+            Alien: Isolation|alienisolation|AlienIsolation
+            Dying Light|dyinglight|DyingLight
+            From Dust|fromdust|FromDust
+            God of War|godofwar|GodOfWar
+            Gravel|gravel|Gravel
+            No Man's Sky|nomanssky|NoMansSky
+            Redout / Redout 2|redout|Redout
+            Star Wars Jedi: Fallen Order|jedifallenorder|JediFallenOrder
+            Titan Quest|titanquest|TitanQuest
         run: |
-          if [ "$GAME" = all ]; then
-            list=$(ls games | jq -R . | jq -sc .)
-          else
-            list=$(jq -nc --arg game "$GAME" '[$game]')
+          if [ "$(cut -d'|' -f2 <<< "$GAMES" | sed '/^$/d' | sort)" != "$(ls games | sort)" ]; then
+            echo "::error::GAMES in release.yml doesn't match the folders under games/."
+            exit 1
+          fi
+          list=$(jq -Rnc --arg game "$GAME" '[inputs | select(. != "") | split("|") | {name: .[0], folder: .[1], id: .[2]}
+            | select($game == "All games" or .name == $game)]' <<< "$GAMES")
+          if [ "$list" = "[]" ]; then
+            echo "::error::'$GAME' isn't in GAMES in release.yml."
+            exit 1
           fi
           echo "list=$list" >> "$GITHUB_OUTPUT"
 
   release:
     needs: games
-    name: ${{ matrix.game }}
+    name: ${{ matrix.name }}
     runs-on: windows-2022
     permissions:
       contents: write
     strategy:
       fail-fast: false
       matrix:
-        game: ${{ fromJson(needs.games.outputs.list) }}
+        include: ${{ fromJson(needs.games.outputs.list) }}
     env:
-      GAME: ${{ matrix.game }}
+      FOLDER: ${{ matrix.folder }}
+      ID: ${{ matrix.id }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
@@ -78,27 +95,28 @@ jobs:
         run: |
           # Today's date (UTC), then .1, .2, ... if this game already has a release today.
           $date = [DateTime]::UtcNow.ToString('yyyy.M.d')
-          $tags = @(git ls-remote --tags origin "refs/tags/$env:GAME-*" | ForEach-Object { ($_ -split 'refs/tags/')[1] })
+          $tags = @(git ls-remote --tags origin "refs/tags/$env:ID-*" | ForEach-Object { ($_ -split 'refs/tags/')[1] })
           if ($LASTEXITCODE) { throw 'could not read the existing tags' }
           $version = $date
-          for ($n = 1; $tags -contains "$env:GAME-$version"; $n++) { $version = "$date.$n" }
+          for ($n = 1; $tags -contains "$env:ID-$version"; $n++) { $version = "$date.$n" }
           "FC_VERSION=$version" >> $env:GITHUB_ENV
-          "TAG=$env:GAME-$version" >> $env:GITHUB_ENV
+          "TAG=$env:ID-$version" >> $env:GITHUB_ENV
+          "ZIP=$env:ID-VpFreecam-$version" >> $env:GITHUB_ENV
           "Version $version"
 
       - name: Build
         run: |
-          & "games\$env:GAME\build.bat"
+          & "games\$env:FOLDER\build.bat"
           if ($LASTEXITCODE) { throw 'the build failed' }
 
       - name: Zip
         run: |
-          $dll = @(Get-ChildItem "dist\$env:GAME" -Filter *.dll)
-          if ($dll.Count -ne 1) { throw "expected one DLL in dist\$env:GAME, found $($dll.Count)" }
+          $dll = @(Get-ChildItem "dist\$env:FOLDER" -Filter *.dll)
+          if ($dll.Count -ne 1) { throw "expected one DLL in dist\$env:FOLDER, found $($dll.Count)" }
           $info = $dll[0].VersionInfo
           if ($info.ProductVersion -ne $env:FC_VERSION) { throw "the DLL says version '$($info.ProductVersion)'" }
           Copy-Item LICENSE LICENSE.txt
-          Compress-Archive $dll[0].FullName, LICENSE.txt "$env:TAG.zip"
+          Compress-Archive $dll[0].FullName, LICENSE.txt "$env:ZIP.zip"
           # The game's full name, as its build.bat gives it to version.bat.
           "TITLE=$($info.FileDescription -replace '^Viewpoint Freecam - ') - $env:FC_VERSION" >> $env:GITHUB_ENV
           "DLL=$($dll[0].Name)" >> $env:GITHUB_ENV
@@ -107,13 +125,13 @@ jobs:
         if: ${{ inputs.test_run }}
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.TAG }}
-          path: ${{ env.TAG }}.zip
+          name: ${{ env.ZIP }}
+          path: ${{ env.ZIP }}.zip
 
       - name: Release
         if: ${{ !inputs.test_run }}
         run: |
-          $page = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/blob/$env:TAG/games/$env:GAME/README.md"
+          $page = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/blob/$env:TAG/games/$env:FOLDER/README.md"
           $notes = "Copy ``$env:DLL`` next to the game's exe. [Where that is, and how this camera works]($page)."
-          gh release create $env:TAG "$env:TAG.zip" --target $env:GITHUB_SHA --title $env:TITLE --notes $notes
+          gh release create $env:TAG "$env:ZIP.zip" --target $env:GITHUB_SHA --title $env:TITLE --notes $notes
           if ($LASTEXITCODE) { throw 'the release failed' }
