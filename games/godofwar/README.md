@@ -21,9 +21,9 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 A grey field of view is the one photo mode started with.
 
 ## Settings
-`%APPDATA%\viewpoint-freecam\GodOfWar.ini`:
-- `[Camera]` Speed 8 (metres a second).
-- Shared settings used: the keys, PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, MouseSensitivity, InvertY, RollSpeed, FreeRotation, `[Pad]`. The others don't apply (photo mode pauses and keeps its own look).
+This game's own settings are described in `%APPDATA%\viewpoint-freecam\GodOfWar.ini`.
+
+These shared settings have no effect here: `KeepOnLevelChange`, `PauseOnOpen`, `KeepLook`. The camera uses the game's photo mode, which always pauses and has its own look.
 
 ## Limits
 - F5 only works where the game allows photo mode.

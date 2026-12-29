@@ -156,5 +156,5 @@ Copy another game's `games/<game>/README.md` and keep the same parts:
 1. **Install:** the game, engine and 32 / 64-bit, the DLL's name, and the folder it goes in (next to which exe).
 2. **Keys:** only what differs from the tables above, and any extra keys.
 3. **Panel rows**
-4. **Settings:** the file's name, the start value of `Speed` with its unit, the other sections and what they cover, and the shared settings it ignores.
+4. **Settings:** where the file is, the shared settings the game ignores, and anything the file's own descriptions don't cover. Don't list the settings.
 5. **Limits:** known things that don't work or look wrong. Leave out anything obvious.

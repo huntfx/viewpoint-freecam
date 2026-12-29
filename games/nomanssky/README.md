@@ -25,12 +25,13 @@ No **Pause** yet (key or panel row).
 Free rotation makes no difference in space, where turning is always free. Roll and pitch are measured against the planet's up inside its atmosphere, against the game's own up axis in space.
 
 ## Settings
-`%APPDATA%\viewpoint-freecam\NoMansSky.ini`:
-- `[Camera]` Speed 50 (metres a second), AtmosphereHeight 1276: with `FreeRotation=0`, the height above a planet's surface radius up to which turning stays level (the game's own top of the atmosphere on normal planets; gas giants 2476). Planets and their radii come from the game's planet table.
-- FreeRotation: this game's own default is 1 (as the camera always worked), written as a commented default into `NoMansSky.ini`; an active line in either file wins.
-- Shared settings it ignores: Pause, MouseLook (the mouse always looks), KeepOnLevelChange, PauseOnOpen, KeepLook.
-- `PanelInFrame` only takes effect when the game starts.
-- The panel is drawn into the game's Vulkan frames by a Vulkan layer of the game's own process. At start the DLL writes the layer's description to `%LOCALAPPDATA%\viewpoint-freecam\vulkan\NoMansSky\` and points the game's Vulkan loader at it, in the game's process environment only. `PanelInFrame=0` leaves the layer out.
+This game's own settings are described in `%APPDATA%\viewpoint-freecam\NoMansSky.ini`.
+
+`FreeRotation` is on by default in this game.
+
+These shared settings have no effect here: `Pause`, `MouseLook`, `KeepOnLevelChange`, `PauseOnOpen`, `KeepLook`.
+
+`PanelInFrame` is only read when the game starts. While it's on, the panel is drawn by a Vulkan layer that only this game loads, and a small file describing the layer is written to `%LOCALAPPDATA%\viewpoint-freecam\vulkan\NoMansSky\`.
 
 ## Limits
 - With HDR or an unusual display format the panel uses its own window, which shows only in windowed or borderless mode.

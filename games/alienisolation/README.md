@@ -16,9 +16,9 @@ Flies the free camera the developers left in the game. Keys and settings not lis
 A grey field of view follows the game's own camera.
 
 ## Settings
-`%APPDATA%\viewpoint-freecam\AlienIsolation.ini`:
-- `[Camera]` Speed 4 (metres a second).
-- Shared settings it ignores: KeepOnLevelChange, KeepLook.
+This game's own settings are described in `%APPDATA%\viewpoint-freecam\AlienIsolation.ini`.
+
+These shared settings have no effect here: `KeepOnLevelChange`, `KeepLook`.
 
 ## Limits
 - The game uses about 530 MB more memory, also while the camera is off: its space for models and textures is made larger at start, so that whole levels fit.

@@ -26,10 +26,7 @@ One DLL for both games. Keys and settings not listed here follow [the convention
 Grey values: the level's own look, unchanged. Rows that can't be changed at times: Kinetic lines, Kinetic intensity, Motion blur and Shutter speed outside a race, Focus on ship without a ship, Aberration offset while Chromatic aberration is 0. The panel has no speed or mouse rows. It is its own copy, not the shared panel.
 
 ## Settings
-`%APPDATA%\viewpoint-freecam\Redout2.ini` / `Redout.ini`:
-- `[Camera]` Speed 3000 (cm a second).
-- `[Commands]` F7–F11 and PrintScreen: console commands, read again on every press.
-- Every shared setting applies.
+This game's own settings are described in `Redout2.ini` or `Redout.ini`, in `%APPDATA%\viewpoint-freecam\`.
 
 ## Limits
 - Scenery away from the track is low-detail by design; the default F7–F10 detail commands make no visible difference.

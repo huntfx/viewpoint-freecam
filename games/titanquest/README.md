@@ -30,14 +30,11 @@ The bold keys are in `[Keys]` of `TitanQuest.ini`.
 Ambient cave light only shows inside caves. Game can't be changed in multiplayer.
 
 ## Settings
-`%APPDATA%\viewpoint-freecam\TitanQuest.ini`:
-- `[Camera]` Speed 32 (game units, about metres, a second), plus FastMultiplier, FieldOfView (0 = the game's), BlockGameKeys, EyeDistance.
-- `[View]` near and far plane, shadow distance, cave light.
-- `[Loading]` how areas load and unload while flying.
-- `[Memory]` the memory guard.
-- `[Caves and doors]` what is drawn through doors and cave entrances.
-- `MouseSensitivity` is per pixel the cursor would move, so Windows' pointer speed and acceleration count too.
-- Shared settings it ignores: MouseLook, RollSpeed and FreeRotation (the game's free-fly mode takes only yaw / pitch), KeepOnLevelChange, KeepLook.
+This game's own settings are described in `%APPDATA%\viewpoint-freecam\TitanQuest.ini`.
+
+These shared settings have no effect here: `MouseLook`, `RollSpeed`, `FreeRotation`, `KeepOnLevelChange`, `KeepLook`.
+
+Windows' pointer speed and acceleration also affect how fast the mouse looks around.
 
 ## Limits
 - Distant areas can wait a while to load: the game is 32-bit, and the memory guard stops new ones when its memory is nearly full.

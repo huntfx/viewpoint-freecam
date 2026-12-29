@@ -24,9 +24,9 @@ F5 does nothing while the game's own menu has it paused.
 Game can't be changed while the game itself has stopped time.
 
 ## Settings
-`%APPDATA%\viewpoint-freecam\DyingLight.ini`:
-- `[Camera]` Speed 10 (metres a second).
-- Shared settings used: the keys, PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, MouseSensitivity, InvertY, RollSpeed, FreeRotation, PauseOnOpen, `[Pad]`. Not used: KeepOnLevelChange (the camera goes off on a level change), KeepLook.
+This game's own settings are described in `%APPDATA%\viewpoint-freecam\DyingLight.ini`.
+
+These shared settings have no effect here: `KeepOnLevelChange`, `KeepLook`. The camera closes on a level change.
 
 ## Limits
 - Only the current area is loaded.

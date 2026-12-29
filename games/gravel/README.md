@@ -24,11 +24,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 Grey values: the game's own look, unchanged. The panel is its own copy, not the shared panel.
 
 ## Settings
-`%APPDATA%\viewpoint-freecam\Gravel.ini`:
-- `[Camera]` Speed 5000 (cm a second), plus StreamTiles (load the track tiles around the camera while paused) and HideFades.
-- `[Display]` ForceBorderless: the game switches itself to exclusive fullscreen; this gives it borderless fullscreen instead.
-- `[Commands]` F7–F11 and PrintScreen: console commands, read again on every press.
-- Every shared setting applies.
+This game's own settings are described in `%APPDATA%\viewpoint-freecam\Gravel.ini`.
 
 ## Limits
 - Far-away parts of a track stay low-detail unless the game is paused with `StreamTiles` on.

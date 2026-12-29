@@ -9,7 +9,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 ## Keys
 | Key | Does |
 |---|---|
-| Print Screen | `HighResShot 1` (`[Commands] PrintScreen`) |
+| Print Screen | Screenshot without menus, saved in `%LOCALAPPDATA%\SwGame\Saved\Screenshots\` |
 
 ## Panel rows
 | Heading | Rows |
@@ -22,13 +22,12 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 
 Grey values: the game's own look, unchanged. The panel is its own copy, not the shared panel.
 
+*Areas loaded*: the rest of the current planet or district loads while the camera is open, and unloads when it closes.
+
 ## Settings
-`%APPDATA%\viewpoint-freecam\JediFallenOrder.ini`:
-- `[Camera]` Speed 1000 (cm a second), HideFades, and DetailDistance 10: how many times further away grass, small objects and detailed models are drawn. Lower it if the game runs slowly.
-- `[Commands]` PrintScreen: the console command it runs.
-- Every shared setting applies.
+This game's own settings are described in `%APPDATA%\viewpoint-freecam\JediFallenOrder.ini`.
+
+If the game runs slowly while the camera is open, lower `DetailDistance`. It sets how much further away grass and detailed buildings are drawn.
 
 ## Limits
-- The rest of the current planet or district loads while the camera is open, and goes again when it closes. *Areas loaded* in the panel shows how far it is.
-- Areas load with everything in them, enemies included.
 - With less than 500 MB of memory free, no more areas load.

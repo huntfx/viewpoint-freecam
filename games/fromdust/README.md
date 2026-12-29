@@ -25,9 +25,9 @@ The camera works only during play (not in menus), including while a tip or messa
 A grey field of view is the game's own.
 
 ## Settings
-`%APPDATA%\viewpoint-freecam\FromDust.ini`:
-- `[Camera]` Speed 40 (world units a second; a map is about 768 across), plus FieldOfView (0 = the game's), ArrowLookSpeed, BlockGameKeys, BlockGameMouse.
-- Shared settings it ignores: KeepOnLevelChange (the camera goes off on a level change), KeepLook. PanelInFrame has no effect (Direct3D 9: the panel is always a window).
+This game's own settings are described in `%APPDATA%\viewpoint-freecam\FromDust.ini`.
+
+These shared settings have no effect here: `KeepOnLevelChange`, `KeepLook`, `PanelInFrame`. The camera closes on a level change.
 
 ## Limits
 - Cutscenes show their own camera, not the free camera's.
