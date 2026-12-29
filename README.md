@@ -75,7 +75,7 @@ powershell -ExecutionPolicy Bypass -File games\<game>\install.ps1 on "<game's in
 Use `off` instead of `on` to remove it, or `status` to see whether it's installed. If another mod already uses the same DLL name, the script leaves that mod alone and stops.
 
 ## Releasing
-On GitHub, go to **Actions > Release > Run workflow** and pick a game, or **All games** for a separate release of every game. GitHub builds it from the default branch, then makes the tag (`DyingLight-2026.12.29`) and the release with the zip (`DyingLight-VpFreecam-2026.12.29.zip`). Nothing is published if the build fails.
+On GitHub, go to **Actions > Release > Run workflow** and pick a game, or **All games** for a separate release of every game. GitHub builds it from the default branch, then makes the tag (`DyingLight-2026.12.29`) and the release with the zip (`DyingLight-ViewpointFreecam-2026.12.29.zip`). Nothing is published if the build fails.
 
 - **Test run** only builds. The zip is on the run's page.
 - A change to the shared code reaches players of a game only when that game is released again.

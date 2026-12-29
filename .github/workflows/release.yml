@@ -101,7 +101,7 @@ jobs:
           for ($n = 1; $tags -contains "$env:ID-$version"; $n++) { $version = "$date.$n" }
           "FC_VERSION=$version" >> $env:GITHUB_ENV
           "TAG=$env:ID-$version" >> $env:GITHUB_ENV
-          "ZIP=$env:ID-VpFreecam-$version" >> $env:GITHUB_ENV
+          "ZIP=$env:ID-ViewpointFreecam-$version" >> $env:GITHUB_ENV
           "Version $version"
 
       - name: Build
@@ -125,7 +125,7 @@ jobs:
         if: ${{ inputs.test_run }}
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.ZIP }}
+          archive: false   # it is a zip already
           path: ${{ env.ZIP }}.zip
 
       - name: Release
