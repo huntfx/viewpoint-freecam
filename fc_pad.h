@@ -15,8 +15,10 @@
 // Reading, whatever the game itself supports:
 //   - XInput, all four slots, through the function the game would have called: Xbox controllers, most others in their
 //     "X" mode, and any controller Steam Input turns into an Xbox one.
-//   - Only while no XInput controller is connected: DualShock 4 / DualSense read directly (HID, USB or Bluetooth).
-//     With both, the same controller would count twice.
+//   - Only while XInput has none: Xbox controllers asked for at Windows' driver. In games that use Steam Input themselves
+//     (No Man's Sky) Steam's overlay answers XInput with "nothing connected".
+//   - Only while neither has one: DualShock 4 / DualSense read directly (HID, USB or Bluetooth).
+//     With more than one of these, the same controller would count twice.
 //
 // Use: hookImports from DllMain, start once the settings are loaded; fc::controls does the rest.
 #pragma once
@@ -304,6 +306,63 @@ inline bool findSlots() {
     return any;
 }
 
+// ---- Xbox controllers at Windows' driver, which is what XInput itself asks (requests and layout checked against
+// xinput1_4.dll's own)
+constexpr GUID kXboxDriver = {0xEC87F1E3, 0xC13B, 0x4100, {0xB5, 0xF7, 0x8B, 0x84, 0xD5, 0x42, 0x60, 0xCB}};
+constexpr DWORD kXboxGetState = 0x8000E00C;
+struct XboxPad { HANDLE h; BYTE index; };
+inline SRWLOCK g_xboxLock = SRWLOCK_INIT;
+inline XboxPad g_xbox[kXSlots];
+inline volatile LONG g_xboxCount;
+
+inline bool askXbox(const XboxPad& d, XGamepad* out) {
+    BYTE in[3] = {0x01, 0x01, d.index}, b[29] = {};   // version 1.1, which controller of the device (a receiver has four)
+    DWORD n = 0;
+    if (!DeviceIoControl(d.h, kXboxGetState, in, sizeof in, b, sizeof b, &n, nullptr) || n < 23 || !b[2]) return false;
+    memcpy(out, b + 11, sizeof *out);
+    return true;
+}
+inline void closeXbox() {
+    AcquireSRWLockExclusive(&g_xboxLock);
+    bool any = g_xboxCount > 0;
+    for (LONG i = 0; i < g_xboxCount; i++) CloseHandle(g_xbox[i].h);
+    g_xboxCount = 0;
+    ReleaseSRWLockExclusive(&g_xboxLock);
+    if (any) logf("controller: Xbox controller no longer read at the driver");
+}
+inline bool findXbox() {
+    if (g_xboxCount) return true;
+    ULONG len = 0;
+    GUID guid = kXboxDriver;
+    if (CM_Get_Device_Interface_List_SizeW(&len, &guid, nullptr, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || len < 2) return false;
+    wchar_t* list = (wchar_t*)calloc(len, sizeof(wchar_t));
+    XboxPad found[kXSlots];
+    LONG n = 0;
+    if (list && CM_Get_Device_Interface_ListW(&guid, nullptr, list, len, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) == CR_SUCCESS)
+        for (wchar_t* p = list; *p; p += wcslen(p) + 1)
+            for (BYTE i = 0; i < kXSlots && n < (LONG)kXSlots; i++) {
+                HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+                if (h == INVALID_HANDLE_VALUE) break;
+                XGamepad g;
+                XboxPad d = {h, i};
+                if (askXbox(d, &g)) found[n++] = d;
+                else CloseHandle(h);
+            }
+    free(list);
+    if (!n) return false;
+    AcquireSRWLockExclusive(&g_xboxLock);
+    memcpy(g_xbox, found, sizeof found);
+    g_xboxCount = n;
+    ReleaseSRWLockExclusive(&g_xboxLock);
+    logf("controller: XInput has none, %ld Xbox controller(s) read at Windows' driver", n);
+    return true;
+}
+// Any controller that comes before Sony's.
+inline bool findXInputOrXbox() {
+    if (findSlots()) { closeXbox(); return true; }
+    return findXbox();
+}
+
 struct SonyPad { HANDLE h; SonyKind kind; bool bluetooth, adapter; DWORD reportSize; };
 inline bool openSony(SonyPad* out) {
     GUID guid;
@@ -334,7 +393,7 @@ inline bool openSony(SonyPad* out) {
     return found;
 }
 
-// Reads one Sony controller until it goes away or an XInput controller turns up.
+// Reads one Sony controller until it goes away or another kind turns up.
 inline void runSony(const SonyPad& d) {
     logf("controller: %s read directly (%s)", d.kind == DS4 ? "DualShock 4" : "DualSense", d.adapter ? "wireless adapter" : d.bluetooth ? "Bluetooth" : "USB");
     BYTE* buf = (BYTE*)malloc(d.reportSize);
@@ -347,7 +406,7 @@ inline void runSony(const SonyPad& d) {
         ResetEvent(ov.hEvent);
         bool ok = ReadFile(d.h, buf, d.reportSize, nullptr, &ov) || GetLastError() == ERROR_IO_PENDING;
         if (!ok) break;
-        while (WaitForSingleObject(ov.hEvent, 1000) == WAIT_TIMEOUT && K.padOn && !findSlots()) {}
+        while (WaitForSingleObject(ov.hEvent, 1000) == WAIT_TIMEOUT && K.padOn && !findXInputOrXbox()) {}
         if (!HasOverlappedIoCompleted(&ov)) { CancelIoEx(d.h, &ov); GetOverlappedResult(d.h, &ov, &n, TRUE); break; }
         if (!GetOverlappedResult(d.h, &ov, &n, FALSE)) break;   // unplugged / switched off
         State s;
@@ -360,7 +419,7 @@ inline void runSony(const SonyPad& d) {
             g_sonyOn = good;
             ReleaseSRWLockExclusive(&g_sonyLock);
         }
-        if (GetTickCount64() >= next) { next = GetTickCount64() + 1000; if (findSlots()) break; }
+        if (GetTickCount64() >= next) { next = GetTickCount64() + 1000; if (findXInputOrXbox()) break; }
     }
     AcquireSRWLockExclusive(&g_sonyLock);
     g_sony = State();
@@ -376,7 +435,7 @@ inline DWORD WINAPI scanThread(void*) {
         hookImports();
         if (!g_xGet.next)     // the game doesn't import XInput: read it ourselves
             if (HMODULE x = LoadLibraryA("xinput1_4.dll")) g_xGet.real = g_xGet.next = (XGetStateFn)GetProcAddress(x, "XInputGetState");
-        if (!K.padOn || findSlots()) continue;
+        if (!K.padOn || findXInputOrXbox()) continue;
         SonyPad d;
         if (openSony(&d)) { runSony(d); CloseHandle(d.h); }
     }
@@ -406,6 +465,17 @@ inline State read() {
         xinput = true;
     }
     g_sonyRead = false;
+    if (!xinput && g_xboxCount) {
+        bool gone = false;
+        AcquireSRWLockShared(&g_xboxLock);
+        for (LONG i = 0; i < g_xboxCount; i++) {
+            XGamepad g;
+            if (askXbox(g_xbox[i], &g)) { merge(&all, fromXInput(g)); xinput = true; }
+            else gone = true;
+        }
+        ReleaseSRWLockShared(&g_xboxLock);
+        if (gone) closeXbox();   // the background thread looks again
+    }
     if (!xinput) {
         AcquireSRWLockShared(&g_sonyLock);
         if (g_sonyOn) { all = g_sony; g_sonyRead = true; }

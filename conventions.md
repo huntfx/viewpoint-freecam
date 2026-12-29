@@ -44,7 +44,7 @@ Works in every camera. The buttons (bold) are in `[Pad]` of `settings.ini` (or t
 | D-pad, panel shown | select a row / change it; with Fast: 5 steps | |
 | **Open** = none | camera on / off | off by default, because the game sees the buttons that open the camera; e.g. `Open=LS+RS` for both sticks clicked |
 
-- Works with XInput controllers (Xbox, most others, and anything Steam Input turns into one); with none connected, a DualShock 4 or DualSense is read directly.
+- Works with XInput controllers (Xbox, most others, and anything Steam Input turns into one); if XInput has none (games that use Steam Input themselves), an Xbox controller is read at Windows' driver, and with none there either, a DualShock 4 or DualSense is read directly.
 - While the camera is on the game sees a controller with nothing pressed. Buttons still held when the camera goes off stay hidden until they are let go. This covers Unreal Engine games however they read it, and others that read it through XInput (directly or through a library such as SDL) or Steam Input, whether or not the game runs through Steam; another way isn't held back.
 
 ## Settings

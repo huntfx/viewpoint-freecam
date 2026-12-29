@@ -10,7 +10,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 ## Keys
 | Key | Does |
 |---|---|
-| Mouse, arrow keys, Q / E | by default turn about the camera's own axes: six degrees of freedom, no fixed "up" (as in a spaceship). Space / Ctrl move towards the top / bottom of the screen. With `FreeRotation=0` (or the panel row Off): inside a planet's atmosphere, level turning about that planet's up where the camera is, so the horizon stays level all round the planet; Space / Ctrl along that up. Above `AtmosphereHeight` (space), turning stays free (the row shows "Off (free in space)") |
+| Mouse, arrow keys, Q / E | by default turn about the camera's own axes: six degrees of freedom, no fixed "up" (as in a spaceship). Space / Ctrl move towards the top / bottom of the screen. With `FreeRotation=0` (or the panel row Off): inside a planet's atmosphere, level turning about that planet's up where the camera is, so the horizon stays level all round the planet; Space / Ctrl along that up. Above `AtmosphereHeight` (space), turning stays free. A view that is upside down when level turning starts (row switched Off, or flying into an atmosphere) is turned upright |
 | R (panel hidden) | resets the zoom; inside an atmosphere also turns the view upright |
 | Ctrl+**Open** (Ctrl+F5) | the game's own debug fly camera instead (its keys: W A S D E Q, ↑ / ↓ speed); its movement is logged |
 | F9 | write the camera state to the log |
