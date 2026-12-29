@@ -114,16 +114,17 @@ Follow the section above and these rules when adding a game. If the game can't f
 
 ## Panel layout
 - The title is `Viewpoint Freecam - <Game>` (`fc::panelTitle`). If one DLL serves several games, use the one that's running.
-- Group rows under headings (Camera, Lens / view, Depth of field, Picture, Effects, ...).
+- Group rows under headings (Camera, Depth of field, Picture, Effects, ...).
+- The rows under Camera have the same names and order in every game, without those a game can't do: Speed, Look sensitivity, Field of view, Roll, Free rotation, Game. ← / → changes the speed by one wheel notch, and the field of view and roll by 1°.
 - Show enough decimals for a fifth of a step to be visible.
 - Roll is a row under Camera, not a status line.
 
 Some rows are the same in every game:
-- **Look sensitivity** (`fc::LOOK_ROW`) comes after the speed, or after Free rotation in Redout, which has no speed row. It shows "Mouse sensitivity" in degrees per mouse count, or "Controller sensitivity" (`[Pad] LookSpeed`, degrees a second) while a controller is used. R resets the one shown to the files' value.
+- **Look sensitivity** (`fc::LOOK_ROW`) shows "Mouse sensitivity" in degrees per mouse count, or "Controller sensitivity" (`[Pad] LookSpeed`, degrees a second) while a controller is used. R resets the one shown to the files' value.
 - **Free rotation** (On / Off) is in every camera that supports `FreeRotation`. R resets it to the files' value.
   - Switching keeps the current view. Within 1° of straight up / down, level mode goes back to the last view it could follow.
   - Switching to level mode with more than 90° of roll turns the view upright: roll 0, same direction (`fc::uprightRoll`). Level mode never stays upside down.
-- **Game** (`paused` / `running`) is the last row under Camera, or under Lens in Redout. ← / → does the same as the Pause key, once per press. R does nothing to it. Leave it out if the camera can't pause the game.
+- **Game** (`paused` / `running`) is the last row under Camera. ← / → does the same as the Pause key, once per press. R does nothing to it. Leave it out if the camera can't pause the game.
 
 ### Colours
 | Name | Value | Meaning |

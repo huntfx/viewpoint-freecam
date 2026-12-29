@@ -46,7 +46,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 40;
+static const int BUILD = 41;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -544,9 +544,9 @@ static void fly_update(void* fly, float dt, u8* state) {
 // ---- settings panel (Tab while the camera is on; common/viewpoint-freecam/fc_panel.h) ----
 // No Man's Sky draws with Vulkan, so the shared code shows the panel as its own window over the game (windowed /
 // borderless only). Keys are polled; the window procedure keeps Tab and the arrows from the game.
-enum { R_SPEED, R_LOOK, R_ROLL, R_FREE, R_FOV, NROWS };
-static const wchar_t* kRowName[NROWS] = {L"Fly speed", fc::LOOK_ROW, L"Roll", L"Free rotation", L"Field of view"};
-static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Lens"};
+enum { R_SPEED, R_LOOK, R_FOV, R_ROLL, R_FREE, NROWS };
+static const wchar_t* kRowName[NROWS] = {L"Speed", fc::LOOK_ROW, L"Field of view", L"Roll", L"Free rotation"};
+static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
 // The view against a level one: about the planet's up inside an atmosphere, about the game's own up axis (y) in space.
 struct Level { V3 W, right, up; double roll, pitch; };   // right / up: the screen's without roll; degrees
 static Level level_view() {
@@ -573,8 +573,8 @@ static bool rowEdited(int i) {   // the value isn't the starting one (what R giv
 }
 static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
-    case R_SPEED: swprintf(v, n, L"%.3g m/s", C.speed); break;
-    case R_FOV: swprintf(v, n, L"%.0f\u00b0", C.fovSet ? C.fov : C.gameFov); break;
+    case R_SPEED: swprintf(v, n, L"%.2f m/s", C.speed); break;
+    case R_FOV: swprintf(v, n, L"%.1f\u00b0", C.fovSet ? C.fov : C.gameFov); break;
     case R_ROLL: swprintf(v, n, L"%.1f\u00b0", fc::shownRoll(level_view().roll)); break;
     case R_FREE: wcscpy_s(v, n, fc::K.freeRotation ? L"On" : L"Off"); break;
     }
@@ -583,7 +583,7 @@ static void rowChange(int i, int dir, float k) {   // k: steps (1, 5 or 0.2)
     switch (i) {
     case R_SPEED: C.speed *= powf(fc::K.wheelStep, dir * k); break;
     case R_FOV: {
-        float f = (C.fovSet ? C.fov : C.gameFov) + 5.0f * dir * k;
+        float f = (C.fovSet ? C.fov : C.gameFov) + dir * k;
         if (f < 1) f = 1;             // a projection needs 0 < fov < 180
         if (f > 179) f = 179;
         C.fov = f;

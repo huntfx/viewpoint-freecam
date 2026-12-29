@@ -1458,7 +1458,7 @@ static void flyFrame(void* cam, float dt, const RECT& rc, const fc::Controls& in
 // to its ini value.
 // Rows kept to what's worth changing while flying (build 52); the other settings stay in the ini.
 enum { R_SPEED, R_LOOK, R_FOV, R_PAUSE, R_NEAR, R_FAR, R_CAVEL, NROWS };
-static const wchar_t* kRowName[NROWS] = {L"Fly speed", fc::LOOK_ROW, L"Field of view", fc::PAUSE_ROW, L"Near plane", L"Far plane",
+static const wchar_t* kRowName[NROWS] = {L"Speed", fc::LOOK_ROW, L"Field of view", fc::PAUSE_ROW, L"Near plane", L"Far plane",
     L"Ambient cave light"};
 static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"View", L"View", L"Lighting"};
 // The value isn't the starting one (what R gives); 0 in the file = the game's own.
@@ -1480,10 +1480,10 @@ static struct { int loaded, total, waiting; } A;   // area counts (twice a secon
 
 static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
-    case R_SPEED: swprintf(v, n, L"%.3g", g_speed); break;
+    case R_SPEED: swprintf(v, n, L"%.2f", g_speed); break;
     case R_FOV: {
         float f = S.fov > 0 ? S.fov : g_gameFov * 57.29578f;
-        swprintf(v, n, L"%.0f\u00b0", f);
+        swprintf(v, n, L"%.1f\u00b0", f);
         break;
     }
     case R_NEAR: swprintf(v, n, L"%.3g", g_curNear); break;
@@ -1499,7 +1499,7 @@ static void rowChange(int i, int dir, float k) {   // k: steps (1, 5 or 0.2)
     switch (i) {
     case R_SPEED: g_speed *= powf(fc::K.wheelStep, dir * k); break;
     case R_FOV: {
-        float f = (S.fov > 0 ? S.fov : g_gameFov * 57.29578f) + 5.0f * dir * k;
+        float f = (S.fov > 0 ? S.fov : g_gameFov * 57.29578f) + dir * k;
         if (f < 1) f = 1;             // a projection needs 0 < fov < 180
         if (f > 179) f = 179;
         S.fov = f;
@@ -1792,7 +1792,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 86 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 87 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         applySettings();
         fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game

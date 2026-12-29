@@ -17,8 +17,7 @@ No **Pause** yet (key or panel row).
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Fly speed, Mouse / Controller sensitivity, Roll, Free rotation |
-| Lens | Field of view |
+| Camera | Speed, Mouse / Controller sensitivity, Field of view, Roll, Free rotation |
 | Status (read-only) | Position, Heading / pitch |
 
 Free rotation makes no difference in space, where turning is always free. Roll and pitch are measured against the planet's up inside its atmosphere, against the game's own up axis in space.

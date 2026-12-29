@@ -757,7 +757,7 @@ const int OFF_POV_PP = 0x40;
 const int OFF_PP_SENSORWIDTH = 0x480, OFF_PP_MINFSTOP = 0x30C;  // DepthOfFieldSensorWidth (bit 0x16/0x80), MinFstop
 const int PP_BITS = 0x20;  // bOverride_ bits: bytes 0..0x1F (0x20: one other bit, 0x21.. BloomMethod, AutoExposureMethod)
 
-enum RowKind { K_FOV, K_ROLL, K_FREE, K_LOOK, K_PAUSE, K_DOF, K_PP, K_VEC, K_APERTURE, K_SENSOR, K_AF, K_KL, K_KLI, K_MB, K_MBS };
+enum RowKind { K_SPEED, K_FOV, K_ROLL, K_FREE, K_LOOK, K_PAUSE, K_DOF, K_PP, K_VEC, K_APERTURE, K_SENSOR, K_AF, K_KL, K_KLI, K_MB, K_MBS };
 struct Row {
     const wchar_t* cat;
     const wchar_t* name;
@@ -771,11 +771,12 @@ struct Row {
 };
 static const float APERTURES[] = {0.5f, 0.7f, 0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.4f, 1.6f, 1.8f, 2.0f, 2.2f, 2.5f, 2.8f, 4.0f, 5.6f, 8.0f, 11.0f, 16.0f, 22.0f, 32.0f, 45.0f, 64.0f};
 static constexpr Row ROWS[] = {
-    {L"Lens", L"Field of view", K_FOV, 0, 0, 0, 1, 179, 1, 90, L"%.1f\u00b0"},
-    {L"Lens", L"Roll", K_ROLL, 0, 0, 0, -180, 180, 1, 0, L"%.1f\u00b0"},
-    {L"Lens", L"Free rotation", K_FREE, 0, 0, 0, 0, 1, 1, 0, nullptr},
-    {L"Lens", fc::LOOK_ROW, K_LOOK, 0, 0, 0, 0, 0, 0, 0, nullptr},
-    {L"Lens", fc::PAUSE_ROW, K_PAUSE, 0, 0, 0, 0, 1, 1, 0, nullptr},
+    {L"Camera", L"Speed", K_SPEED, 0, 0, 0, 1, 100000000, 1.25f, 3000, L"%.1f m/s", true},   // cm/s, shown in m/s
+    {L"Camera", fc::LOOK_ROW, K_LOOK, 0, 0, 0, 0, 0, 0, 0, nullptr},
+    {L"Camera", L"Field of view", K_FOV, 0, 0, 0, 1, 179, 1, 90, L"%.1f\u00b0"},
+    {L"Camera", L"Roll", K_ROLL, 0, 0, 0, -180, 180, 1, 0, L"%.1f\u00b0"},
+    {L"Camera", L"Free rotation", K_FREE, 0, 0, 0, 0, 1, 1, 0, nullptr},
+    {L"Camera", fc::PAUSE_ROW, K_PAUSE, 0, 0, 0, 0, 1, 1, 0, nullptr},
     {L"Depth of field", L"Depth of field", K_DOF, 0x484, 0x16, 0x08, 0, 1, 1, 0, nullptr},
     // build 7: autofocus = focal distance follows the camera's distance to the ship (not in photo mode)
     {L"Depth of field", L"Focus on ship", K_AF, 0, 0, 0, 0, 1, 1, 0, nullptr},
@@ -784,13 +785,13 @@ static constexpr Row ROWS[] = {
     // build 9: sensor width (mm). Same field of view + bigger sensor = longer lens = shallower depth of field.
     // Default 24.576 (engine) while the panel's depth of field is on; 36 = full frame, 70 = IMAX-like.
     {L"Depth of field", L"Sensor width", K_SENSOR, 0x480, 0x16, 0x80, 0.1f, 100000, 1.1f, 24.576f, L"%.1f mm", true},
-    {L"Exposure", L"Exposure", K_PP, 0x314, 0x0A, 0x80, -15, 15, 0.1f, 0, L"%+.2f"},
-    {L"Exposure", L"Brightness", K_VEC, 0x60, 0x00, 0x40, 0, 20, 0.05f, 1, L"%.2f"},
-    {L"Exposure", L"Contrast", K_VEC, 0x40, 0x00, 0x10, 0, 20, 0.05f, 1, L"%.2f"},
-    {L"Exposure", L"Highlights", K_PP, 0x170, 0x03, 0x01, -10, 10, 0.05f, 0.5f, L"%.2f"},
-    {L"Exposure", L"Shadows", K_PP, 0x464, 0x16, 0x01, 0, 100, 0.1f, 1, L"%.2f"},
-    {L"Color", L"Temperature", K_PP, 0x24, 0x00, 0x02, 500, 50000, 250, 6500, L"%.0f K"},
-    {L"Color", L"Tint", K_PP, 0x28, 0x00, 0x04, -10, 10, 0.05f, 0, L"%+.2f"},
+    {L"Picture", L"Exposure", K_PP, 0x314, 0x0A, 0x80, -15, 15, 0.1f, 0, L"%+.2f"},
+    {L"Picture", L"Brightness", K_VEC, 0x60, 0x00, 0x40, 0, 20, 0.05f, 1, L"%.2f"},
+    {L"Picture", L"Contrast", K_VEC, 0x40, 0x00, 0x10, 0, 20, 0.05f, 1, L"%.2f"},
+    {L"Picture", L"Highlights", K_PP, 0x170, 0x03, 0x01, -10, 10, 0.05f, 0.5f, L"%.2f"},
+    {L"Picture", L"Shadows", K_PP, 0x464, 0x16, 0x01, 0, 100, 0.1f, 1, L"%.2f"},
+    {L"Picture", L"Temperature", K_PP, 0x24, 0x00, 0x02, 500, 50000, 250, 6500, L"%.0f K"},
+    {L"Picture", L"Tint", K_PP, 0x28, 0x00, 0x04, -10, 10, 0.05f, 0, L"%+.2f"},
     {L"Effects", L"Vignette", K_PP, 0x400, 0x0C, 0x08, 0, 10, 0.05f, 0.4f, L"%.2f"},
     {L"Effects", L"Chromatic aberration", K_PP, 0x214, 0x05, 0x40, 0, 100, 0.1f, 0, L"%.2f"},
     {L"Effects", L"Aberration offset", K_PP, 0x218, 0x05, 0x80, 0, 1, 0.05f, 0, L"%.2f"},
@@ -802,10 +803,10 @@ static constexpr Row ROWS[] = {
     {L"Motion blur", L"Motion blur", K_MB, 0, 0, 0, 0, 1, 1, 0, nullptr},
     {L"Motion blur", L"Shutter speed", K_MBS, 0, 0, 0, 0, 100, 0.05f, 1, L"%.2f"},
 };
-const int R_DOF = 5, R_AF = 6, R_FD = 7, R_AP = 8, R_SW = 9, R_CA = 18, R_CAO = 19, R_KL = 21, R_KLI = 22, R_MB = 23, R_MBS = 24;
+const int R_DOF = 6, R_AF = 7, R_FD = 8, R_AP = 9, R_SW = 10, R_CA = 19, R_CAO = 20, R_KL = 22, R_KLI = 23, R_MB = 24, R_MBS = 25;
 static bool g_paused;   // the game is paused (status_update)
 const int NROWS = sizeof ROWS / sizeof ROWS[0];
-static_assert(ROWS[2].kind == K_FREE && ROWS[3].kind == K_LOOK && ROWS[4].kind == K_PAUSE && ROWS[R_DOF].kind == K_DOF && ROWS[R_AF].kind == K_AF && ROWS[R_AP].kind == K_APERTURE &&
+static_assert(ROWS[R_FD].off == 0x484 && ROWS[R_FD].kind == K_PP && ROWS[R_DOF].kind == K_DOF && ROWS[R_AF].kind == K_AF && ROWS[R_AP].kind == K_APERTURE &&
               ROWS[R_SW].kind == K_SENSOR && ROWS[R_CA].off == 0x214 && ROWS[R_CAO].off == 0x218 && ROWS[R_KL].kind == K_KL && ROWS[R_KLI].kind == K_KLI && ROWS[R_MB].kind == K_MB &&
               ROWS[R_MBS].kind == K_MBS, "row indices");
 
@@ -917,6 +918,7 @@ static bool snap_bit(int i) { return (P.snapBits[ROWS[i].bitByte] & ROWS[i].bitM
 // camera overrode it, else the engine default.
 static float base_value(int i) {
     const Row& r = ROWS[i];
+    if (r.kind == K_SPEED) return C.speed;
     if (r.kind == K_FOV) return C.fov;
     if (r.kind == K_ROLL) return P.roll;
     if (r.kind == K_FREE) return fc::K.freeRotation ? 1.0f : 0.0f;
@@ -949,6 +951,7 @@ static bool row_edited(int i) {
     case K_FREE: return fc::freeEdited();
     case K_ROLL: return fc::rolled(P.roll);
     case K_FOV: return fc::differs(C.fov, C.startFov);
+    case K_SPEED: return fc::differs(C.speed, RS.speed);
     default: return P.set[i] && fc::differs(row_value(i), base_value(i));
     }
 }
@@ -1213,7 +1216,7 @@ static void row_change(int dir, float n) {
         break;
     }
     default:
-        if (r.mul) v *= powf(r.step, (float)(dir * n));
+        if (r.mul) v *= powf(r.kind == K_SPEED ? fc::K.wheelStep : r.step, (float)(dir * n));
         else {
             float grid = r.step * fminf(n, 1);   // values stay on multiples of the step (of its fifth, for small steps)
             v = roundf((v + r.step * dir * n) / grid) * grid + 0.0f;   // + 0: no "-0.0"
@@ -1221,7 +1224,8 @@ static void row_change(int dir, float n) {
         if (v < r.lo) v = r.lo;
         if (v > r.hi) v = r.hi;
     }
-    if (r.kind == K_FOV) C.fov = v;
+    if (r.kind == K_SPEED) C.speed = v;
+    else if (r.kind == K_FOV) C.fov = v;
     else if (r.kind == K_ROLL) P.roll = v;
     else if (r.kind == K_FREE) { fc::K.freeRotation = v != 0; logf("free rotation %s", v != 0 ? "on" : "off"); }
     else { P.val[i] = v; P.set[i] = true; }
@@ -1236,7 +1240,8 @@ static void row_change(int dir, float n) {
 }
 
 static void row_reset(int i) {
-    if (ROWS[i].kind == K_FOV) C.fov = C.startFov;
+    if (ROWS[i].kind == K_SPEED) C.speed = RS.speed;
+    else if (ROWS[i].kind == K_FOV) C.fov = C.startFov;
     else if (ROWS[i].kind == K_ROLL) P.roll = 0;
     else if (ROWS[i].kind == K_FREE) fc::readSharedNow(&fc::K.freeRotation);
     else if (ROWS[i].kind == K_LOOK) fc::lookReset();
@@ -1308,7 +1313,7 @@ static void panel_paint(HDC mem, int w, int h) {
         if (kind == K_PAUSE) wcscpy(v, fc::pauseText(x != 0));
         else if (kind == K_LOOK) fc::lookText(v, 48);
         else if (kind == K_DOF || kind == K_AF || kind == K_KL || kind == K_MB || kind == K_FREE) wcscpy(v, x ? L"On" : L"Off");
-        else swprintf(v, 48, ROWS[i].fmt, x);
+        else swprintf(v, 48, ROWS[i].fmt, kind == K_SPEED ? x / 100 : x);
         if (i == R_FD && af_on()) wcscat(v, L"  (auto)");
         if (sel) { wchar_t w[64]; swprintf(w, 64, L"\u25C2 %s \u25B8", v); wcscpy(v, w); }
         SetTextColor(mem, off || !row_edited(i) ? fc::col::dim : fc::col::text);
@@ -1740,6 +1745,7 @@ static void speed_notches(float notches) {
     if (C.speed < 1) C.speed = 1;
     if (C.speed > 100000000) C.speed = 100000000;
     logf("free camera speed %.0f", C.speed);
+    panel_redraw();
 }
 // Controller buttons (key presses come from the window's messages); returns the frame's controls.
 static fc::Controls read_controls() {
@@ -2014,7 +2020,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 43 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 44 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

@@ -15,14 +15,14 @@ One DLL for both games. Keys and settings not listed here follow [the convention
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Lens / view | Field of view, Roll, Free rotation, Mouse / Controller sensitivity, Game (paused / running) |
+| Camera | Speed, Mouse / Controller sensitivity, Field of view, Roll, Free rotation, Game (paused / running) |
 | Depth of field | On / off, Focus on ship, Focal distance, Aperture, Sensor width |
 | Picture | Exposure, Brightness, Contrast, Highlights, Shadows, Temperature, Tint |
 | Effects | Vignette, Chromatic aberration, Aberration offset, Grain, Kinetic lines and Kinetic intensity (Redout 2) |
 | Motion blur | Motion blur, Shutter speed (Redout 2) |
 | Status (read-only) | Position, Heading / pitch |
 
-Rows that can't be changed at times: Kinetic lines, Kinetic intensity, Motion blur and Shutter speed outside a race, Focus on ship without a ship, Aberration offset while Chromatic aberration is 0. The panel has no speed or mouse rows. It is its own copy, not the shared panel.
+Rows that can't be changed at times: Kinetic lines, Kinetic intensity, Motion blur and Shutter speed outside a race, Focus on ship without a ship, Aberration offset while Chromatic aberration is 0. The panel is its own copy, not the shared panel.
 
 ## Settings
 This game's own settings are described in `Redout2.ini` or `Redout.ini`, in `%APPDATA%\viewpoint-freecam\`.

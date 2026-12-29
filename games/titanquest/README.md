@@ -21,7 +21,7 @@ The bold keys are in `[Keys]` of `TitanQuest.ini`.
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Fly speed, Mouse / Controller sensitivity, Field of view, Game (paused / running) |
+| Camera | Speed, Mouse / Controller sensitivity, Field of view, Game (paused / running) |
 | View | Near plane, Far plane |
 | Lighting | Ambient cave light |
 | Status (read-only) | Position, Heading / pitch, Areas loaded, Areas waiting, Memory, Memory state |
