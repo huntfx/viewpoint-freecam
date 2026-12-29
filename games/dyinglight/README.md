@@ -2,6 +2,8 @@
 
 Keys and settings not listed here follow [the conventions](../../conventions.md).
 
+![The free camera above the rooftops of Harran, with the settings panel open](image.jpg)
+
 ## Install
 - `xinput1_3.dll`, in the game's install folder, next to `DyingLightGame.exe`.
 - Works with v1.52 and v1.55. If another version isn't compatible, the camera stays off and the log says so.
