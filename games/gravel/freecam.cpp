@@ -1741,7 +1741,7 @@ static DWORD WINAPI worker(void*) {
                 g_orig = prev;
                 g_hwnd = h;
                 g_gameThread = GetWindowThreadProcessId(h, nullptr);
-                fc::pad::unreal::start(h, 16);   // OnControllerAnalog's place (Unreal 4.17)
+                fc::pad::unreal::start(h, 16, 0x20);   // OnControllerAnalog's place, the handler's offset (Unreal 4.17)
                 logf("hooked game window %p; keys from %ls\\settings.ini / %s.ini", h, fc::g_settingsDir, game_id());
             }
         }
@@ -1755,7 +1755,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 24 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 25 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

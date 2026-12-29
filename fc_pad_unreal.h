@@ -5,9 +5,9 @@
 // goes to one object, the engine's message handler. Replacing its three controller functions covers all of them.
 //
 // The way there: the window class's procedure loads the engine's application object from a global, and the application
-// holds the message handler. Only the functions' places in the vtable differ between engine versions.
+// holds the message handler. Where it holds it and the functions' places in the vtable differ between engine versions.
 //
-// Use, once the game window is known:  fc::pad::unreal::start(window, 17);   // place of OnControllerAnalog
+// Use, once the game window is known:  fc::pad::unreal::start(window, 17);   // place of OnControllerAnalog; third argument: see start
 #pragma once
 #include "fc_pad.h"
 #include <intrin.h>
@@ -19,6 +19,7 @@ typedef bool (*AnalogFn)(void* self, ULONGLONG key, int user, float value);
 typedef bool (*ButtonFn)(void* self, ULONGLONG key, int user, bool repeat);   // press and release
 
 inline HWND g_window;
+inline int g_handlerAt;       // the message handler's offset in the application object
 inline int g_place;           // of OnControllerAnalog; OnControllerButtonPressed and ...Released follow it
 inline void** g_vt;
 inline AnalogFn g_analog;
@@ -81,7 +82,7 @@ inline void** findHandler() {   // the message handler's vtable
     for (int i = 0; i < 0x80; i++) {   // mov rcx, [application]
         if (proc[i] != 0x48 || proc[i + 1] != 0x8B || proc[i + 2] != 0x0D) continue;
         BYTE* app = *(BYTE**)(proc + i + 7 + *(int*)(proc + i + 3));
-        void** handler = app ? *(void***)(app + 0x18) : nullptr;   // GenericApplication: vtable, cursor (16 bytes), handler
+        void** handler = app ? *(void***)(app + g_handlerAt) : nullptr;
         void** vt = handler ? (void**)*handler : nullptr;
         bool ok = (BYTE*)vt >= lo && (BYTE*)vt < hi;
         for (int k = 0; ok && k < 3; k++) ok = (BYTE*)vt[g_place + k] >= lo && (BYTE*)vt[g_place + k] < hi;
@@ -107,7 +108,9 @@ inline void cameraOn() {   // game thread
     } __except (EXCEPTION_EXECUTE_HANDLER) { logf("controller: exception 0x%08lx while looking for the engine's message handler", GetExceptionCode()); }
 }
 
-inline void start(HWND window, int analogPlace) {
+// handlerAt: 0x18 in Unreal 4.26 / 4.27, 0x20 in 4.17. The window procedure's ProcessMessage calls the handler through it.
+inline void start(HWND window, int analogPlace, int handlerAt = 0x18) {
+    g_handlerAt = handlerAt;
     g_place = analogPlace;
     g_window = window;
     g_engineCameraOn = &cameraOn;
