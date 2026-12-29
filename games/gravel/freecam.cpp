@@ -344,6 +344,7 @@ static struct {
     void* rearmPc;
     int rearmFrames;
     bool wePaused;
+    bool wasPaused;   // the game was already paused at F5 (its pause menu), so F5 off leaves it paused
     void* hiddenHud;
     bool keepPP;
     POINT anchor;
@@ -1135,8 +1136,11 @@ static void freecam_off(const char* why) {
             __try { tiles_back(pc, C.pcm, C.world); }
             __except (ex_filter(GetExceptionCode())) { logf("exception 0x%08lx loading the tiles around the car again", GetExceptionCode()); }
             if (C.wePaused) g_setPaused(pc, false);
+            // opened from the pause menu and unpaused since: the menu is still there, so the pause comes back too
+            bool repause = C.wasPaused && !g_isPaused(pc);
+            if (repause) g_setPaused(pc, true);
             logf("free camera off (%s): view target %p, camera style restored%s%s", why, target,
-                 C.hiddenHud ? ", HUD shown" : "", C.wePaused ? ", unpaused" : "");
+                 C.hiddenHud ? ", HUD shown" : "", C.wePaused ? ", unpaused" : repause ? ", paused again" : "");
         } else {
             C.streamed = false;
             logf("free camera off (%s): controller / level changed, nothing to restore", why);
@@ -1212,6 +1216,7 @@ static void freecam_on(bool afterLevelChange = false) {
         g_stage = "switching on (console values)";
         cvars_reapply();
         C.wePaused = false;
+        C.wasPaused = !afterLevelChange && g_isPaused(pc);
         // paused after a level change too (until 2026-12-22 it wasn't): unpaused, the engine streams the track
         // around the free camera and can take the ground away from under the car
         if (fc::K.pauseOnOpen != 0 && !g_isPaused(pc)) {
@@ -1588,7 +1593,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 36 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 37 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

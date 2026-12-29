@@ -267,6 +267,7 @@ static struct {
     void* rearmPc;
     int rearmFrames;
     bool wePaused;    // F5 paused the game (CamPause=1), so F5 off unpauses it
+    bool wasPaused;   // the game was already paused at F5 (its pause menu), so F5 off leaves it paused
     void* hiddenHud;  // the HUD whose bShowHUD F5 cleared (CamHideHUD=1)
     float ppWeight;   // the view's post-process weight at switch-on (camera DoF / focus, photo-mode effects)
     bool keepPP;      // F toggles: keep that post-process (CamKeepPostProcess, default 0 = drop it)
@@ -1361,9 +1362,12 @@ static void freecam_off(const char* why) {
             set_view_target(pc, target);
             if (C.hiddenHud && rd(pc, OFF_PC_MYHUD) == C.hiddenHud) ((u8*)C.hiddenHud)[OFF_HUD_FLAGS] |= HUD_SHOW_BIT;
             if (C.wePaused && g_setPaused) g_setPaused(pc, false);
+            // opened from the pause menu and unpaused since: the menu is still there, so the pause comes back too
+            bool repause = C.wasPaused && g_isPaused && g_setPaused && !g_isPaused(pc);
+            if (repause) g_setPaused(pc, true);
             fx_blur_destroy(true);
             logf("free camera off (%s): view target %p, camera style restored%s%s", why, target,
-                 C.hiddenHud ? ", HUD shown" : "", C.wePaused ? ", unpaused" : "");
+                 C.hiddenHud ? ", HUD shown" : "", C.wePaused ? ", unpaused" : repause ? ", paused again" : "");
         } else {
             logf("free camera off (%s): controller / level changed, nothing to restore", why);
             fx_blur_destroy(false);  // went with the old level
@@ -1428,6 +1432,7 @@ static void freecam_on(bool afterLevelChange = false) {
         g_blocked = 0;
         hook_svt(pcm);
         C.wePaused = false;
+        C.wasPaused = !afterLevelChange && g_isPaused && g_isPaused(pc);
         if (!afterLevelChange && fc::K.pauseOnOpen != 0 && g_isPaused && g_setPaused && !g_isPaused(pc)) {
             bool ok = g_setPaused(pc, true);
             C.wePaused = ok && g_isPaused(pc);
@@ -1792,7 +1797,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 50 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 51 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
