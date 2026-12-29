@@ -314,7 +314,7 @@ static bool borderless_now() {   // read when the game asks to change the displa
     for (fc::Setting& s : kSettings) if (s.ptr == &RS.borderless) fc::readSettingNow(s);
     return RS.borderless != 0;
 }
-static void load_settings() { fc::loadSettings(game_id(), kSettings, kSettingCount); }
+static void load_settings() { fc::loadSettings(game_id(), "Gravel", kSettings, kSettingCount); }
 static fc::Setting* command_for(const char* key) {
     for (fc::Setting& s : kSettings) if (strcmp(s.section, "Commands") == 0 && _stricmp(s.key, key) == 0) return &s;
     return nullptr;

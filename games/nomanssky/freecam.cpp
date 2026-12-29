@@ -13,7 +13,7 @@
 //    game camera with the player and draws the view from a second camera state (manager+0x230). While it is on,
 //    the manager's update calls the fly camera behaviour (manager+0x5E0) as update(fly, dt, state) through the
 //    behaviour's vtable +0x20. The fly behaviour also gets a copied vtable: that slot goes to fly_update below,
-//    which either moves the state itself (F5, our controls) or calls the game's own fly update (Ctrl+F5).
+//    which moves the state itself while the camera is on, and else calls the game's own fly update.
 //  - Camera state (0x100 bytes): rows right / up / at at +0x00 / +0x10 / +0x20, position = +0x30 + +0x40 (two
 //    parts added), the same five rows again at +0x50 (written together), last frame's copy at +0xA0,
 //    +0xF0 float (field of view, inferred) + byte +0xF8 set with it (0x142E18C60).
@@ -46,7 +46,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 37;
+static const int BUILD = 39;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -78,8 +78,8 @@ const int ST_FOV = 0xF0, ST_FOV_SET = 0xF8;
 const char* MGR_RTTI = ".?AVcGcCameraManager@@";
 const char* FLY_RTTI = ".?AVcGcCameraBehaviourFly@@";
 
-// Which way the camera looks along the state's "at" row (row 2): forward = kAtSign * at. -1 is a guess
-// (OpenGL-style); Ctrl+F5 logs how the game's own fly camera moves, which settles it.
+// Which way the camera looks along the state's "at" row (row 2): forward = kAtSign * at (OpenGL-style;
+// checked against how the game's own fly camera moves).
 static float kAtSign = -1.0f;
 
 static u8* g_base;
@@ -209,7 +209,6 @@ static const double kRad = 3.14159265358979 / 180.0;
 // ---- camera ----
 static struct {
     bool on;            // our camera (F5) is on
-    bool gameFly;       // the game's own fly camera (Ctrl+F5) is on
     bool needInit;      // take the start view from the state on the next fly update
     V3 pos;             // absolute position (state +0x30 + +0x40)
     // The view's own directions (forward = kAtSign * at row, right row, up row = at x right). Mouse / arrows / Q / E
@@ -269,7 +268,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         switch (wp) {
         case 'W': case 'A': case 'S': case 'D': case 'Q': case 'E': case 'Z': case 'X': case 'R':
         case VK_SPACE: case VK_CONTROL: case VK_SHIFT: case VK_MENU:
-        case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_F9:
+        case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN:
             return 0;
         }
         if ((int)wp == fc::K.panel) return 0;
@@ -294,155 +293,6 @@ static void hook_window() {
     char cls[64] = "";
     GetClassNameA(g_hwnd, cls, sizeof cls);
     logf("game window %p (class %s) subclassed for the mouse wheel: %s", g_hwnd, cls, g_origProc ? "ok" : "failed");
-}
-
-// ---- logging helpers ----
-static void log_floats(const char* name, const u8* p, int bytes) {
-    for (int o = 0; o < bytes; o += 16) {
-        const float* f = (const float*)(p + o);
-        const u32* u = (const u32*)(p + o);
-        logf("  %s+0x%03x: %12.5g %12.5g %12.5g %12.5g   (%08x %08x %08x %08x)", name, o, f[0], f[1], f[2], f[3],
-             u[0], u[1], u[2], u[3]);
-    }
-}
-
-// Planet-up search (F9): unit vectors in the application object (the camera manager sits at app+0x92CE40, app size
-// 0x986A30, 2026-12-21 exe) that are at right angles to the game camera's right row and roughly along its up row.
-// On foot the game camera is level, so the planet's up is one of them; two F9 presses at different places on a
-// planet show which offset keeps matching.
-const u64 APP_TO_MGR = 0x92CE40, APP_SIZE = 0x986A30;
-// The planet's up at the player (F9 searches only): the same unit vector is kept in ~17 places in the application
-// object (F9 scan, 2026-12-24, on foot); this is one of them (16-byte aligned). Build 17's level mode used it with a
-// planet centre copy at app+0x57AAE0, which stayed on the first planet; build 18 reads the planet table instead.
-const u64 APP_PLANET_UP = 0x57A820;
-static int scan_up(u8* app, V3 right, V3 up, u32* offs, float (*vals)[3], int maxN) {
-    int n = 0;
-    __try {
-        for (u64 o = 0; o + 16 <= APP_SIZE && n < maxN; o += 4) {
-            const float* f = (const float*)(app + o);
-            if (!(f[0] == f[0]) || !(f[1] == f[1]) || !(f[2] == f[2])) continue;
-            double l = (double)f[0] * f[0] + (double)f[1] * f[1] + (double)f[2] * f[2];
-            if (l < 0.998 || l > 1.002) continue;
-            V3 v = {f[0], f[1], f[2]};
-            if (fabs(dot(v, right)) > 0.02 || dot(v, up) < 0.3) continue;
-            offs[n] = (u32)o; vals[n][0] = f[0]; vals[n][1] = f[1]; vals[n][2] = f[2]; n++;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        n = -1 - n;
-    }
-    return n;
-}
-
-// Planet-centre search (F9): positions X in the application object with the player straight "up" from them:
-// normalize(P - X) = planet up, P = the game camera's absolute position (close enough to the player's on foot:
-// tolerance 0.5 degrees, distance 100 m .. 10,000 km). Floats (4-aligned) and doubles (8-aligned).
-static int scan_centre(u8* app, V3 P, V3 U, u32* offs, double (*vals)[4], int maxN) {
-    int n = 0;
-    __try {
-        for (u64 o = 0; o + 24 <= APP_SIZE && n < maxN; o += 4) {
-            for (int dbl = 0; dbl < 2; dbl++) {
-                if (dbl && (o & 7)) continue;
-                V3 X;
-                if (dbl) { const double* d = (const double*)(app + o); X = {d[0], d[1], d[2]}; }
-                else { const float* f = (const float*)(app + o); X = {f[0], f[1], f[2]}; }
-                if (!(X.x == X.x) || !(X.y == X.y) || !(X.z == X.z)) continue;
-                V3 d = P - X;
-                double l = sqrt(dot(d, d));
-                if (l < 100 || l > 1e7 || dot(d, U) < l * 0.99996) continue;
-                offs[n] = (u32)o | (dbl ? 0x80000000u : 0);
-                vals[n][0] = X.x; vals[n][1] = X.y; vals[n][2] = X.z; vals[n][3] = l;
-                if (++n >= maxN) break;
-            }
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        n = -1 - n;
-    }
-    return n;
-}
-
-static void log_planets();
-static void dump(u8* m) {
-    logf("---- F9 dump: mode %d, detached %d, our camera %d, game fly camera %d, active cameras 0x%08x",
-         *(int*)(m + g_offMode), m[OFF_DETACHED], C.on, C.gameFly, *(u32*)(m + OFF_ACTIVE_BITS));
-    log_floats("origin (mgr+0x40)", m + OFF_ORIGIN, 16);
-    log_floats("game state", m + OFF_GAME_STATE, 0x100);
-    log_floats("debug state", m + OFF_DEBUG_STATE, 0x100);
-    log_floats("fly", m + OFF_FLY, 0x200);
-    u8* im = g_inputGlobal ? (u8*)*g_inputGlobal : nullptr;
-    if (im) log_floats("input axes", im + OFF_INPUT_DEVICE + OFF_AXES, 0x80);
-    if (C.on) logf("our camera: pos %.3f %.3f %.3f, forward %.4f %.4f %.4f, up %.4f %.4f %.4f, speed %.2f, fov %.2f (%s)",
-                   C.pos.x, C.pos.y, C.pos.z, C.F.x, C.F.y, C.F.z, C.Up.x, C.Up.y, C.Up.z, C.speed, C.fov,
-                   C.fovSet ? "ours" : "game's");
-
-    u8* gs = m + OFF_GAME_STATE;
-    V3 right = norm(v3((float*)gs)), up = norm(v3((float*)(gs + 0x10)));
-    static u32 offs[400];
-    static float vals[400][3];
-    int n = scan_up(m - APP_TO_MGR, right, up, offs, vals, 400);
-    bool fault = n < 0;
-    if (fault) n = -1 - n;
-    logf("planet table (exe+0x%llx):", g_planets ? (u64)(g_planets - g_base) : 0);
-    log_planets();
-    logf("planet-up search: game camera right %.4f %.4f %.4f, up %.4f %.4f %.4f; %d unit vectors at right angles to right%s",
-         right.x, right.y, right.z, up.x, up.y, up.z, n, fault ? " (stopped at an unreadable address)" : "");
-    for (int i = 0; i < n; i++)
-        logf("  app+0x%06x (%s+0x%x): %.5f %.5f %.5f  (. up row %.4f)", offs[i],
-             offs[i] >= APP_TO_MGR && offs[i] < APP_TO_MGR + 0x4000 ? "manager" : "app",
-             offs[i] >= APP_TO_MGR && offs[i] < APP_TO_MGR + 0x4000 ? (u32)(offs[i] - APP_TO_MGR) : offs[i],
-             vals[i][0], vals[i][1], vals[i][2], dot({vals[i][0], vals[i][1], vals[i][2]}, up));
-
-    const float* pu = (const float*)(m - APP_TO_MGR + APP_PLANET_UP);
-    V3 U = {pu[0], pu[1], pu[2]};
-    V3 P = v3((float*)(gs + 0x30)) + v3((float*)(gs + 0x40));
-    static u32 coffs[200];
-    static double cvals[200][4];
-    int cn = scan_centre(m - APP_TO_MGR, P, U, coffs, cvals, 200);
-    fault = cn < 0;
-    if (fault) cn = -1 - cn;
-    logf("planet-centre search: game camera at %.2f %.2f %.2f, planet up (app+0x%llx) %.5f %.5f %.5f; %d candidates%s",
-         P.x, P.y, P.z, APP_PLANET_UP, U.x, U.y, U.z, cn, fault ? " (stopped at an unreadable address)" : "");
-    for (int i = 0; i < cn; i++)
-        logf("  app+0x%06x %s: %.3f %.3f %.3f  (distance %.2f)", coffs[i] & 0x7FFFFFFF,
-             coffs[i] & 0x80000000u ? "doubles" : "floats", cvals[i][0], cvals[i][1], cvals[i][2], cvals[i][3]);
-}
-
-// ---- Ctrl+F5: the game's fly camera, with a log of how it moves (to check kAtSign and the mouse axes) ----
-static struct {
-    V3 pos, at;
-    bool have;
-    V3 dPos, dAt;
-    double ax, ay;
-    int keys;
-    DWORD next;
-} CALIB;
-
-static void calibrate(u8* st) {
-    V3 pos = v3((float*)(st + 0x30)) + v3((float*)(st + 0x40));
-    V3 r0 = norm(v3((float*)st)), r1 = norm(v3((float*)(st + 0x10))), at = norm(v3((float*)(st + 0x20)));
-    if (CALIB.have) {
-        CALIB.dPos = CALIB.dPos + (pos - CALIB.pos);
-        CALIB.dAt = CALIB.dAt + (at - CALIB.at);
-    }
-    CALIB.pos = pos; CALIB.at = at; CALIB.have = true;
-    CALIB.ax += axis(AXIS_MOUSE_X); CALIB.ay += axis(AXIS_MOUSE_Y);
-    int k = (fc::down('W') << 0) | (fc::down('S') << 1) | (fc::down('A') << 2) | (fc::down('D') << 3) |
-            (fc::down('E') << 4) | (fc::down('Q') << 5);
-    CALIB.keys |= k;
-    DWORD now = GetTickCount();
-    if (now - CALIB.next < 0x80000000u) {
-        if (CALIB.keys || CALIB.ax != 0 || CALIB.ay != 0) {
-            double d = sqrt(dot(CALIB.dPos, CALIB.dPos));
-            logf("game fly camera, last 0.25 s: keys %s%s%s%s%s%s moved %.3f: along right %+.3f up %+.3f at %+.3f; "
-                 "mouse axes x %+.4f y %+.4f; look turned: towards right %+.4f, towards up %+.4f",
-                 CALIB.keys & 1 ? "W" : "", CALIB.keys & 2 ? "S" : "", CALIB.keys & 4 ? "A" : "", CALIB.keys & 8 ? "D" : "",
-                 CALIB.keys & 16 ? "E" : "", CALIB.keys & 32 ? "Q" : "", d, dot(CALIB.dPos, r0), dot(CALIB.dPos, r1),
-                 dot(CALIB.dPos, at), CALIB.ax, CALIB.ay, dot(CALIB.dAt, r0), dot(CALIB.dAt, r1));
-        }
-        CALIB.dPos = CALIB.dAt = {0, 0, 0};
-        CALIB.ax = CALIB.ay = 0;
-        CALIB.keys = 0;
-        CALIB.next = now + 250;
-    }
 }
 
 // ---- our camera ----
@@ -687,11 +537,6 @@ static void own_update(u8* m, u8* st) {
 }
 
 static void fly_update(void* fly, float dt, u8* state) {
-    if (C.gameFly) {
-        g_origFlyUpdate(fly, dt, state);
-        calibrate(state);
-        return;
-    }
     if (C.on) { own_update((u8*)*g_mgrGlobal, state); return; }
     g_origFlyUpdate(fly, dt, state);
 }
@@ -791,7 +636,6 @@ static void panelInit() {
 }
 
 // ---- per-frame, on the game thread (manager update) ----
-static fc::Press g_dump;
 static int g_lastState = -12345;
 static int g_lastMode = -1;
 static u64 g_frames;
@@ -840,15 +684,15 @@ extern "C" void freecam_on_frame(void* mgr) {
     if (mode != g_lastMode) {
         if (g_lastMode != -1) log_cams(m, "debug camera mode changed by the game");
         g_lastMode = mode;
-        if (!mode && (C.on || C.gameFly)) {
-            C.on = C.gameFly = false;
+        if (!mode && C.on) {
+            C.on = false;
             hud_restore();
             logf("camera off (the game left the mode)");
         }
     }
 
     bool focused = game_focused();
-    g_in = fc::controls(C.on || C.gameFly, focused, fc::P.visible);
+    g_in = fc::controls(C.on, focused, fc::P.visible);
     if (C.on && g_in.notches) { C.speed = fc::wheelSpeed(C.speed, (float)g_in.notches, fc::K.wheelStep); logf("speed %.2f m/s", C.speed); }
     {
         static LARGE_INTEGER last;
@@ -860,27 +704,17 @@ extern "C" void freecam_on_frame(void* mgr) {
         if (C.on && focused) fc::panelPoll(g_in);
         fc::panelUpdate(g_hwnd, C.on);
     }
-    if (g_dump(VK_F9, focused)) dump(m);
     if (!g_in.open && !g_in.exit) return;
 
-    if (C.on || C.gameFly) {
-        bool wasOwn = C.on;
-        C.on = C.gameFly = false;
+    if (C.on) {
+        C.on = false;
         hud_restore();
         set_mode(m, 0);
-        log_cams(m, wasOwn ? "camera off" : "game fly camera off");
+        log_cams(m, "camera off");
         return;
     }
     if (!g_flyVtable) { logf("fly camera not hooked: F5 does nothing"); return; }
     hook_window();
-    if (fc::down(VK_CONTROL)) {
-        C.gameFly = true;
-        CALIB.have = false;
-        CALIB.next = GetTickCount() + 250;
-        set_mode(m, 1);
-        log_cams(m, "Ctrl+F5: the game's own fly camera on (its keys: W/A/S/D/E/Q, Up/Down speed); movement logged");
-        return;
-    }
     fc::reloadSettings();
     g_iniS = S;
 
@@ -897,7 +731,7 @@ extern "C" void freecam_on_frame(void* mgr) {
 // ---- setup thread ----
 static DWORD WINAPI worker(void*) {
     fc::gameDefault(&fc::K.freeRotation, "1");   // this camera has always turned about its own axes
-    fc::loadSettings("NoMansSky", kSettings, kSettingCount);
+    fc::loadSettings("NoMansSky", "No Man's Sky", kSettings, kSettingCount);
     fc::pad::start();
     g_iniS = S;
     panelInit();
@@ -947,7 +781,7 @@ static DWORD WINAPI worker(void*) {
     g_orig_update = vt[SLOT_UPDATE / 8];
     g_newVtable[SLOT_UPDATE / 8] = (void*)freecam_update_thunk;
     InterlockedExchangePointer((void**)mgr, g_newVtable);
-    logf("hooked camera manager update; F5 = free camera, Ctrl+F5 = the game's fly camera (movement logged), F9 = dump");
+    logf("hooked camera manager update");
     for (int i = 0; i < 300; i++) {
         Sleep(1000);
         if (g_frames) { logf("update hook running (%llu frames so far)", g_frames); break; }

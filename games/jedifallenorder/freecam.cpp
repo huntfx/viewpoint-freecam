@@ -249,7 +249,7 @@ static fc::Setting kSettings[] = {
 };
 static const int kSettingCount = sizeof kSettings / sizeof *kSettings;
 static const char* game_id() { return "JediFallenOrder"; }
-static void load_settings() { fc::loadSettings(game_id(), kSettings, kSettingCount); }
+static void load_settings() { fc::loadSettings(game_id(), "STAR WARS Jedi: Fallen Order", kSettings, kSettingCount); }
 static fc::Setting* command_for(const char* key) {
     for (fc::Setting& s : kSettings) if (strcmp(s.section, "Commands") == 0 && _stricmp(s.key, key) == 0) return &s;
     return nullptr;

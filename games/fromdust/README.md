@@ -32,4 +32,3 @@ A grey field of view is the game's own.
 ## Limits
 - Cutscenes show their own camera, not the free camera's.
 - The settings panel is a separate window, so it shows only in windowed or borderless mode.
-- The game was made for a high camera looking down: low or sideways views show the map's edges and unfinished scenery.

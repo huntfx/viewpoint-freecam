@@ -311,48 +311,49 @@ inline Setting kShared[] = {
     {"Keys", "Open", ST_KEY, &K.open, 0, "Camera on / off."},
     {"Keys", "Exit", ST_KEY, &K.exit, 0, "Return to the game."},
     {"Keys", "Panel", ST_KEY, &K.panel, 0, "Settings panel on / off while the camera is on."},
-    {"Keys", "Pause", ST_KEY, &K.pause, 0, "Game paused / running, e.g. F6; none = only from the panel's Game row (Redout, Gravel, From Dust,\nDying Light, Titan Quest)."},
-    {"Camera", "PanelOnStart", ST_INT, &K.panelOnStart, 0, "1 = the settings panel shows when the camera goes on."},
-    {"Camera", "PanelInFrame", ST_INT, &K.panelInFrame, 0, "1 = the settings panel is drawn into the game's picture, so it also shows in exclusive fullscreen\n(Direct3D 11 games; others use 0 anyway); 0 = its own window over the game (windowed / borderless only)."},
-    {"Camera", "WheelSpeedStep", ST_FLOAT, &K.wheelStep, 0, "Mouse wheel: each notch up multiplies the flying speed by this, each notch down divides by it."},
-    {"Camera", "MouseLook", ST_STR, K.mouseLook, sizeof K.mouseLook, "always = the mouse looks around without a button (Redout: right click pauses it); hold = only while the\nright button is held (Redout, Gravel)."},
-    {"Camera", "MouseSensitivity", ST_FLOAT, &K.mouseSens, 0, "Mouse look: degrees per mouse count (Titan Quest: per pixel the cursor would move). The controller's is\n[Pad] LookSpeed."},
-    {"Camera", "InvertY", ST_INT, &K.invertY, 0, "1 = mouse up / down flipped (mouse forward looks down)."},
-    {"Camera", "RollSpeed", ST_FLOAT, &K.rollSpeed, 0, "Q / E roll: degrees a second while held, before Shift / Alt (not Titan Quest: its camera can't roll)."},
-    {"Camera", "FreeRotation", ST_INT, &K.freeRotation, 0, "1 = turns about the camera's own axes, as in a spaceship: no limit looking up / down, mouse up always\nlooks towards the top of the screen, Q / E rolls about the view, Space / Ctrl move along the screen's up.\n0 = turns about the world's up (No Man's Sky: the planet's), with Q / E tilting the picture (not Titan Quest: its\ncamera can't roll; No Man's Sky's own default is 1)."},
-    {"Camera", "KeepOnLevelChange", ST_INT, &K.keepOnLevelChange, 0, "1 = after a level change (e.g. race start) the camera switches on again in the new level (Redout, Gravel)."},
-    {"Camera", "PauseOnOpen", ST_INT, &K.pauseOnOpen, 0, "1 = the game pauses while the camera is on (unless it was paused already) (Redout, Gravel, Dying Light, From Dust, Titan Quest)."},
-    {"Camera", "KeepLook", ST_INT, &K.keepLook, 0, "1 = start from the previous camera's look (its post-process: depth of field, colour, photo-mode\neffects); 0 = engine defaults (Redout, Gravel)."},
-    {"Pad", "Enabled", ST_INT, &K.padOn, 0, "1 = the camera can be flown with a controller, which the game doesn't see meanwhile. Left stick: fly, right stick:\nlook, D-pad up / down: speed; with the settings panel shown the D-pad works the panel. 0 = controllers left alone."},
-    {"Pad", "Open", ST_PAD, &K.padOpen, 0, "Camera on / off. None = keyboard only. Buttons: A, B, X, Y, LB, RB, LT, RT, LS / RS (stick clicks), Start, Back,\nUp, Down, Left, Right, or PlayStation names (Cross, L1, L3, Options, ...). Several joined with + must be held\ntogether, e.g. LS+RS; the game still sees the buttons that open the camera, so pick some it doesn't use."},
+    {"Keys", "Pause", ST_KEY, &K.pause, 0, "Pause / unpause the game, e.g. F6. none = no key (use the settings panel instead)."},
+    {"Camera", "PanelOnStart", ST_INT, &K.panelOnStart, 0, "1 = show the settings panel when the camera is opened."},
+    {"Camera", "PanelInFrame", ST_INT, &K.panelInFrame, 0, "1 = draw the settings panel as part of the game's picture, so it also shows in exclusive fullscreen.\n0 = draw it as a window on top of the game (windowed / borderless only)."},
+    {"Camera", "WheelSpeedStep", ST_FLOAT, &K.wheelStep, 0, "How much each notch of the mouse wheel changes the flying speed (1.25 = 25% faster)."},
+    {"Camera", "MouseLook", ST_STR, K.mouseLook, sizeof K.mouseLook, "always = the mouse looks around without holding a button.\nhold = only while the right button is held, in games that support it."},
+    {"Camera", "MouseSensitivity", ST_FLOAT, &K.mouseSens, 0, "Mouse look speed."},
+    {"Camera", "InvertY", ST_INT, &K.invertY, 0, "1 = invert mouse up / down."},
+    {"Camera", "RollSpeed", ST_FLOAT, &K.rollSpeed, 0, "Q / E roll speed, in degrees per second."},
+    {"Camera", "FreeRotation", ST_INT, &K.freeRotation, 0, "0 = the horizon stays level when you look around.\n1 = turn freely in any direction, like a spaceship."},
+    {"Camera", "KeepOnLevelChange", ST_INT, &K.keepOnLevelChange, 0, "1 = reopen the camera after a level change, in games that support it."},
+    {"Camera", "PauseOnOpen", ST_INT, &K.pauseOnOpen, 0, "1 = pause the game while the camera is open."},
+    {"Camera", "KeepLook", ST_INT, &K.keepLook, 0, "1 = keep the game's current picture effects (depth of field, colour, ...) when the camera is opened.\n0 = start without them."},
+    {"Pad", "Enabled", ST_INT, &K.padOn, 0, "1 = fly with a controller. The game ignores it while the camera is open.\nLeft stick: fly, right stick: look, D-pad up / down: speed (or the settings panel, while it's shown)."},
+    {"Pad", "Open", ST_PAD, &K.padOpen, 0, "Camera on / off. Join buttons with + to need them held together, e.g. LS+RS. The game also sees these\nbuttons, so pick some it doesn't use.\nButtons: A, B, X, Y, LB, RB, LT, RT, LS, RS, Start, Back, Up, Down, Left, Right, None, or PlayStation\nnames (Cross, L1, L3, Options, ...)."},
     {"Pad", "Exit", ST_PAD, &K.padExit, 0, "Return to the game."},
     {"Pad", "Panel", ST_PAD, &K.padPanel, 0, "Settings panel on / off."},
-    {"Pad", "Pause", ST_PAD, &K.padPause, 0, "Game paused / running, while the camera is on."},
-    {"Pad", "Up", ST_PAD, &K.padUp, 0, "Held: up (a trigger: faster the further it's pressed)."},
-    {"Pad", "Down", ST_PAD, &K.padDown, 0, "Held: down."},
-    {"Pad", "ZoomIn", ST_PAD, &K.padZoomIn, 0, "Held: zooms in."},
-    {"Pad", "ZoomOut", ST_PAD, &K.padZoomOut, 0, "Held: zooms out."},
-    {"Pad", "RollLeft", ST_PAD, &K.padRollLeft, 0, "Held: rolls as Q."},
-    {"Pad", "RollRight", ST_PAD, &K.padRollRight, 0, "Held: rolls as E."},
-    {"Pad", "Fast", ST_PAD, &K.padFast, 0, "Held: faster, as Shift; in the settings panel: steps 5 times as big."},
-    {"Pad", "Slow", ST_PAD, &K.padSlow, 0, "Held: slower, as Alt; in the settings panel: steps a fifth as big."},
-    {"Pad", "Reset", ST_PAD, &K.padReset, 0, "As R: resets the settings panel's selected row, or roll and zoom while it's hidden."},
-    {"Pad", "LookSpeed", ST_FLOAT, &K.padLookSpeed, 0, "Right stick pushed all the way: degrees a second."},
-    {"Pad", "DeadZone", ST_FLOAT, &K.padDeadZone, 0, "Part of a stick's travel around the middle that does nothing (0.15 = 15%)."},
-    {"Pad", "InvertY", ST_INT, &K.padInvertY, 0, "1 = right stick up / down flipped (stick up looks down)."},
+    {"Pad", "Pause", ST_PAD, &K.padPause, 0, "Pause / unpause the game."},
+    {"Pad", "Up", ST_PAD, &K.padUp, 0, "Hold to move up."},
+    {"Pad", "Down", ST_PAD, &K.padDown, 0, "Hold to move down."},
+    {"Pad", "ZoomIn", ST_PAD, &K.padZoomIn, 0, "Hold to zoom in."},
+    {"Pad", "ZoomOut", ST_PAD, &K.padZoomOut, 0, "Hold to zoom out."},
+    {"Pad", "RollLeft", ST_PAD, &K.padRollLeft, 0, "Hold to roll left."},
+    {"Pad", "RollRight", ST_PAD, &K.padRollRight, 0, "Hold to roll right."},
+    {"Pad", "Fast", ST_PAD, &K.padFast, 0, "Hold to fly faster, or to take bigger steps in the settings panel."},
+    {"Pad", "Slow", ST_PAD, &K.padSlow, 0, "Hold to fly slower, or to take smaller steps in the settings panel."},
+    {"Pad", "Reset", ST_PAD, &K.padReset, 0, "Reset roll and zoom, or the selected row of the settings panel while it's shown."},
+    {"Pad", "LookSpeed", ST_FLOAT, &K.padLookSpeed, 0, "Right stick look speed, in degrees per second."},
+    {"Pad", "DeadZone", ST_FLOAT, &K.padDeadZone, 0, "How far a stick has to move before it does anything (0.15 = 15%)."},
+    {"Pad", "InvertY", ST_INT, &K.padInvertY, 0, "1 = invert right stick up / down."},
 };
 constexpr int kSharedCount = sizeof kShared / sizeof *kShared;
 
 inline const char kSharedHeader[] =
-    "; viewpoint-freecam: settings shared by every game's free camera.\r\n"
-    "; Each setting is listed with its default, commented out (';'). Remove the ';' to use your own value; a\r\n"
-    "; commented default is updated when a newer build changes it. Any setting here can also be set in a game's own\r\n"
-    "; file (same section), which wins for that game. Settings are read when the game starts and again each time\r\n"
-    "; the camera goes on. Keys: F1-F24, A-Z, 0-9, Tab, Esc, Space, Enter, Shift, Ctrl, Alt, Insert,\r\n"
-    "; Delete, Home, End, PageUp, PageDown, Up, Down, Left, Right, Numpad0-9, Mouse4, Mouse5, ... or a virtual-key\r\n"
-    "; code (0x74).";
+    "; Viewpoint Freecam settings for every game.\r\n"
+    "; To change a setting, remove the ';' in front of it and edit the value.\r\n"
+    "; The values will be applied when the camera next opens.\r\n"
+    "; To change it for one game only, put it in that game's file instead, under the same [section].\r\n"
+    ";\r\n"
+    "; Keys: F1-F24, A-Z, 0-9, Tab, Esc, Space, Enter, Shift, Ctrl, Alt, Insert, Delete, Home, End, PageUp,\r\n"
+    "; PageDown, Up, Down, Left, Right, Numpad0-Numpad9, MiddleMouse, Mouse4, Mouse5, none.";
 
 inline char g_game[48];   // this game's settings / log name, e.g. "TitanQuest"
+inline char g_title[80];  // its name as players know it, e.g. "Titan Quest Anniversary Edition" (top of its settings file)
 
 // A game's own default for a shared setting (e.g. No Man's Sky's FreeRotation=1): call before loadSettings. Its
 // commented default goes into the game's file; lookup: game file > settings.ini > this > the built-in default.
@@ -410,9 +411,10 @@ inline void readSettingsFiles(const char* game, Setting* own, int nOwn) {
     if (!sh.existed) sh.insert(0, kSharedHeader);
     if (!gm.existed) {
         char h[600];
-        snprintf(h, sizeof h, "; viewpoint-freecam: %s settings. Defaults are listed commented out (';'); remove the ';' to\r\n"
-                 "; use your own value. Settings from settings.ini can also be set here (same section and name), for\r\n"
-                 "; this game only.", game);
+        snprintf(h, sizeof h, "; Viewpoint Freecam settings for %s.\r\n"
+                 "; To change a setting, remove the ';' in front of it and edit the value.\r\n"
+                 "; The values will be applied when the camera next opens.\r\n"
+                 "; Anything from settings.ini can also be put here, to change it for this game only.", g_title);
         gm.insert(0, h);
     }
     char v[600];
@@ -420,7 +422,7 @@ inline void readSettingsFiles(const char* game, Setting* own, int nOwn) {
         Setting& s = kShared[i];
         sh.ensureDefault(s.section, s.key, s.def, s.help);
         const char* gd = gameDefaultFor(s.ptr);
-        if (gd) gm.ensureDefault(s.section, s.key, gd, "This game's own default for a setting from settings.ini (an active line there also applies here).");
+        if (gd) gm.ensureDefault(s.section, s.key, gd, "This game's default for the setting in settings.ini.");
         const char* from = nullptr;
         if (gm.get(s.section, s.key, v, sizeof v)) from = "game file";
         else if (sh.get(s.section, s.key, v, sizeof v)) from = "settings.ini";
@@ -444,7 +446,9 @@ inline void readSettingsFiles(const char* game, Setting* own, int nOwn) {
              game, !gm.existed ? "created" : gm.changed ? "updated" : "read");
     if (!ok1 || !ok2) logf("settings: writing a settings file failed (%lu)", err);
 }
-inline void loadSettings(const char* game, Setting* own, int nOwn) {
+// game: file name without .ini; title: the game's name as players know it.
+inline void loadSettings(const char* game, const char* title, Setting* own, int nOwn) {
+    snprintf(g_title, sizeof g_title, "%s", title);
     readSettingsFiles(game, own, nOwn);
     g_fileK = K;
 }
@@ -456,7 +460,8 @@ inline void reloadSettings() {
     if (!g_game[0]) return;
     char game[sizeof g_game];
     snprintf(game, sizeof game, "%s", g_game);
-    loadSettings(game, g_own, g_ownN);
+    readSettingsFiles(game, g_own, g_ownN);
+    g_fileK = K;
 }
 
 // Re-reads one of this game's settings from its file now (e.g. a console-command key, so the file can be edited while

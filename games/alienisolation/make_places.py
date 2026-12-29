@@ -12,7 +12,7 @@ from pathlib import Path
 
 # name: (address offset in the Epic exe, what it is). A function starts at its place; "at" can have code before it too.
 FUNCTIONS = {
-    'F_HANDOFF': (0x41CC0, 'view hand-off'), 'F_UPDATE': (0x44E50, 'camera update'),
+    'F_HANDOFF': (0x41CC0, 'view hand-off'),
     'F_PAUSE': (0x385380, 'pause'), 'F_RESUME': (0x385450, 'resume'),
     'F_ROOMS': (0x64DBE0, 'rooms to draw'), 'F_VIEWPOINT': (0x64DA90, 'room viewpoint'),
     'F_RUN_JOBS': (0x53B900, 'drawing jobs, run'), 'F_EMPTY': (0x50D3D0, 'drawing jobs, empty'),
@@ -34,18 +34,16 @@ CODE = {
     'LIGHT_A': (0x55F391, 'baked lighting changed'), 'LIGHT_B': (0x5677ED, 'baked lighting changed 2'),
 }
 DATA = {
-    'G_GAME': 0x130D1A8, 'G_PAUSE': 0x130DE6C, 'G_HWND': 0x12614B8, 'G_ZONE_ON': 0x13682F4, 'G_ZONE': 0x13682F0,
+    'G_PAUSE': 0x130DE6C, 'G_HWND': 0x12614B8,
     'G_ROOMS': 0x17F87D0, 'G_VIEWS': 0x1376BB0, 'G_MODELS': 0x15E3E38, 'G_TEXTURES': 0x15E5EC0,
     'G_QUEUE_IN': 0x1323F54, 'G_QUEUE_OUT': 0x1323F58, 'G_QUEUE_SIZE': 0x125DF60,
-    'G_JOBS': 0x15DBA10, 'G_JOBS_AFTER': 0x15DC620, 'G_RESULTS': 0x15CA1C0, 'G_GROUPS': 0x15DA1C0, 'G_DEVICE': 0x17EF77C,
-    'G_PICTURE': 0x15E0B20,
+    'G_JOBS': 0x15DBA10, 'G_JOBS_AFTER': 0x15DC620, 'G_RESULTS': 0x15CA1C0, 'G_GROUPS': 0x15DA1C0,
 }
 # Code that uses the same offsets inside the game's objects as freecam.cpp: found = they are still the same.
 LAYOUT = [
     (0x41CDD, 'free camera, moves'), (0x41CEF, 'free camera, in use'), (0x41D16, 'camera, position and rotation'), (0x41E7D, 'camera, field of view'),
     (0x41ED8, 'camera, its character and room'), (0x41F16, "character's room"), (0x42067, 'camera, no-room flag'),
     (0x506767, 'view, no-room flag'), (0x5067A3, "view's room"),
-    (0x503866, 'picture, motion blur'), (0x50387C, 'picture, depth of field'), (0x55B8F3, 'picture switches'),
     (0x4BC790, 'heap, free bytes'), (0x3FD350, 'physics queue full'), (0x543093, 'drawing jobs, first'),
     (0x504525, 'object position, buffer number'), (0x5046C4, 'object position, buffer number 2'),
 ]

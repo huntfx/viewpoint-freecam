@@ -37,7 +37,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 26;
+static const int BUILD = 27;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -149,7 +149,7 @@ static bool camera_key(UINT vk) {
     switch (vk) {
     case 'W': case 'A': case 'S': case 'D': case 'Q': case 'E': case 'Z': case 'X': case 'R':
     case VK_SPACE: case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL: case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
-    case VK_MENU: case VK_LMENU: case VK_RMENU: case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_F9:
+    case VK_MENU: case VK_LMENU: case VK_RMENU: case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN:
         return true;
     }
     return false;
@@ -412,7 +412,6 @@ static void panel_setup() {
 }
 
 // ---- the controller detour (game thread) ----
-static fc::Press g_dump;
 static fc::Controls g_in;   // this frame's keys and controller (read in before_controller)
 static u64 g_frames;
 static int g_lastState = -1;
@@ -476,7 +475,6 @@ static void before_controller() {
         g_lastState = state;
     }
     if (C.on && !C.needInit && state == 0) turn_off("the game left photo mode");
-    if (g_dump(VK_F9, focused)) log_rows("F9");
 
     g_in = fc::controls(C.on, focused, fc::P.visible);
     if (!g_in.open && !g_in.exit) return;
@@ -571,7 +569,7 @@ static bool install_hook() {
 }
 
 static DWORD WINAPI worker(void*) {
-    fc::loadSettings("GodOfWar", kSettings, kSettingCount);
+    fc::loadSettings("GodOfWar", "God of War", kSettings, kSettingCount);
     fc::pad::start();
     panel_setup();
     InterlockedExchange(&g_settingsLoaded, 1);

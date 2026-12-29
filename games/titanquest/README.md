@@ -14,9 +14,7 @@ Drives the game's own free-fly camera. Keys and settings not listed here follow 
 | Q / E | not used: the game's camera has no roll |
 | **Shadows** = F11 | shadows on / off while flying |
 | **Portals** = F7 | view through doors and cave entrances on / off |
-| **AreaDump** = F8 | test: log every area drawn in the next frame |
 | **CaveLight** = F9 | minimum cave light on / off |
-| **DoorOverlay** = F10 | test: the game's door view over the main view on / off |
 | Print Screen | not used: the game's own screenshot key works |
 
 The bold keys are in `[Keys]` of `TitanQuest.ini`.
@@ -38,12 +36,12 @@ Ambient cave light only shows inside caves. Game can't be changed in multiplayer
 - `[Loading]` how areas load and unload while flying.
 - `[Memory]` the memory guard.
 - `[Caves and doors]` what is drawn through doors and cave entrances.
+- `MouseSensitivity` is per pixel the cursor would move, so Windows' pointer speed and acceleration count too.
 - Shared settings it ignores: MouseLook, RollSpeed and FreeRotation (the game's free-fly mode takes only yaw / pitch), KeepOnLevelChange, KeepLook.
 
 ## Limits
-- The game is 32-bit and runs out of address space if too much of the world is loaded. The memory guard stops new areas loading near that point, so distant areas can wait a while.
-- Past a far plane of about 12,000, areas flash invisible: the game's own choice of which areas are in view starts jumping around.
+- Distant areas can wait a while to load: the game is 32-bit, and the memory guard stops new ones when its memory is nearly full.
+- Past a far plane of about 12,000, areas flash invisible.
 - Mouse clicks still reach the game while flying.
-- `MouseSensitivity` is per pixel the cursor would move, so Windows' pointer speed and acceleration count too.
 - The game's HUD stays on screen.
 - With the game's Direct3D 9 renderer the settings panel is a separate window, so it shows only in windowed or borderless mode (with Direct3D 11 it's drawn into the picture).

@@ -63,7 +63,7 @@ typedef unsigned int u32;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 10;
+static const int BUILD = 11;
 
 // ---- places in the game's code and data (offsets from the exe's base) ----
 // Functions F_, calls CALL_, pause checks GATE_ and so on are in the code, G_ in the data: values in places.h.
@@ -78,19 +78,16 @@ static const int BUILD = 10;
 //  CALL_BUFFER the call that makes an object's position buffer, F_BUFFER the function; LIGHT_A / _B "has its baked lighting
 //      changed", two kinds of object; F_CHANGED what they ask (object, mark); F_RECORD an object's record; F_WRITE write
 //      values into the bound buffer
-//  G_GAME pointer: the game's systems, +0x58 camera manager      G_PAUSE pointer: +0 reasons to pause asked for, +4 in effect
-//  G_HWND the game's window                                      G_ZONE_ON u8: drawing locked to one zone, G_ZONE int: that one
+//  G_PAUSE pointer: +0 reasons to pause asked for, +4 in effect
+//  G_HWND the game's window
 //  G_ROOMS pointer: room manager, +0x34 its viewpoints           G_VIEWS pointer: the views, +0x8C the main one, its room +0x330
 //  G_MODELS, G_TEXTURES the two streamers (objects): +0x4C requests waiting, +0x60 heap
 //  G_QUEUE_IN / _OUT / _SIZE u32: physics commands put in / taken out so far, room for
 //  G_JOBS, G_JOBS_AFTER the jobs, and what is done with each one's result after; G_RESULTS the results, 0x200 bytes a job
-//  G_GROUPS the objects' groups, +0x54 their buffer numbers      G_DEVICE pointer: the renderer's device
-//  G_PICTURE the renderer's picture settings (an object, not a pointer)
+//  G_GROUPS the objects' groups, +0x54 their buffer numbers
 #include "places.h"
 const u32 V_HEAP_FREE = 0x20;            // heap's vtable: free bytes; heap +0x0C / +0x10 blocks taken / given back, +0xB0 blocks at most
 const u32 DEV_BUFFERS_LEFT = 0x1B5234;   // u16 in the device: buffers still free
-const u32 PIC_BLUR = 0x1B2D, PIC_DOF = 0x1B2E;                    // u8: motion blur / depth of field are drawn
-const u32 PIC_BLUR_AMOUNT = 0x1988, PIC_DOF_AMOUNT = 0x1A34;      // float: how strong the level has them now
 const u32 M_ACTIVE = 0x1D8, M_FREE = 0x1F0, M_ROOM = 0x21C, M_USE_FREE = 0x221;   // camera manager; +0x21C the player's room
 const u32 CAM_ROT = 0x2C, CAM_POS = 0x3C, CAM_FOV = 0x48, CAM_NEAR = 0x4C, CAM_FAR = 0x50, CAM_OWNER = 0x148, CAM_MOVES = 0x14D, CAM_NO_ROOM = 0x150;
 const u32 PAUSE_MENU = 0x401, PAUSE_ANY = 0x179FF;                // what the menu uses; what stops the game's clock
@@ -108,11 +105,9 @@ typedef void(__thiscall* ViewpointFn)(void* rooms, u32 view, u32 room);
 // ---- settings (AlienIsolation.ini) ----
 static struct {
     float speed = 4.0f;    // metres a second
-    int loadPaused = 1;    // go on loading rooms while the camera holds the pause
 } S;
 static fc::Setting kSettings[] = {
     {"Camera", "Speed", fc::ST_FLOAT, &S.speed, 0, "Flying speed at the start, in metres per second. The mouse wheel changes it."},
-    {"Rooms", "LoadWhilePaused", fc::ST_INT, &S.loadPaused, 0, "1: load the rooms around the camera also while it has paused the game. 0: only while the game runs."},
 };
 static const int kSettingCount = sizeof kSettings / sizeof *kSettings;
 static volatile LONG g_settingsLoaded;
@@ -157,7 +152,7 @@ static bool camera_key(UINT vk) {
     switch (vk) {
     case 'W': case 'A': case 'S': case 'D': case 'Q': case 'E': case 'Z': case 'X': case 'R':
     case VK_SPACE: case VK_CONTROL: case VK_SHIFT: case VK_MENU:
-    case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_F9:
+    case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN:
         return true;
     }
     return false;
@@ -257,39 +252,7 @@ static void quat_of(const Frame& v, float* q) {
     q[0] = (float)x; q[1] = (float)y; q[2] = (float)z; q[3] = (float)w;
 }
 
-static void log_camera(const char* what, void* cam) {
-    if (!cam) { logf("  %s: none", what); return; }
-    const float *p = &field<float>(cam, CAM_POS), *q = &field<float>(cam, CAM_ROT);
-    logf("  %s %p: pos %.3f %.3f %.3f, rotation %.4f %.4f %.4f %.4f, fov %.2f, near %.4f, far %.1f, bytes +14C..+157 %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x",
-         what, cam, p[0], p[1], p[2], q[0], q[1], q[2], q[3], field<float>(cam, CAM_FOV), field<float>(cam, CAM_NEAR),
-         field<float>(cam, CAM_FAR), field<u8>(cam, 0x14C), field<u8>(cam, 0x14D), field<u8>(cam, 0x14E), field<u8>(cam, 0x14F),
-         field<u8>(cam, 0x150), field<u8>(cam, 0x151), field<u8>(cam, 0x152), field<u8>(cam, 0x153), field<u8>(cam, 0x154),
-         field<u8>(cam, 0x155), field<u8>(cam, 0x156), field<u8>(cam, 0x157));
-}
-static u32 view_room();
-static u32 rooms_loaded();
-static u32 player_room(void* mgr);
-static void log_state(const char* when, void* mgr) {
-    void* ps = *at<void*>(G_PAUSE);
-    logf("%s: manager %p, uses free camera %d, zone lock %d (zone %d), pause reasons %x / %x", when, mgr, field<u8>(mgr, M_USE_FREE),
-         *at<u8>(G_ZONE_ON), *at<int>(G_ZONE), ps ? field<u32>(ps, 0) : 0, ps ? field<u32>(ps, 4) : 0);
-    log_camera("game camera", field<void*>(mgr, M_ACTIVE));
-    log_camera("free camera", field<void*>(mgr, M_FREE));
-    logf("  rooms: view in %d, player in %d, %u loaded or loading", (int)view_room(), (int)player_room(mgr), rooms_loaded());
-    u8* pic = at<u8>(G_PICTURE);
-    logf("  picture: motion blur %d x %.3f, depth of field %d x %.3f, bytes +1B2C..+1B38 %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x, +1B60..+1B64 %02x %02x %02x %02x %02x",
-         pic[PIC_BLUR], field<float>(pic, PIC_BLUR_AMOUNT), pic[PIC_DOF], field<float>(pic, PIC_DOF_AMOUNT), pic[0x1B2C], pic[0x1B2D],
-         pic[0x1B2E], pic[0x1B2F], pic[0x1B30], pic[0x1B31], pic[0x1B32], pic[0x1B33], pic[0x1B34], pic[0x1B35], pic[0x1B36], pic[0x1B37],
-         pic[0x1B38], pic[0x1B60], pic[0x1B61], pic[0x1B62], pic[0x1B63], pic[0x1B64]);
-}
-
 static volatile u8 g_flying;      // the camera is on, for the code that runs on other threads
-static volatile LONG g_batches;   // drawing batches past the first since the last log line
-static volatile LONG g_shared;    // objects made without a position buffer since the last log line
-static u32 buffers_left() {
-    u8* dev = *at<u8*>(G_DEVICE);
-    return dev ? field<u16>(dev, DEV_BUFFERS_LEFT) : 0;
-}
 
 // ---- rooms ----
 static volatile u8 g_roomsRun;   // 1: the pause doesn't stop the rooms (our pause, camera on)
@@ -552,7 +515,6 @@ static u32 player_room(void* mgr) {   // the character the game's camera belongs
 
 static void rooms_frame(void* mgr) {   // every frame, camera on or off
     static bool held;
-    static u32 most;
     u32 waiting = physics_waiting(), size = *at<u32>(G_QUEUE_SIZE);
     bool ours = C.on && C.pausedByUs;
     g_physicsRun = ours;
@@ -560,9 +522,8 @@ static void rooms_frame(void* mgr) {   // every frame, camera on or off
     bool hold = ours && size && waiting > (held ? size / 8 : size / 2);
     if (hold != held) logf("rooms: loading %s, %u of %u physics commands waiting", hold ? "held" : "goes on", waiting, size);
     held = hold;
-    g_roomsRun = ours && S.loadPaused && !hold;
-    if (!C.on) { g_held.clear(); most = 0; return; }
-    if (waiting > most) most = waiting;
+    g_roomsRun = ours && !hold;
+    if (!C.on) { g_held.clear(); return; }
     void* rooms = *at<void*>(G_ROOMS);
     u32 r = view_room();
     if (rooms) {
@@ -571,8 +532,8 @@ static void rooms_frame(void* mgr) {   // every frame, camera on or off
         if (p != ~0u) keep(rooms, 0, p);
         for (u32 id : g_held) if (id != p) keep(rooms, 0, id);
     }
-    static u32 room, loaded, held_n;
-    static DWORD next, nextStep, nextLine;
+    static u32 loaded;
+    static DWORD nextStep, nextLine;
     DWORD now = GetTickCount();
     if ((int)(now - nextStep) < 0) return;
     nextStep = now + 100;
@@ -586,21 +547,15 @@ static void rooms_frame(void* mgr) {   // every frame, camera on or off
             g_places.clear();
             g_held.clear();
             InterlockedExchange(&g_placesState, ids.empty() ? 0 : 1);
-        } else if (places == 2 && !hold && (!ours || S.loadPaused)) loading_step(r, mb);
+        } else if (places == 2 && !hold) loading_step(r, mb);
     }
-    if ((int)(now - next) < 0) return;
-    next = now + 500;
+    if ((int)(now - nextLine) < 0) return;
+    nextLine = now + 10000;
     u32 n = rooms_loaded();
-    if (r != room || n != loaded || (u32)g_held.size() != held_n || (int)(now - nextLine) > 0) {
-        logf("rooms: camera in %d, %u of %u loaded or loading, %u held, at %.1f %.1f %.1f; free: models %u of %u MB, textures %u of %u MB, address space %u MB; blocks %u / %u, %u / %u; waiting: %u + %u requests, %d; at most %u physics commands; %ld extra drawing batches; graphics buffers left %u, new objects without one %ld",
-             (int)r, n, (u32)g_levelIds.size(), (u32)g_held.size(), C.pos.x, C.pos.y, C.pos.z, g_models.freeMb, g_models.sizeMb, g_textures.freeMb, g_textures.sizeMb, mb,
-             g_models.blocks, g_models.blocksMost, g_textures.blocks, g_textures.blocksMost, *at<u32>(G_MODELS + 0x4C), *at<u32>(G_TEXTURES + 0x4C),
-             rooms ? field<int>(rooms, 0xC) : 0, most, InterlockedExchange(&g_batches, 0), buffers_left(), InterlockedExchange(&g_shared, 0));
-        nextLine = now + 10000;
-    }
-    room = r;
+    if (n == loaded) return;
     loaded = n;
-    held_n = (u32)g_held.size();
+    logf("rooms: %u of %u loaded or loading; free: models %u of %u MB, textures %u of %u MB, address space %u MB", n,
+         (u32)g_levelIds.size(), g_models.freeMb, g_models.sizeMb, g_textures.freeMb, g_textures.sizeMb, mb);
 }
 
 // ---- drawing ----
@@ -615,7 +570,6 @@ static void __cdecl finish_batch() {
     ((EmptyFn)(g_base + F_EMPTY))(at<void>(G_JOBS));
     while (((TakeFn)(g_base + F_TAKE))(at<void>(G_JOBS_AFTER))) {}
     ((EmptyFn)(g_base + F_EMPTY))(at<void>(G_JOBS_AFTER));
-    InterlockedIncrement(&g_batches);
 }
 // Stands in for "128 jobs made: stop" (edx = jobs made so far; eax, ecx = how far the room's objects are). Starting over
 // sets what the game sets for job 0: the count, the result's place and the job's two entries on the stack (esi, edi).
@@ -650,7 +604,6 @@ static void *g_placeA, *g_placeASkip, *g_placeB, *g_placeBSkip;
 static u16* __cdecl place_buffer(u16* number, u8* dev, void* what, int data) {
     typedef u16*(__cdecl* MakeFn)(u16*, u8*, void*, int);
     if (field<u16>(dev, DEV_BUFFERS_LEFT) > BUFFERS_KEPT) return ((MakeFn)(g_base + F_BUFFER))(number, dev, what, data);
-    InterlockedIncrement(&g_shared);
     *number = 0;
     return number;
 }
@@ -787,7 +740,6 @@ static float frame_dt() {
 
 static void turn_on(void* mgr, void* src) {
     fc::reloadSettings();
-    log_state("camera on, before", mgr);
     C.manager = mgr;
     C.pos = d3(&field<float>(src, CAM_POS));
     C.yaw = C.pitch = C.roll = 0;
@@ -936,14 +888,12 @@ static void panel_setup() {
 static volatile LONG g_frames;
 
 static void camera_frame(void* mgr) {
-    static fc::Press dump;
     if (InterlockedIncrement(&g_frames) == 1) logf("view hand-off running");
     if (!InterlockedCompareExchange(&g_settingsLoaded, 0, 0)) return;
     hook_window();
     bool focused = game_focused();
     void* src = field<void*>(mgr, M_ACTIVE);
     void* cam = field<void*>(mgr, M_FREE);
-    if (dump(VK_F9, focused)) log_state("F9", mgr);
 
     if (C.on) {   // a level change: the manager drops its cameras
         DWORD now = GetTickCount() | 1;
@@ -1131,7 +1081,7 @@ static bool install_hook() {
 }
 
 static DWORD WINAPI worker(void*) {
-    fc::loadSettings("AlienIsolation", kSettings, kSettingCount);
+    fc::loadSettings("AlienIsolation", "Alien: Isolation", kSettings, kSettingCount);
     fc::pad::start();
     panel_setup();
     InterlockedExchange(&g_settingsLoaded, 1);

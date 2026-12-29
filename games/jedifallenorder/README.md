@@ -30,4 +30,4 @@ Grey values: the game's own look, unchanged. The panel is its own copy, not the 
 - Every shared setting applies.
 
 ## Limits
-- Only the area around the player is loaded; flying further away shows missing or low-detail scenery.
+- Only the area around the player is loaded.

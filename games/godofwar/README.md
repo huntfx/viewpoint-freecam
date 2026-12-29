@@ -11,7 +11,6 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 | Key | Does |
 |---|---|
 | **Pause** | nothing: photo mode always pauses the game (the controller's Pause likewise) |
-| F9 | write the photo camera's state to the log |
 
 ## Panel rows
 | Heading | Rows |
@@ -27,6 +26,5 @@ A grey field of view is the one photo mode started with.
 - Shared settings used: the keys, PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, MouseSensitivity, InvertY, RollSpeed, FreeRotation, `[Pad]`. The others don't apply (photo mode pauses and keeps its own look).
 
 ## Limits
-- F5 only works where the game allows photo mode, and does nothing while a level is still loading (press it again once the level shows).
-- Photo mode's own menu stays on screen.
+- F5 only works where the game allows photo mode.
 - The world is loaded around Kratos: far from him, areas may be missing or low-detail.

@@ -43,7 +43,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 29;
+static const int BUILD = 30;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -596,7 +596,6 @@ static void set_ui_hidden(void* level, bool hide, const char* why) {
 }
 
 // ---- the tick (camera manager's OnPostUpdate) ----
-static fc::Press g_dump;
 static DWORD g_tickThread;
 static bool g_panelOk = true;
 
@@ -619,7 +618,6 @@ static void before_update(void* level, void* cam, bool focused, const fc::Contro
             C.foreignWrites++;
         }
     }
-    if (g_dump(VK_F9, focused)) log_camera("F9", cam);
     if (in.pause) set_paused(level, !C.pausedByUs, "Pause key");
     if (!in.open && !in.exit) return;
     if (C.on) {
@@ -830,7 +828,7 @@ static DWORD WINAPI worker(void*) {
         if (!(gm && eng)) Sleep(50);
     }
     if (!gm || !eng) { logf("game DLL / engine not loaded after 60 s: camera off for this session"); return 0; }
-    fc::loadSettings("DyingLight", kSettings, kSettingCount);
+    fc::loadSettings("DyingLight", "Dying Light", kSettings, kSettingCount);
     fc::pad::start();
     panel_setup();
     if (!find_engine(eng) || !hook_manager(gm)) { logf("this build of Dying Light differs where the camera hooks in: camera off"); return 0; }

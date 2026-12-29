@@ -1058,7 +1058,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)((BYTE*)exe + ((IMAGE_DOS_HEADER*)exe)->e_lfanew);
         g_exeLo = (BYTE*)exe; g_exeHi = (BYTE*)exe + nt->OptionalHeader.SizeOfImage;
         findPause();
-        fc::loadSettings("FromDust", kSettings, sizeof kSettings / sizeof *kSettings);
+        fc::loadSettings("FromDust", "From Dust", kSettings, sizeof kSettings / sizeof *kSettings);
         applySettings();
         fc::pad::hookImports();
         fc::pad::start();

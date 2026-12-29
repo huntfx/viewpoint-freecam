@@ -11,7 +11,6 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 | Key | Does |
 |---|---|
 | **Pause** (no key by default) or the panel's Game row | game paused / running, time of day included (the game's timers stopped, as its own developer free camera does); paused when the camera goes on |
-| F9 | write the camera's state to the log |
 
 While the camera is on, the HUD and menus are hidden (the whole UI of the level) and the game gets no keyboard or mouse input, nor the Esc press that switches the camera off.
 F5 does nothing while the game's own menu has it paused.

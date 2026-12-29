@@ -300,7 +300,7 @@ static const char* game_id() {   // Redout 2 and Redout 1 keep separate settings
     }
     return id;
 }
-static void load_settings() { fc::loadSettings(game_id(), kSettings, kSettingCount); }
+static void load_settings() { fc::loadSettings(game_id(), strcmp(game_id(), "Redout2") == 0 ? "Redout 2" : "Redout", kSettings, kSettingCount); }
 static fc::Setting* command_for(const char* key) {
     for (fc::Setting& s : kSettings) if (strcmp(s.section, "Commands") == 0 && _stricmp(s.key, key) == 0) return &s;
     return nullptr;
