@@ -1,7 +1,7 @@
 @echo off
 rem Builds viewpoint-freecam for Alien: Isolation into dist\alienisolation\xinput1_3.dll (32-bit; intermediate files:
-rem build\alienisolation\). Needs VS 2022 Build Tools (x86 tools).
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars32.bat" >nul
+rem build\alienisolation\). Needs VS 2022 Build Tools or newer (x86 tools).
+call "%~dp0..\..\vcvars.bat" 32 || exit /b 1
 set "R=%~dp0..\.."
 set "B=%R%\build\alienisolation"
 set "D=%R%\dist\alienisolation"

@@ -1,7 +1,7 @@
 @echo off
 rem Builds viewpoint-freecam for Dying Light into dist\dyinglight\xinput1_3.dll (intermediate files: build\dyinglight\).
-rem Needs VS 2022 Build Tools. The export stubs are in proxies\xinput1_3\ (gen_stubs.py; committed).
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul
+rem Needs VS 2022 Build Tools or newer. The export stubs are in proxies\xinput1_3\ (gen_stubs.py; committed).
+call "%~dp0..\..\vcvars.bat" 64 || exit /b 1
 set "B=%~dp0..\..\build\dyinglight"
 set "D=%~dp0..\..\dist\dyinglight"
 set "P=%~dp0..\..\proxies\xinput1_3"

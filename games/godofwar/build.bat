@@ -1,7 +1,7 @@
 @echo off
 rem Builds viewpoint-freecam for God of War into dist\godofwar\xinput1_4.dll (intermediate files: build\godofwar\).
-rem Needs VS 2022 Build Tools. The export stubs are in proxies\xinput1_4\ (gen_stubs.py; committed).
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul
+rem Needs VS 2022 Build Tools or newer. The export stubs are in proxies\xinput1_4\ (gen_stubs.py; committed).
+call "%~dp0..\..\vcvars.bat" 64 || exit /b 1
 set "B=%~dp0..\..\build\godofwar"
 set "D=%~dp0..\..\dist\godofwar"
 set "P=%~dp0..\..\proxies\xinput1_4"

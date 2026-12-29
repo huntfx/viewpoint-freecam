@@ -1,0 +1,119 @@
+# Builds and releases one game's camera, or every game's: Actions > Release > Run workflow.
+# Each game gets its own tag (dyinglight-2026.12.29) and release (Dying Light - 2026.12.29).
+name: Release
+run-name: Release ${{ inputs.game }}${{ inputs.test_run && ' (test run)' || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      game:
+        description: Game to release
+        type: choice
+        required: true
+        # The folder names under games/. GitHub can't fill this in by itself: add new games here.
+        options:
+          - alienisolation
+          - dyinglight
+          - fromdust
+          - godofwar
+          - gravel
+          - jedifallenorder
+          - nomanssky
+          - redout
+          - titanquest
+          - all
+      test_run:
+        description: Test run (build and zip only, no release)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One at a time, so two runs can't pick the same version.
+concurrency:
+  group: release
+
+jobs:
+  games:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - name: Only release from the default branch
+        if: ${{ !inputs.test_run && github.ref_name != github.event.repository.default_branch }}
+        run: |
+          echo "::error::Releases are only made from the default branch. Use a test run for other branches."
+          exit 1
+      - uses: actions/checkout@v7
+      - name: List the games
+        id: list
+        env:
+          GAME: ${{ inputs.game }}
+        run: |
+          if [ "$GAME" = all ]; then
+            list=$(ls games | jq -R . | jq -sc .)
+          else
+            list=$(jq -nc --arg game "$GAME" '[$game]')
+          fi
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: games
+    name: ${{ matrix.game }}
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        game: ${{ fromJson(needs.games.outputs.list) }}
+    env:
+      GAME: ${{ matrix.game }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pick the version
+        run: |
+          # Today's date (UTC), then .1, .2, ... if this game already has a release today.
+          $date = [DateTime]::UtcNow.ToString('yyyy.M.d')
+          $tags = @(git ls-remote --tags origin "refs/tags/$env:GAME-*" | ForEach-Object { ($_ -split 'refs/tags/')[1] })
+          if ($LASTEXITCODE) { throw 'could not read the existing tags' }
+          $version = $date
+          for ($n = 1; $tags -contains "$env:GAME-$version"; $n++) { $version = "$date.$n" }
+          "FC_VERSION=$version" >> $env:GITHUB_ENV
+          "TAG=$env:GAME-$version" >> $env:GITHUB_ENV
+          "Version $version"
+
+      - name: Build
+        run: |
+          & "games\$env:GAME\build.bat"
+          if ($LASTEXITCODE) { throw 'the build failed' }
+
+      - name: Zip
+        run: |
+          $dll = @(Get-ChildItem "dist\$env:GAME" -Filter *.dll)
+          if ($dll.Count -ne 1) { throw "expected one DLL in dist\$env:GAME, found $($dll.Count)" }
+          $info = $dll[0].VersionInfo
+          if ($info.ProductVersion -ne $env:FC_VERSION) { throw "the DLL says version '$($info.ProductVersion)'" }
+          Copy-Item LICENSE LICENSE.txt
+          Compress-Archive $dll[0].FullName, LICENSE.txt "$env:TAG.zip"
+          # The game's full name, as its build.bat gives it to version.bat.
+          "TITLE=$($info.FileDescription -replace '^Viewpoint Freecam - ') - $env:FC_VERSION" >> $env:GITHUB_ENV
+          "DLL=$($dll[0].Name)" >> $env:GITHUB_ENV
+
+      - name: Keep the zip (test run)
+        if: ${{ inputs.test_run }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.TAG }}
+          path: ${{ env.TAG }}.zip
+
+      - name: Release
+        if: ${{ !inputs.test_run }}
+        run: |
+          $page = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/blob/$env:TAG/games/$env:GAME/README.md"
+          $notes = "Copy ``$env:DLL`` next to the game's exe. [Where that is, and how this camera works]($page)."
+          gh release create $env:TAG "$env:TAG.zip" --target $env:GITHUB_SHA --title $env:TITLE --notes $notes
+          if ($LASTEXITCODE) { throw 'the release failed' }

@@ -1,7 +1,7 @@
 @echo off
 rem Builds viewpoint-freecam for No Man's Sky into dist\nomanssky\xinput9_1_0.dll (intermediate files: build\nomanssky\).
-rem Needs VS 2022 Build Tools. The export stubs are in proxies\xinput9_1_0\ (gen_stubs.py; committed).
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul
+rem Needs VS 2022 Build Tools or newer. The export stubs are in proxies\xinput9_1_0\ (gen_stubs.py; committed).
+call "%~dp0..\..\vcvars.bat" 64 || exit /b 1
 set "B=%~dp0..\..\build\nomanssky"
 set "D=%~dp0..\..\dist\nomanssky"
 set "P=%~dp0..\..\proxies\xinput9_1_0"

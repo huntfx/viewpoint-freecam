@@ -12,32 +12,26 @@ Each camera is one small DLL placed next to the game's exe. None of the game's o
 ## Games
 Each game's page covers where to install it, anything that works differently there, and known limits.
 
-| Game | DLL |
-|---|---|
-| [Titan Quest Anniversary Edition](games/titanquest/README.md) | `dinput8.dll` (32-bit) |
-| [Redout 2 / Redout](games/redout/README.md) | `xinput1_3.dll` (64-bit) |
-| [Gravel](games/gravel/README.md) | `xinput1_3.dll` (64-bit) |
-| [STAR WARS Jedi: Fallen Order](games/jedifallenorder/README.md) | `xinput1_3.dll` (64-bit) |
-| [God of War (2018)](games/godofwar/README.md) | `xinput1_4.dll` (64-bit) |
-| [From Dust](games/fromdust/README.md) | `dinput8.dll` (32-bit) |
-| [No Man's Sky](games/nomanssky/README.md) | `xinput9_1_0.dll` (64-bit) |
-| [Dying Light](games/dyinglight/README.md) | `xinput1_3.dll` (64-bit) |
-| [Alien: Isolation](games/alienisolation/README.md) | `xinput1_3.dll` (32-bit) |
+| Game | DLL | Download |
+|---|---|---|
+| [Titan Quest Anniversary Edition](games/titanquest/README.md) | `dinput8.dll` (32-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=titanquest-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Titan+Quest+Anniversary+Edition%22) |
+| [Redout 2 / Redout](games/redout/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=redout-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Redout+2+%2F+Redout%22) |
+| [Gravel](games/gravel/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=gravel-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Gravel%22) |
+| [STAR WARS Jedi: Fallen Order](games/jedifallenorder/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=jedifallenorder-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22STAR+WARS+Jedi%3A+Fallen+Order%22) |
+| [God of War (2018)](games/godofwar/README.md) | `xinput1_4.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=godofwar-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22God+of+War%22) |
+| [From Dust](games/fromdust/README.md) | `dinput8.dll` (32-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=fromdust-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22From+Dust%22) |
+| [No Man's Sky](games/nomanssky/README.md) | `xinput9_1_0.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=nomanssky-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22No+Man%27s+Sky%22) |
+| [Dying Light](games/dyinglight/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=dyinglight-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Dying+Light%22) |
+| [Alien: Isolation](games/alienisolation/README.md) | `xinput1_3.dll` (32-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=alienisolation-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Alien%3A+Isolation%22) |
 
 ## Installing
-You need Visual Studio 2022 Build Tools to build the DLL.
-
-1. Run `games/<game>/build.bat`. The DLL ends up in `dist/<game>/`.
+1. Download the newest zip for your game from the [table above](#games).
 2. Close the game.
-3. Run this from the viewpoint-freecam folder. It copies the DLL next to the game's exe.
+3. Copy the DLL from the zip into the folder given on the game's page, next to the game's exe.
 
-```
-powershell -ExecutionPolicy Bypass -File games\<game>\install.ps1 on "<game's install folder>"
-```
+To remove the camera, delete the DLL.
 
-Use `off` instead of `on` to remove it, or `status` to see whether it's installed.
-
-**If another mod already uses the same DLL name**, the installer leaves that mod alone. To use both, rename the other mod's DLL to `<name>.orig.dll` (for example `xinput1_3.orig.dll`) and install again.
+**If another mod already uses the same DLL name**, don't replace its file. To use both, rename the other mod's DLL to `<name>.orig.dll` (for example `xinput1_3.orig.dll`), then copy this one in.
 
 ## Settings and logs
 | File | Contents |
@@ -64,12 +58,32 @@ The shared code is at the top of this folder. Each game has a folder under `game
 
 ## How it works
 - The game imports a Windows DLL such as `xinput1_3.dll`. Windows looks in the exe's folder first, so it loads ours, which passes every call on to Windows' copy (or to `<name>.orig.dll` if there is one).
-- Building needs only VS 2022 Build Tools, no game and no Python. Intermediate files go in `build/<game>/`. Git ignores `build/` and `dist/`.
+- Building needs only Visual Studio's C++ tools, no game and no Python. Intermediate files go in `build/<game>/`. Git ignores `build/` and `dist/`.
 - The headers are header-only (C++17 `inline` variables), build as 32-bit and 64-bit with VS 2022 `cl`, and need `user32.lib` and `gdi32.lib`.
 
+## Building
+You need Visual Studio 2022 or newer with the C++ tools. The free Build Tools are enough.
+
+1. Run `games/<game>/build.bat`. The DLL ends up in `dist/<game>/`.
+2. Close the game.
+3. Run this from the viewpoint-freecam folder. It copies the DLL next to the game's exe.
+
+```
+powershell -ExecutionPolicy Bypass -File games\<game>\install.ps1 on "<game's install folder>"
+```
+
+Use `off` instead of `on` to remove it, or `status` to see whether it's installed. If another mod already uses the same DLL name, the script leaves that mod alone and stops.
+
+## Releasing
+On GitHub, go to **Actions > Release > Run workflow** and pick a game, or `all` for a separate release of every game. GitHub builds it from the default branch, then makes the tag (`dyinglight-2026.12.29`) and the release with the zip. Nothing is published if the build fails.
+
+- **Test run** only builds. The zip is on the run's page.
+- A change to the shared code reaches players of a game only when that game is released again.
+- The download column in the games table always shows the newest release, so it needs no editing.
+
 ## Versions
-- A release's version is its date, without leading zeros: `2026.12.29`, or `2026.12.29.1` for a second release that day. It covers every game.
-- Set the `FC_VERSION` environment variable to it before running `build.bat`. Builds made without it are marked `dev`.
+- A release's version is its date, without leading zeros: `2026.12.29`, or `2026.12.29.1` for a second release of the same game that day. Each game has its own releases.
+- The release workflow passes it to `build.bat` in the `FC_VERSION` environment variable. Builds made without it are marked `dev`.
 - It's shown in the DLL's Properties, the log and `install.ps1 status`.
 - Each game's source also has a build number, which is only shown in the log.
 
@@ -152,6 +166,7 @@ Vulkan games only. A Vulkan layer in the game's own process draws the panel into
 - The panel is copied into the swapchain image, so it's opaque. Only 8- and 10-bit sRGB formats work; others get the window.
 
 ### Other files
+- `vcvars.bat`: called by every `build.bat`. Finds Visual Studio and sets up its 32-bit or 64-bit compiler.
 - `version.bat`: called by every `build.bat`. Checks `FC_VERSION` and makes the version details for the DLL.
 - `proxies/<dll>/`: pass-through stubs for each stand-in (`stubs.asm`, `exports.def`, `stub_names.h`), generated once from Windows' copy and committed.
 - `gen_stubs.py`: makes those files, and is only needed for a new DLL name. Run `python gen_stubs.py C:\Windows\System32\<dll>.dll`, or use the copy in `SysWOW64` for 32-bit, which goes into `proxies/<dll>_x86/`. Exports that only have an ordinal are kept.
@@ -184,4 +199,4 @@ Vulkan games only. A Vulkan layer in the game's own process draws the panel into
    - If the camera can pause the game, add a row named `fc::PAUSE_ROW` last under Camera, with `pauseRow`, `paused` and `togglePause`. The shared panel draws and works both of these rows.
    - When the camera opens, set `fc::P.visible = fc::K.panelOnStart != 0`.
    - Call `fc::panelUpdate(gameWindow, cameraOn)` every frame on the game thread, and `fc::panelPoll(in)` while the camera is on.
-8. **Follow [conventions.md](conventions.md)**, list any differences in the game's `README.md`, and add the game to the table above.
+8. **Follow [conventions.md](conventions.md)**, list any differences in the game's `README.md`, and add the game to the table above (copy the download column and change the game's folder and name in it) and to the list in `.github/workflows/release.yml`.
