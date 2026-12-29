@@ -810,7 +810,7 @@ static_assert(ROWS[2].kind == K_FREE && ROWS[3].kind == K_LOOK && ROWS[4].kind =
               ROWS[R_MBS].kind == K_MBS, "row indices");
 
 static struct {
-    bool set[NROWS];       // changed here (kept across F5 off / on; Shift+R clears all)
+    bool set[NROWS];       // changed here (cleared when the player opens the camera, kept across a level change)
     float val[NROWS];
     int sel;
     bool visible;          // Tab
@@ -1220,7 +1220,7 @@ static void row_reset(int i) {
     if (ROWS[i].kind == K_FOV) C.fov = C.startFov;
     else if (ROWS[i].kind == K_ROLL) P.roll = 0;
     else if (ROWS[i].kind == K_FREE) fc::readSharedNow(&fc::K.freeRotation);
-    else if (ROWS[i].kind == K_LOOK) fc::lookReset(false);
+    else if (ROWS[i].kind == K_LOOK) fc::lookReset();
     else if (ROWS[i].kind == K_PAUSE) return;   // R leaves the pause alone
     else P.set[i] = false;
 }
@@ -1568,7 +1568,14 @@ static void freecam_off(const char* why) {
 }
 
 static void freecam_on(bool afterLevelChange = false) {
-    load_settings();   // re-read, so the files can be edited while the game runs
+    // Opened by the player: everything starts from the files (or the game's own look). Back by itself after a level
+    // change: the player's values stay (a changed field of view too).
+    float keptFov = afterLevelChange && C.fov != C.startFov ? C.fov : 0;
+    if (!afterLevelChange) {
+        fc::reloadSettings();
+        memset(P.set, 0, sizeof P.set);
+        C.speed = RS.speed;
+    }
     if (g_dccOrigPc) { logf("F5: the debug camera (Ctrl+F5) is on; switch it off first"); return; }
     if (!g_nameFixed || !g_slotSetViewTarget) { logf("F5: free camera unavailable (code not found)"); return; }
     __try {
@@ -1594,6 +1601,7 @@ static void freecam_on(bool afterLevelChange = false) {
             logf("F5: the game had locked the field of view at %.1f", C.gameLockedFov);
         }
         C.ppWeight = *(float*)((u8*)cache + OFF_POV_PPWEIGHT);
+        if (keptFov > 0) C.fov = keptFov;
         C.keepPP = fc::K.keepLook != 0;
         pp_snapshot((u8*)cache + OFF_POV_PP, pc);
         scene_update();
@@ -1601,7 +1609,6 @@ static void freecam_on(bool afterLevelChange = false) {
         C.fr = false;
         if (!afterLevelChange) P.visible = fc::K.panelOnStart != 0;
         if (C.pitch > 180) C.pitch -= 360;
-        C.speed = RS.speed;
         char look[32];
         snprintf(look, sizeof look, "%s", fc::K.mouseLook);
         C.lookAlways = _stricmp(look, "hold") != 0;
@@ -1707,7 +1714,6 @@ static void panel_key(WPARAM wp, bool big, bool repeat = false) {
     else if (wp == VK_DOWN) do P.sel = (P.sel + 1) % NROWS; while (!row_shown(P.sel));
     else if (wp == VK_LEFT) row_change(-1, big);
     else if (wp == VK_RIGHT) row_change(1, big);
-    else if (wp == 'R' && big) { for (int i = 0; i < NROWS; i++) row_reset(i); fc::lookReset(true); }
     else if (wp == 'R') row_reset(P.sel);
     else return;
     panel_redraw();
@@ -1727,7 +1733,7 @@ static fc::Controls read_controls() {
     if (in.panel) panel_toggle();
     if (in.pause) toggle_pause();
     if (in.panelKey) panel_key(in.panelKey, in.fast, in.panelRepeat);
-    if (in.reset) panel_key('R', in.fast);
+    if (in.reset) panel_key('R', false);
     if (in.notches) speed_notches((float)in.notches);
     return in;
 }
@@ -1991,7 +1997,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 37 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 38 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

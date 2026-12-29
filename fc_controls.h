@@ -25,7 +25,7 @@ struct Controls {
     int notches = 0;                          // speed steps this frame, as wheel notches (D-pad)
     bool fast = false, slow = false;          // held
     bool open = false, exit = false, pause = false, panel = false;   // just pressed
-    bool reset = false;                       // just pressed: the panel's row (with fast: all), or roll and zoom
+    bool reset = false;                       // just pressed: the panel's row, or roll and zoom
     int panelKey = 0;                         // panel shown: VK_UP / DOWN / LEFT / RIGHT pressed or repeating
     bool panelRepeat = false;                 // panelKey comes from holding it down
 };

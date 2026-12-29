@@ -29,7 +29,6 @@ Grey rows: the game's look, unchanged. The panel is its own copy, not the shared
 - `[Display]` ForceBorderless: the game switches itself to exclusive fullscreen; this gives it borderless fullscreen instead.
 - `[Commands]` F7–F11 and PrintScreen: console commands, read again on every press.
 - Every shared setting applies.
-- Read again each time the camera goes on, so the files can be edited while the game runs.
 
 ## Limits
 - Far-away parts of a track stay low-detail unless the game is paused with `StreamTiles` on.

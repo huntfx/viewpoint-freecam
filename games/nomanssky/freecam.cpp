@@ -46,7 +46,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 32;
+static const int BUILD = 33;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -874,6 +874,9 @@ extern "C" void freecam_on_frame(void* mgr) {
         log_cams(m, "Ctrl+F5: the game's own fly camera on (its keys: W/A/S/D/E/Q, Up/Down speed); movement logged");
         return;
     }
+    fc::reloadSettings();
+    g_iniS = S;
+
     C.on = true;
     C.needInit = true;
     C.mx = C.my = 0;

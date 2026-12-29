@@ -19,7 +19,7 @@ Keys in **bold** are in `[Keys]` of `%APPDATA%\viewpoint-freecam\settings.ini` a
 | Q / E | roll, `RollSpeed` (45) degrees a second | if the game's camera can roll |
 | **Panel** = Tab | settings panel shown / hidden | `PanelOnStart` = shown when the camera goes on |
 | ↑ ↓ / ← → (panel shown) | select a row / change it; Shift = 5 steps; held keys repeat | `fc_panel.h` |
-| R / Shift+R (panel shown) | reset the row / every row | |
+| R (panel shown) | reset the row | every row: close and open the camera |
 | R (panel hidden) | reset roll and zoom | |
 | **Pause** = none | game paused / running | if the game can be paused; no key by default, because the panel's Game row does it (set e.g. `Pause=F6`) |
 | F7–F11 | free for the game's own extras | |
@@ -39,7 +39,7 @@ Works in every camera. The buttons (bold) are in `[Pad]` of `settings.ini` (or t
 | **RollLeft** = LB / **RollRight** = RB | roll | as Q / E |
 | **Fast** = left stick click / **Slow** = right stick click, held | as Shift / Alt | |
 | **Panel** = Back / **Pause** = Start / **Exit** = B | as the keys of the same name | only while the camera is on |
-| **Reset** = Y | as R: panel hidden, roll and zoom; panel shown, the row (with Fast: every row) | |
+| **Reset** = Y | as R: panel hidden, roll and zoom; panel shown, the row | |
 | D-pad, panel hidden | up / down: speed, one wheel notch | |
 | D-pad, panel shown | select a row / change it; with Fast: 5 steps | |
 | **Open** = none | camera on / off | off by default, because the game sees the buttons that open the camera; e.g. `Open=LS+RS` for both sticks clicked |
@@ -53,6 +53,10 @@ Works in every camera. The buttons (bold) are in `[Pad]` of `settings.ini` (or t
 - **The game's own** (`<Game>.ini`): every camera has `[Camera] Speed` (start speed, in the game's units a second). Anything else goes under a section named for what it's about.
 - Every setting is written into its file with a description, so a game's README needn't repeat them: list the sections and what they cover.
 
+## Opening the camera
+- Opening always starts fresh, the same in every camera: the settings files are read again (`fc::reloadSettings`) and every panel row starts from them, or from the game's own value where the files set none. Nothing changed in the panel, with the wheel or by zooming survives closing. This is also how to reset everything.
+- Exception: a camera that comes back by itself after a level change (`KeepOnLevelChange`) keeps the changed values, as the player didn't close it. Place, direction and roll start from the new level's view.
+
 ## Panel
 - A camera that supports `FreeRotation` has a "Free rotation" row (On / Off) to switch it while flying; R hands it back to the file's value. Switching keeps the view where it is (only within 1° of straight up / down does level mode go back to the last view it could follow). Switching back to level mode turns a view that is rolled past 90° (as after going over the top) upright (roll 0, same view direction; `fc::uprightRoll`), so level mode never stays upside down.
 - It's drawn into the game's own picture, so it shows in exclusive fullscreen too (Direct3D 11 and Vulkan games; opaque in Vulkan, where it's copied in rather than blended). Where that isn't possible (other renderers, or `PanelInFrame=0`), it's a window on top of the game's and shows only in windowed or borderless mode.
@@ -64,8 +68,8 @@ Works in every camera. The buttons (bold) are in `[Pad]` of `settings.ini` (or t
   2. Heading / pitch, in degrees: heading grows to the right, pitch is + looking up.
   3. The game's own lines, if it needs any (Titan Quest: areas and memory).
 - Roll is a row under Camera, not a status line.
-- **Look sensitivity** comes after the speed (Redout, which has no speed row: after Free rotation): "Mouse sensitivity" in degrees a mouse count, or "Stick sensitivity" (`[Pad] LookSpeed`, degrees a second) while a controller is used (`fc::LOOK_ROW`). R hands the one shown back to the files' value, Shift+R both.
-- **Game** is the last row under Camera (Redout: under Lens): `paused` / `running`; ← / → does what the Pause key does, once per press. R and Shift+R leave it alone. Left out where the camera can't pause the game.
+- **Look sensitivity** comes after the speed (Redout, which has no speed row: after Free rotation): "Mouse sensitivity" in degrees a mouse count, or "Stick sensitivity" (`[Pad] LookSpeed`, degrees a second) while a controller is used (`fc::LOOK_ROW`). R hands the one shown back to the files' value.
+- **Game** is the last row under Camera (Redout: under Lens): `paused` / `running`; ← / → does what the Pause key does, once per press. R leaves it alone. Left out where the camera can't pause the game.
 - Three help lines at the bottom (`fc::helpText`), with the keys as they are set; the Pause key is left out where none is set or the camera can't pause. While a controller is used they name its buttons instead, as set in `[Pad]`; an action with no button is left out. Shown as printed on an Xbox controller (Ⓐ Ⓑ Ⓧ Ⓨ, ☰ for Start, ⧉ for Back), or a PlayStation one (✕ ○ □ △, Options, Share) when a DualShock 4 / DualSense is read directly.
 - A controller counts as used from the first button, trigger or clear stick movement until a key, a mouse button or clear mouse movement, and the other way round; stick drift and a bumped mouse don't count, nor does the Open key (`fc::g_padInUse`).
 

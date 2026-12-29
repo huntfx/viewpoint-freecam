@@ -335,7 +335,7 @@ inline Setting kShared[] = {
     {"Pad", "RollRight", ST_PAD, &K.padRollRight, 0, "Held: rolls as E."},
     {"Pad", "Fast", ST_PAD, &K.padFast, 0, "Held: faster, as Shift; in the settings panel: bigger steps."},
     {"Pad", "Slow", ST_PAD, &K.padSlow, 0, "Held: slower, as Alt."},
-    {"Pad", "Reset", ST_PAD, &K.padReset, 0, "As R: resets the settings panel's selected row (with Fast held: every row), or roll and zoom while it's hidden."},
+    {"Pad", "Reset", ST_PAD, &K.padReset, 0, "As R: resets the settings panel's selected row, or roll and zoom while it's hidden."},
     {"Pad", "LookSpeed", ST_FLOAT, &K.padLookSpeed, 0, "Right stick pushed all the way: degrees a second."},
     {"Pad", "DeadZone", ST_FLOAT, &K.padDeadZone, 0, "Part of a stick's travel around the middle that does nothing (0.15 = 15%)."},
     {"Pad", "InvertY", ST_INT, &K.padInvertY, 0, "1 = right stick up / down flipped (stick up looks down)."},
@@ -346,8 +346,8 @@ inline const char kSharedHeader[] =
     "; viewpoint-freecam: settings shared by every game's free camera.\r\n"
     "; Each setting is listed with its default, commented out (';'). Remove the ';' to use your own value; a\r\n"
     "; commented default is updated when a newer build changes it. Any setting here can also be set in a game's own\r\n"
-    "; file (same section), which wins for that game. Settings are read when the game starts (Redout, Gravel: also\r\n"
-    "; each time the camera goes on). Keys: F1-F24, A-Z, 0-9, Tab, Esc, Space, Enter, Shift, Ctrl, Alt, Insert,\r\n"
+    "; file (same section), which wins for that game. Settings are read when the game starts and again each time\r\n"
+    "; the camera goes on. Keys: F1-F24, A-Z, 0-9, Tab, Esc, Space, Enter, Shift, Ctrl, Alt, Insert,\r\n"
     "; Delete, Home, End, PageUp, PageDown, Up, Down, Left, Right, Numpad0-9, Mouse4, Mouse5, ... or a virtual-key\r\n"
     "; code (0x74).";
 
@@ -373,21 +373,28 @@ inline void settingsPaths(wchar_t* shared, wchar_t* game) {
     swprintf(shared, MAX_PATH, L"%s\\settings.ini", g_settingsDir);
     swprintf(game, MAX_PATH, L"%s\\%S.ini", g_settingsDir, g_game);
 }
+inline Setting* g_own;    // the list given to loadSettings, for reloadSettings
+inline int g_ownN;
 // Reads (and fills in) settings.ini and <game>.ini. Can be called again to re-read: every value first goes back to its
 // built-in default (the value in its variable at the first call). `own` = this game's settings (its own file).
 // Logs every value that differs from its default.
 inline void loadSettings(const char* game, Setting* own, int nOwn) {
     static bool first = true;   // first call: the variables hold the built-in defaults; later calls go back to them
     snprintf(g_game, sizeof g_game, "%s", game);
-    for (int i = 0; i < kSharedCount; i++) {
-        if (first) settingText(kShared[i], kShared[i].def, sizeof kShared[i].def); else settingParse(kShared[i], kShared[i].def);
+    g_own = own;
+    g_ownN = nOwn;
+    if (first) {
+        for (int i = 0; i < kSharedCount; i++) settingText(kShared[i], kShared[i].def, sizeof kShared[i].def);
+        for (int i = 0; i < nOwn; i++) settingText(own[i], own[i].def, sizeof own[i].def);
+        first = false;
     }
-    for (int i = 0; i < nOwn; i++) {
-        if (first) settingText(own[i], own[i].def, sizeof own[i].def); else settingParse(own[i], own[i].def);
-    }
-    first = false;
+    auto toDefaults = [&] {
+        for (int i = 0; i < kSharedCount; i++) settingParse(kShared[i], kShared[i].def);
+        for (int i = 0; i < nOwn; i++) settingParse(own[i], own[i].def);
+    };
     if (!g_settingsDir[0] && !envDir(L"APPDATA", L"viewpoint-freecam", g_settingsDir, MAX_PATH)) {
         g_settingsDir[0] = 0;
+        toDefaults();
         logf("settings: no %%APPDATA%% folder; built-in defaults used");
         return;
     }
@@ -398,6 +405,7 @@ inline void loadSettings(const char* game, Setting* own, int nOwn) {
     IniText sh, gm;
     sh.load(ps);
     gm.load(pg);
+    toDefaults();   // only now, with the files read: other threads may look at a setting meanwhile
     if (!sh.existed) sh.insert(0, kSharedHeader);
     if (!gm.existed) {
         char h[600];
@@ -434,6 +442,16 @@ inline void loadSettings(const char* game, Setting* own, int nOwn) {
         logf("settings: %ls\\settings.ini %s, %s.ini %s", g_settingsDir, !sh.existed ? "created" : sh.changed ? "updated" : "read",
              game, !gm.existed ? "created" : gm.changed ? "updated" : "read");
     if (!ok1 || !ok2) logf("settings: writing a settings file failed (%lu)", err);
+}
+
+// Every camera calls this when the player opens it, then sets its live values (speed, field of view, ...) from the
+// settings: opening always starts from the files, so nothing changed while flying survives closing the camera. Not
+// called when the camera comes back by itself after a level change (KeepOnLevelChange). Before loadSettings: nothing.
+inline void reloadSettings() {
+    if (!g_game[0]) return;
+    char game[sizeof g_game];
+    snprintf(game, sizeof game, "%s", g_game);
+    loadSettings(game, g_own, g_ownN);
 }
 
 // Re-reads one of this game's settings from its file now (e.g. a console-command key, so the file can be edited while

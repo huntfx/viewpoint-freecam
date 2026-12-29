@@ -31,7 +31,7 @@ Grey field of view: the game's value, unchanged. Roll and pitch are measured aga
 - `[Camera]` Speed 50 (metres a second), AtmosphereHeight 1276: with `FreeRotation=0`, the height above a planet's surface radius up to which turning stays level (the game's own top of the atmosphere on normal planets; gas giants 2476). Planets and their radii come from the game's planet table.
 - FreeRotation: this game's own default is 1 (as the camera always worked), written as a commented default into `NoMansSky.ini`; an active line in either file wins.
 - Shared settings it ignores: Pause, MouseLook (the mouse always looks), KeepOnLevelChange, PauseOnOpen, KeepLook.
-- Read when the game starts.
+- `PanelInFrame` only takes effect when the game starts.
 - The panel is drawn into the game's Vulkan frames by a Vulkan layer of the game's own process. At start the DLL writes the layer's description to `%LOCALAPPDATA%\viewpoint-freecam\vulkan\NoMansSky\` and points the game's Vulkan loader at it, in the game's process environment only. `PanelInFrame=0` leaves the layer out.
 
 ## Limits

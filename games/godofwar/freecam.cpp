@@ -37,7 +37,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 22;
+static const int BUILD = 23;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -479,6 +479,7 @@ static void before_controller() {
     if (state == 0) {
         if (const char* missing = not_ready()) { logf("F5 ignored: the game is still loading (%s missing)", missing); return; }
     }
+    fc::reloadSettings();   // the start values are set from them in the camera's first frame
     C.on = true;
     C.needInit = true;
     C.startedByUs = state == 0;

@@ -63,11 +63,8 @@ inline void lookText(wchar_t* v, int n) {
     else swprintf(v, n, L"%.3g\u00b0", K.mouseSens);
 }
 inline void lookChange(int dir, bool big) { (g_padInUse ? K.padLookSpeed : K.mouseSens) *= powf(1.1f, (float)(dir * (big ? 5 : 1))); }
-// Back to the files' value; all = the one not shown too.
-inline void lookReset(bool all) {
-    if (all || g_padInUse) readSharedNow(&K.padLookSpeed);
-    if (all || !g_padInUse) readSharedNow(&K.mouseSens);
-}
+// The one shown goes back to the files' value.
+inline void lookReset() { readSharedNow(g_padInUse ? &K.padLookSpeed : &K.mouseSens); }
 // Once a frame while the panel shows: repaints it when the player picks up the other device.
 inline void panelDevice() {
     static bool shownPad, shownSony;
@@ -90,7 +87,6 @@ inline void helpTextPad(wchar_t out[HELP_LINES][96], bool canPause) {
     add(0, L"D-pad: \u2191\u2193 select   \u2190\u2192 change");
     if (K.padFast) add(0, L"%s: \u00d75", fast.t);
     if (K.padReset) add(1, L"%s reset row", reset.t);
-    if (K.padReset && K.padFast) add(1, L"%s+%s reset all", fast.t, reset.t);
     if (K.padPanel) add(1, L"%s hide", panel.t);
     if (canPause && K.padPause) add(2, L"%s pause/resume", pause.t);
     if (K.padExit && K.padOpen) add(2, L"%s / %s camera off", exit.t, open.t);
@@ -103,7 +99,7 @@ inline void helpText(wchar_t out[HELP_LINES][96], bool canPause) {
     keyName(K.panel, panel, sizeof panel); keyName(K.pause, pause, sizeof pause);
     keyName(K.open, open, sizeof open); keyName(K.exit, exit, sizeof exit);
     wcscpy_s(out[0], L"\u2191\u2193 select   \u2190\u2192 change   Shift: \u00d75");
-    swprintf(out[1], 96, L"R reset row   Shift+R reset all   %S hide", panel);
+    swprintf(out[1], 96, L"R reset row   %S hide", panel);
     if (canPause && K.pause) swprintf(out[2], 96, L"%S pause/resume   %S / %S camera off", pause, exit, open);
     else swprintf(out[2], 96, L"%S / %S camera off", exit, open);
 }
@@ -300,9 +296,8 @@ inline bool panelPress(int vk, bool big, bool repeat = false) {
         break;
     case 'R':
         if (!d.reset) break;
-        if (big) { for (int i = 0; i < d.rows; i++) if (i != d.pauseRow && i != d.lookRow) d.reset(i); lookReset(true); logf("panel: all rows reset"); }
-        else if (P.sel != d.pauseRow) {
-            if (P.sel == d.lookRow) lookReset(false);
+        if (P.sel != d.pauseRow) {
+            if (P.sel == d.lookRow) lookReset();
             else d.reset(P.sel);
             logf("panel: %ls reset", panelRowName(P.sel));
         }
@@ -332,7 +327,7 @@ inline void panelFrame() {
 inline void panelPoll(const Controls& in) {
     if (in.panel) panelToggle();
     if (in.panelKey) panelPress(in.panelKey, in.fast, in.panelRepeat);
-    if (in.reset && P.visible) panelPress('R', in.fast);
+    if (in.reset && P.visible) panelPress('R', false);
     else if (in.reset && P.def.resetView) { P.def.resetView(); logf("roll and zoom reset"); }
     panelFrame();
 }

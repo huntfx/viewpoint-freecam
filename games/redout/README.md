@@ -30,7 +30,6 @@ Grey rows show "(scene)": the level's own value. The panel has no speed or mouse
 - `[Camera]` Speed 3000 (cm a second).
 - `[Commands]` F7–F11 and PrintScreen: console commands, read again on every press.
 - Every shared setting applies.
-- Read again each time the camera goes on, so the files can be edited while the game runs.
 
 ## Limits
 - Scenery away from the track is low-detail by design; the default F7–F10 detail commands make no visible difference.

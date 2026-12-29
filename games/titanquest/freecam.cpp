@@ -1135,7 +1135,15 @@ static void setPause(bool on, const char* why) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { logf("pause failed (%s)", why); }
 }
 
+static decltype(S) g_iniS;       // settings as read from the ini (R resets to these)
+// The live values from the settings: at start-up and each time the camera is opened.
+static void applySettings() {
+    g_iniS = S;
+    g_speed = S.speed;
+}
 static void enterFly(void* cam) {
+    fc::reloadSettings();
+    applySettings();
     WorldVec3* target = (WorldVec3*)((char*)cam + TARGET_OFS);
     WorldVec3 saved = *target;
     float d = GetDist(cam, 0), y = GetYaw(cam, 0), p = GetPitch(cam, 0), far0 = GetFar(cam, 0);
@@ -1545,7 +1553,6 @@ static void flyFrame(void* cam, float dt, const RECT& rc, const fc::Controls& in
 // this game's rows and a loading / memory status block. Keys are polled (the game's DirectInput keyboard is already
 // held back while flying): Up / Down select, Left / Right change (Shift: 5 steps), R resets the row to its ini value,
 // Shift+R all rows.
-static decltype(S) g_iniS;       // settings as read from the ini (R resets to these)
 // Rows kept to what's worth changing while flying (build 52); the other settings stay in the ini.
 enum { R_SPEED, R_LOOK, R_FOV, R_PAUSE, R_NEAR, R_FAR, R_CAVEL, NROWS };
 static const wchar_t* kRowName[NROWS] = {L"Fly speed", fc::LOOK_ROW, L"Field of view", fc::PAUSE_ROW, L"Near plane", L"Far plane",
@@ -1892,14 +1899,13 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 79 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 80 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
-        g_iniS = S;
+        applySettings();
         fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game
         fc::pad::hookImports();
         fc::pad::start();
         panelInit();
-        g_speed = S.speed;
         CreateThread(nullptr, 0, watcher, nullptr, 0, nullptr);
     }
     return TRUE;

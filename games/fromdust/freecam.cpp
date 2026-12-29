@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 31
+#define BUILD 32
 
 #include <d3d9.h>
 
@@ -552,7 +552,15 @@ static void wrapWindow(HWND w) {
     logf("game window %p message handler wrapped (was %p)", w, old);
 }
 
+// The live values from the settings: at start-up and each time the camera is opened.
+static void applySettings() {
+    g_iniS = S;
+    g_speed = S.speed;
+    fc::g_controlOptions.arrowYaw = fc::g_controlOptions.arrowPitch = S.arrowSpeed;
+}
 static void enterFly(BYTE* m) {
+    fc::reloadSettings();
+    applySettings();
     g_pos = *(Vec3*)(m + MGR_POS);
     Vec3 s = gameSight(m);
     g_yaw = atan2f(s.y, s.x);
@@ -1043,9 +1051,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         g_exeLo = (BYTE*)exe; g_exeHi = (BYTE*)exe + nt->OptionalHeader.SizeOfImage;
         findPause();
         fc::loadSettings("FromDust", kSettings, sizeof kSettings / sizeof *kSettings);
-        g_iniS = S;
-        g_speed = S.speed;
-        fc::g_controlOptions.arrowYaw = fc::g_controlOptions.arrowPitch = S.arrowSpeed;
+        applySettings();
         fc::pad::hookImports();
         fc::pad::start();
         panelInit();

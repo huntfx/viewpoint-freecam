@@ -43,7 +43,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 24;
+static const int BUILD = 25;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -622,6 +622,7 @@ static void before_update(void* level, void* cam, bool focused, const fc::Contro
     if (!level || !cam) { logf("F5: no level / camera yet (level %p, camera %p)", level, cam); return; }
     // The game stops the level's timer itself while its menu is open (single player); starting there left the menu on screen.
     if (E.isTimerFrozen(level)) { logf("F5: the game is paused (its menu is open?): camera not started"); return; }
+    fc::reloadSettings();   // the start values are set from them in the camera's first frame
     C.on = true;
     C.needInit = true;
     fc::P.visible = fc::K.panelOnStart != 0;
