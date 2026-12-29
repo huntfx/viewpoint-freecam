@@ -16,15 +16,15 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Speed, Field of view, Roll, Free rotation, Mouse |
+| Camera | Speed, Mouse / Stick sensitivity, Field of view, Roll, Free rotation |
 | Status (read-only) | Position, Heading / pitch |
 
 Grey row: the field of view photo mode started with, unchanged.
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\GodOfWar.ini`:
-- `[Camera]` Speed 8 (metres a second), MouseSensitivity 0.1 (° a mouse count).
-- Shared settings used: the keys, PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, InvertY, RollSpeed, FreeRotation, `[Pad]`. The others don't apply (photo mode pauses and keeps its own look).
+- `[Camera]` Speed 8 (metres a second).
+- Shared settings used: the keys, PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, MouseSensitivity, InvertY, RollSpeed, FreeRotation, `[Pad]`. The others don't apply (photo mode pauses and keeps its own look).
 
 ## Limits
 - F5 only works where the game allows photo mode, and does nothing while a level is still loading (press it again once the level shows).

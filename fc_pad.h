@@ -394,6 +394,7 @@ inline void merge(State* a, const State& b) {
     if (b.rt > a->rt) a->rt = b.rt;
     a->buttons |= b.buttons;
 }
+inline bool g_sonyRead;    // the last read() came from a Sony controller read directly (for the button names on screen)
 inline State read() {
     State all;
     bool xinput = false;
@@ -404,9 +405,10 @@ inline State read() {
         merge(&all, fromXInput(s.pad));
         xinput = true;
     }
+    g_sonyRead = false;
     if (!xinput) {
         AcquireSRWLockShared(&g_sonyLock);
-        if (g_sonyOn) all = g_sony;
+        if (g_sonyOn) { all = g_sony; g_sonyRead = true; }
         ReleaseSRWLockShared(&g_sonyLock);
     }
     if (all.lt > 0.5f) all.buttons |= PAD_LT;

@@ -53,14 +53,13 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 29
+#define BUILD 31
 
 #include <d3d9.h>
 
 // ---------------------------------------------------------------- settings
 static struct {
     float speed = 40.0f;          // starting speed, world units a second (a map is about 768 across)
-    float sens = 0.15f;           // degrees per mouse count
     float fov = 0;               // degrees; 0 = the game's own
     float arrowSpeed = 90.0f;     // arrow-key look, degrees a second
     int blockKeys = 1;
@@ -69,7 +68,6 @@ static struct {
 #define SET(sec, key, type, field, help) {sec, key, type, &S.field, 0, help}
 static fc::Setting kSettings[] = {
     SET("Camera", "Speed", fc::ST_FLOAT, speed, "Flying speed at the start, in world units a second (a map is about 768 units across). The mouse\nwheel changes it."),
-    SET("Camera", "MouseSensitivity", fc::ST_FLOAT, sens, "Mouse look: degrees per mouse count."),
     SET("Camera", "FieldOfView", fc::ST_FLOAT, fov, "Field of view in degrees while flying. 0 = the game's own. Z / X zoom in / out."),
     SET("Camera", "ArrowLookSpeed", fc::ST_FLOAT, arrowSpeed, "Arrow-key look (panel hidden): degrees a second."),
     SET("Camera", "BlockGameKeys", fc::ST_INT, blockKeys, "1 = while flying, key presses don't reach the game."),
@@ -632,7 +630,8 @@ static void flyFrame(float dt, const RECT& rc, const fc::Controls& in) {
     if (!lookSeen && (dx != 0 || dy != 0)) { lookSeen = true; logf("first mouse look input (%.0f, %.0f)", dx, dy); }
     bool hold = _stricmp(fc::K.mouseLook, "hold") == 0;
     if (hold && !down(VK_RBUTTON)) dx = dy = 0;
-    float right = dx * S.sens + in.lookRight * dt, up = (fc::K.invertY ? dy : -dy) * S.sens + in.lookUp * dt, roll = in.roll * dt;   // degrees
+    fc::Look mouse = fc::mouseLook(dx, dy);
+    float right = mouse.right + in.lookRight * dt, up = mouse.up + in.lookUp * dt, roll = in.roll * dt;   // degrees
     if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
         if (g_fr) g_roll = (float)(fc::uprightRoll(g_roll * 180.0 / 3.14159265358979) * 3.14159265358979 / 180.0);
         g_fr = false;
@@ -718,14 +717,13 @@ static bool ownHandOver(BYTE* m) {
 }
 
 // ---------------------------------------------------------------- settings panel
-enum { R_SPEED, R_SENS, R_FOV, R_ROLL, R_FREE, R_PAUSE, NROWS };
-static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Field of view", L"Roll", L"Free rotation", fc::PAUSE_ROW};
+enum { R_SPEED, R_LOOK, R_FOV, R_ROLL, R_FREE, R_PAUSE, NROWS };
+static const wchar_t* kRowName[NROWS] = {L"Fly speed", fc::LOOK_ROW, L"Field of view", L"Roll", L"Free rotation", fc::PAUSE_ROW};
 static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
 static bool rowIsGame(int i) { return i == R_FOV && S.fov <= 0; }
 static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
     case R_SPEED: swprintf(v, n, L"%.3g", g_speed); break;
-    case R_SENS: swprintf(v, n, L"%.3g", S.sens); break;
     case R_FOV: swprintf(v, n, L"%.0f\u00b0", S.fov > 0 ? S.fov : g_gameFocal * 57.29578f); break;
     case R_ROLL: swprintf(v, n, L"%.1f\u00b0", remainderf(g_roll * 57.29578f, 360)); break;
     case R_FREE: swprintf(v, n, L"%ls", fc::K.freeRotation ? L"On" : L"Off"); break;
@@ -735,7 +733,6 @@ static void rowChange(int i, int dir, bool big) {
     int k = big ? 5 : 1;
     switch (i) {
     case R_SPEED: g_speed *= powf(fc::K.wheelStep, (float)(dir * k)); break;
-    case R_SENS: S.sens *= powf(1.1f, (float)(dir * k)); break;
     case R_FOV: {
         float f = (S.fov > 0 ? S.fov : g_gameFocal * 57.29578f) + 5.0f * dir * k;
         S.fov = f < 1 ? 1 : f > 179 ? 179 : f;   // a projection needs 0 < fov < 180
@@ -752,7 +749,6 @@ static void resetView() { g_roll = 0; g_fr = false; S.fov = g_iniS.fov; }
 static void rowReset(int i) {
     switch (i) {
     case R_SPEED: g_speed = g_iniS.speed; break;
-    case R_SENS: S.sens = g_iniS.sens; break;
     case R_FOV: S.fov = g_iniS.fov; break;
     case R_ROLL: g_roll = 0; g_fr = false; break;   // free: the frame is built again with no roll
     case R_FREE: fc::readSharedNow(&fc::K.freeRotation); break;
@@ -770,7 +766,7 @@ static void panelInit() {
     d.game = L"From Dust";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
     d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
-    d.view = viewInfo; d.paused = isPaused; d.pauseRow = R_PAUSE;
+    d.view = viewInfo; d.paused = isPaused; d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
     if (g_pauseApply) d.togglePause = togglePause;
 }
 

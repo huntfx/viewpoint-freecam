@@ -13,7 +13,7 @@ Keys in **bold** are in `[Keys]` of `%APPDATA%\viewpoint-freecam\settings.ini` a
 | Space / Ctrl | up / down | along the world's up; with `FreeRotation`, along the screen's up |
 | Shift / Alt, held | flying ×4 faster / ×0.25 slower; rolling ×2 / ×0.25 | the same factors with a controller |
 | Mouse wheel | base speed × / ÷ `WheelSpeedStep` (1.25) a notch | `fc::wheelSpeed` |
-| Mouse | look | `MouseLook`: `always`, or `hold` = only with the right button held. `FreeRotation`: 0 = turns about the world's up, up / down stops just short of straight up / down; 1 = turns about the camera's own axes (as in a spaceship, `fc_frame.h`). Every camera except Titan Quest (no roll); No Man's Sky's "world up" is the planet's, only inside its atmosphere (free in space), and its own default is 1 |
+| Mouse | look | `MouseSensitivity`: degrees a mouse count, 0.1 in every game. `MouseLook`: `always`, or `hold` = only with the right button held. `FreeRotation`: 0 = turns about the world's up, up / down stops just short of straight up / down; 1 = turns about the camera's own axes (as in a spaceship, `fc_frame.h`). Every camera except Titan Quest (no roll); No Man's Sky's "world up" is the planet's, only inside its atmosphere (free in space), and its own default is 1 |
 | Arrow keys | look, while the panel is hidden | |
 | Z / X | zoom in / out (field of view), 30° a second | `fc::zoom` |
 | Q / E | roll, `RollSpeed` (45) degrees a second | if the game's camera can roll |
@@ -48,9 +48,9 @@ Works in every camera. The buttons (bold) are in `[Pad]` of `settings.ini` (or t
 - While the camera is on the game sees a controller with nothing pressed. Buttons still held when the camera goes off stay hidden until they are let go. This covers Unreal Engine games however they read it, and others that read it through XInput (directly or through a library such as SDL) or Steam Input, whether or not the game runs through Steam; another way isn't held back.
 
 ## Settings
-- **Shared** (`settings.ini`): `[Keys]` Open, Exit, Panel, Pause; `[Camera]` PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, InvertY, RollSpeed, FreeRotation, KeepOnLevelChange, PauseOnOpen, KeepLook; `[Pad]` (Controller, above). A setting belongs here only if it means the same in at least two games. A game that has no use for one ignores it; its README says which.
+- **Shared** (`settings.ini`): `[Keys]` Open, Exit, Panel, Pause; `[Camera]` PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, MouseSensitivity, InvertY, RollSpeed, FreeRotation, KeepOnLevelChange, PauseOnOpen, KeepLook; `[Pad]` (Controller, above). A setting belongs here only if it means the same in at least two games. A game that has no use for one ignores it; its README says which.
 - A game can give a shared setting its own default (`fc::gameDefault`, before `loadSettings`): it's written as a commented default into the game's file, and an active line in either file still wins. Use it only to keep a camera's earlier behaviour (No Man's Sky: FreeRotation=1).
-- **The game's own** (`<Game>.ini`): every camera has `[Camera] Speed` (start speed, in the game's units a second) and `[Camera] MouseSensitivity`. Anything else goes under a section named for what it's about.
+- **The game's own** (`<Game>.ini`): every camera has `[Camera] Speed` (start speed, in the game's units a second). Anything else goes under a section named for what it's about.
 - Every setting is written into its file with a description, so a game's README needn't repeat them: list the sections and what they cover.
 
 ## Panel
@@ -64,13 +64,15 @@ Works in every camera. The buttons (bold) are in `[Pad]` of `settings.ini` (or t
   2. Heading / pitch, in degrees: heading grows to the right, pitch is + looking up.
   3. The game's own lines, if it needs any (Titan Quest: areas and memory).
 - Roll is a row under Camera, not a status line.
+- **Look sensitivity** comes after the speed (Redout, which has no speed row: after Free rotation): "Mouse sensitivity" in degrees a mouse count, or "Stick sensitivity" (`[Pad] LookSpeed`, degrees a second) while a controller is used (`fc::LOOK_ROW`). R hands the one shown back to the files' value, Shift+R both.
 - **Game** is the last row under Camera (Redout: under Lens): `paused` / `running`; ← / → does what the Pause key does, once per press. R and Shift+R leave it alone. Left out where the camera can't pause the game.
-- Three help lines at the bottom (`fc::helpText`), with the keys as they are set; the Pause key is left out where none is set or the camera can't pause.
+- Three help lines at the bottom (`fc::helpText`), with the keys as they are set; the Pause key is left out where none is set or the camera can't pause. While a controller is used they name its buttons instead, as set in `[Pad]`; an action with no button is left out. Shown as printed on an Xbox controller (Ⓐ Ⓑ Ⓧ Ⓨ, ☰ for Start, ⧉ for Back), or a PlayStation one (✕ ○ □ △, Options, Share) when a DualShock 4 / DualSense is read directly.
+- A controller counts as used from the first button, trigger or clear stick movement until a key, a mouse button or clear mouse movement, and the other way round; stick drift and a bumped mouse don't count, nor does the Open key (`fc::g_padInUse`).
 
 ## A game's README
 `games/<game>/README.md`, with these parts (copy another game's):
 1. **Install:** the game, engine and 32 / 64-bit; the DLL's name; the folder it goes in (next to which exe).
 2. **Keys:** only differences from the table above and keys of its own.
 3. **Panel rows.**
-4. **Settings:** the file's name, the start values of `Speed` and `MouseSensitivity` with their units, the other sections, and shared settings it ignores.
+4. **Settings:** the file's name, the start value of `Speed` with its unit, the other sections, and shared settings it ignores.
 5. **Limits:** known things that don't work or look wrong.

@@ -276,13 +276,12 @@ static void toggle_pause() {
 // Keys Open / Exit / Panel / Pause / Hud and the camera-on behaviour (pause, HUD, menus, previous look, panel) are
 // shared (fc::K, common/viewpoint-freecam/fc_settings.h). Read when the game starts and each time the camera goes on.
 static struct {
-    float speed = 3000, mouse = 0.1f;
+    float speed = 3000;
     char f7[256] = "r.ForceLOD 0", f8[256] = "r.ForceLOD -1", f9[256] = "r.HLOD 0", f10[256] = "r.HLOD 1", f11[256] = "",
          prt[256] = "HighResShot 1";
 } RS;
 static fc::Setting kSettings[] = {
     {"Camera", "Speed", fc::ST_FLOAT, &RS.speed, 0, "Flying speed at the start, in cm per second (3000 = 30 m/s). The mouse wheel changes it."},
-    {"Camera", "MouseSensitivity", fc::ST_FLOAT, &RS.mouse, 0, "Mouse look: degrees per mouse count."},
     {"Commands", "F7", fc::ST_STR, RS.f7, sizeof RS.f7, "Console commands run by a key (F7-F11, PrintScreen), sent to the local player's controller. Several\ncommands on one key: separate with |. Read on every key press. Cheat commands need EnableCheats first,\ne.g. F11=EnableCheats|StreamLevelIn NeoTokyo_City_Port"},
     {"Commands", "F8", fc::ST_STR, RS.f8, sizeof RS.f8, nullptr},
     {"Commands", "F9", fc::ST_STR, RS.f9, sizeof RS.f9, nullptr},
@@ -758,7 +757,7 @@ const int OFF_POV_PP = 0x40;
 const int OFF_PP_SENSORWIDTH = 0x480, OFF_PP_MINFSTOP = 0x30C;  // DepthOfFieldSensorWidth (bit 0x16/0x80), MinFstop
 const int PP_BITS = 0x20;  // bOverride_ bits: bytes 0..0x1F (0x20: one other bit, 0x21.. BloomMethod, AutoExposureMethod)
 
-enum RowKind { K_FOV, K_ROLL, K_FREE, K_PAUSE, K_DOF, K_PP, K_VEC, K_APERTURE, K_SENSOR, K_AF, K_KL, K_KLI, K_MB, K_MBS };
+enum RowKind { K_FOV, K_ROLL, K_FREE, K_LOOK, K_PAUSE, K_DOF, K_PP, K_VEC, K_APERTURE, K_SENSOR, K_AF, K_KL, K_KLI, K_MB, K_MBS };
 struct Row {
     const wchar_t* cat;
     const wchar_t* name;
@@ -775,6 +774,7 @@ static constexpr Row ROWS[] = {
     {L"Lens", L"Field of view", K_FOV, 0, 0, 0, 1, 179, 1, 90, L"%.0f\u00b0"},
     {L"Lens", L"Roll", K_ROLL, 0, 0, 0, -180, 180, 1, 0, L"%.0f\u00b0"},
     {L"Lens", L"Free rotation", K_FREE, 0, 0, 0, 0, 1, 1, 0, nullptr},
+    {L"Lens", fc::LOOK_ROW, K_LOOK, 0, 0, 0, 0, 0, 0, 0, nullptr},
     {L"Lens", fc::PAUSE_ROW, K_PAUSE, 0, 0, 0, 0, 1, 1, 0, nullptr},
     {L"Depth of field", L"Depth of field", K_DOF, 0x484, 0x16, 0x08, 0, 1, 1, 0, nullptr},
     // build 7: autofocus = focal distance follows the camera's distance to the ship (not in photo mode)
@@ -802,10 +802,10 @@ static constexpr Row ROWS[] = {
     {L"Motion blur", L"Motion blur", K_MB, 0, 0, 0, 0, 1, 1, 0, nullptr},
     {L"Motion blur", L"Shutter speed", K_MBS, 0, 0, 0, 0, 100, 0.05f, 1, L"%.2f"},
 };
-const int R_DOF = 4, R_AF = 5, R_FD = 6, R_AP = 7, R_SW = 8, R_KL = 20, R_KLI = 21, R_MB = 22, R_MBS = 23;
+const int R_DOF = 5, R_AF = 6, R_FD = 7, R_AP = 8, R_SW = 9, R_KL = 21, R_KLI = 22, R_MB = 23, R_MBS = 24;
 static bool g_paused;   // the game is paused (status_update)
 const int NROWS = sizeof ROWS / sizeof ROWS[0];
-static_assert(ROWS[2].kind == K_FREE && ROWS[3].kind == K_PAUSE && ROWS[R_DOF].kind == K_DOF && ROWS[R_AF].kind == K_AF && ROWS[R_AP].kind == K_APERTURE &&
+static_assert(ROWS[2].kind == K_FREE && ROWS[3].kind == K_LOOK && ROWS[4].kind == K_PAUSE && ROWS[R_DOF].kind == K_DOF && ROWS[R_AF].kind == K_AF && ROWS[R_AP].kind == K_APERTURE &&
               ROWS[R_SW].kind == K_SENSOR && ROWS[R_KL].kind == K_KL && ROWS[R_KLI].kind == K_KLI && ROWS[R_MB].kind == K_MB &&
               ROWS[R_MBS].kind == K_MBS, "row indices");
 
@@ -939,7 +939,7 @@ static bool row_active(int i) {  // drawn bright: changed here, or inherited
         int sw = (r.kind == K_KLI) ? R_KL : (r.kind == K_MBS) ? R_MB : i;
         return FX.avail && P.set[sw] && P.val[sw] != 0;
     }
-    return r.kind == K_PAUSE || r.kind == K_FOV || r.kind == K_ROLL || r.kind == K_FREE || P.set[i] || (C.keepPP && snap_bit(i));
+    return r.kind == K_PAUSE || r.kind == K_LOOK || r.kind == K_FOV || r.kind == K_ROLL || r.kind == K_FREE || P.set[i] || (C.keepPP && snap_bit(i));
 }
 
 // Is `obj` one of photo mode's own blendables (its filter / kinetic lines)? Only those are inherited (build 11):
@@ -1184,6 +1184,7 @@ static void row_change(int dir, bool big) {
     int i = P.sel;
     const Row& r = ROWS[i];
     if (r.kind == K_PAUSE) { toggle_pause(); return; }
+    if (r.kind == K_LOOK) { fc::lookChange(dir, big); return; }
     float v = row_value(i);
     int n = big ? 5 : 1;
     switch (r.kind) {
@@ -1219,6 +1220,7 @@ static void row_reset(int i) {
     if (ROWS[i].kind == K_FOV) C.fov = C.startFov;
     else if (ROWS[i].kind == K_ROLL) P.roll = 0;
     else if (ROWS[i].kind == K_FREE) fc::readSharedNow(&fc::K.freeRotation);
+    else if (ROWS[i].kind == K_LOOK) fc::lookReset(false);
     else if (ROWS[i].kind == K_PAUSE) return;   // R leaves the pause alone
     else P.set[i] = false;
 }
@@ -1227,6 +1229,7 @@ static void row_reset(int i) {
 // repainted twice a second.
 static void status_update(void* pc) {
     static DWORD last;
+    if (P.visible) fc::panelDevice();
     bool p = g_isPaused && g_isPaused(pc);
     DWORD now = GetTickCount();
     if (p == g_paused && now - last < 500) return;
@@ -1279,11 +1282,12 @@ static void panel_paint(HDC mem, int w, int h) {
         bool act = row_active(i);
         SetTextColor(mem, act ? RGB(235, 235, 240) : RGB(130, 130, 140));
         t = {pad * 2, y, rc.right - pad, y + lh};
-        DrawTextW(mem, ROWS[i].name, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        DrawTextW(mem, ROWS[i].kind == K_LOOK ? fc::lookName() : ROWS[i].name, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         wchar_t v[48];
         float x = row_value(i);
         RowKind kind = ROWS[i].kind;
         if (kind == K_PAUSE) wcscpy(v, fc::pauseText(x != 0));
+        else if (kind == K_LOOK) fc::lookText(v, 48);
         else if (kind == K_DOF || kind == K_AF || kind == K_KL || kind == K_MB || kind == K_FREE) wcscpy(v, x ? L"On" : L"Off");
         else swprintf(v, 48, ROWS[i].fmt, x);
         if (kind == K_AF) { if (x && !AF.avail) wcscat(v, L"  (no ship)"); }
@@ -1347,6 +1351,9 @@ static void panel_update() {
         int fh = cr.bottom / 48;
         if (fh < 13) fh = 13;
         if (fh > 32) fh = 32;
+        int oldFh = P.fontH;   // the longest panel (every row shown) is taller than the window at that size: made to fit
+        for (P.fontH = fh; fh > 8 && panel_height() + 2 * fh > cr.bottom; P.fontH = fh) fh--;
+        P.fontH = oldFh;
         if (!P.font || fh != P.fontH) {
             if (P.font) DeleteObject(P.font);
             if (P.bold) DeleteObject(P.bold);
@@ -1595,7 +1602,6 @@ static void freecam_on(bool afterLevelChange = false) {
         if (!afterLevelChange) P.visible = fc::K.panelOnStart != 0;
         if (C.pitch > 180) C.pitch -= 360;
         C.speed = RS.speed;
-        C.mouse = RS.mouse;
         char look[32];
         snprintf(look, sizeof look, "%s", fc::K.mouseLook);
         C.lookAlways = _stricmp(look, "hold") != 0;
@@ -1701,7 +1707,7 @@ static void panel_key(WPARAM wp, bool big, bool repeat = false) {
     else if (wp == VK_DOWN) do P.sel = (P.sel + 1) % NROWS; while (!row_shown(P.sel));
     else if (wp == VK_LEFT) row_change(-1, big);
     else if (wp == VK_RIGHT) row_change(1, big);
-    else if (wp == 'R' && big) for (int i = 0; i < NROWS; i++) row_reset(i);
+    else if (wp == 'R' && big) { for (int i = 0; i < NROWS; i++) row_reset(i); fc::lookReset(true); }
     else if (wp == 'R') row_reset(P.sel);
     else return;
     panel_redraw();
@@ -1774,8 +1780,9 @@ static void freecam_frame() {
             if (wantLook && !C.looking) start_looking();
             if (!wantLook && C.looking) stop_looking();
             if (C.looking) {
-                lookR += C.dx * C.mouse;
-                lookU -= (fc::K.invertY ? -C.dy : C.dy) * C.mouse;
+                fc::Look mouse = fc::mouseLook((float)C.dx, (float)C.dy);
+                lookR += mouse.right;
+                lookU += mouse.up;
                 SetCursorPos(C.anchor.x, C.anchor.y);
             }
             if (fc::K.freeRotation) {   // about the camera's own axes; the rotator is written from the frame
@@ -1984,7 +1991,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 35 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 37 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

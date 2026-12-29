@@ -15,7 +15,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Speed, Field of view, Roll, Free rotation, Mouse, Game (paused / running) |
+| Camera | Speed, Mouse / Stick sensitivity, Field of view, Roll, Free rotation, Game (paused / running) |
 | Depth of field | On / off, Focal distance, Aperture |
 | Picture | Exposure, Contrast, Saturation, Temperature, Tint |
 | Effects | Bloom, Vignette, Chromatic aberration, Grain |
@@ -25,7 +25,7 @@ Grey rows: the game's look, unchanged. The panel is its own copy, not the shared
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\Gravel.ini`:
-- `[Camera]` Speed 5000 (cm a second), MouseSensitivity 0.1 (° a mouse count), plus StreamTiles (load the track tiles around the camera while paused) and HideFades.
+- `[Camera]` Speed 5000 (cm a second), plus StreamTiles (load the track tiles around the camera while paused) and HideFades.
 - `[Display]` ForceBorderless: the game switches itself to exclusive fullscreen; this gives it borderless fullscreen instead.
 - `[Commands]` F7–F11 and PrintScreen: console commands, read again on every press.
 - Every shared setting applies.

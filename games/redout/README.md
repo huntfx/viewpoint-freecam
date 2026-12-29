@@ -16,7 +16,7 @@ One DLL for both games. Keys and settings not listed here follow [the convention
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Lens / view | Field of view, Roll, Free rotation, Game (paused / running) |
+| Lens / view | Field of view, Roll, Free rotation, Mouse / Stick sensitivity, Game (paused / running) |
 | Depth of field | On / off, Focus on ship, Focal distance, Aperture, Sensor width |
 | Picture | Exposure, Brightness, Contrast, Highlights, Shadows, Temperature, Tint |
 | Effects | Vignette, Chromatic aberration, Aberration offset, Grain, Kinetic lines and Kinetic intensity (Redout 2) |
@@ -27,7 +27,7 @@ Grey rows show "(scene)": the level's own value. The panel has no speed or mouse
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\Redout2.ini` / `Redout.ini`:
-- `[Camera]` Speed 3000 (cm a second), MouseSensitivity 0.1 (° a mouse count).
+- `[Camera]` Speed 3000 (cm a second).
 - `[Commands]` F7–F11 and PrintScreen: console commands, read again on every press.
 - Every shared setting applies.
 - Read again each time the camera goes on, so the files can be edited while the game runs.

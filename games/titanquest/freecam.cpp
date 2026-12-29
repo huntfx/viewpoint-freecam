@@ -33,7 +33,6 @@ using fc::down;
 static struct {
     float speed = 32.0f;         // starting speed, units (about metres) per second
     float fast = 5.0f;           // Shift multiplier
-    float sens = 0.15f;          // degrees per mouse pixel
     int blockKeys = 1;           // hold back key presses from the game while the free camera is on
     float eyeDistance = 0.05f;   // orbit distance while flying (game needs eye != target)
     int backgroundLoad = 1;      // while flying, areas coming into view load in the background instead of freezing
@@ -83,7 +82,6 @@ static fc::Setting kSettings[] = {
     SET("Keys", "AreaDump", fc::ST_KEY, dumpKey, "Test: log every area drawn in the next frame and where it is placed."),
     SET("Camera", "Speed", fc::ST_FLOAT, speed, "Flying speed at the start, in game units (about metres) per second. The mouse wheel changes it."),
     SET("Camera", "FastMultiplier", fc::ST_FLOAT, fast, "Hold Shift to fly this many times faster."),
-    SET("Camera", "MouseSensitivity", fc::ST_FLOAT, sens, "Mouse look: degrees per mouse pixel."),
     SET("Camera", "FieldOfView", fc::ST_FLOAT, fov, "Field of view in degrees while flying. 0 = the game's own. Z / X zoom in / out."),
     SET("Camera", "BlockGameKeys", fc::ST_INT, blockKeys, "1 = while flying, key presses don't reach the game (no walking, no hotkeys). Mouse clicks still do."),
     SET("Camera", "EyeDistance", fc::ST_FLOAT, eyeDistance, "Orbit distance kept while flying (the game needs the eye and its target point apart)."),
@@ -1521,8 +1519,9 @@ static void flyFrame(void* cam, float dt, const RECT& rc, const fc::Controls& in
     float dx = (float)(c.x - g_anchor.x), dy = (float)(c.y - g_anchor.y);
     SetCursorPos(g_anchor.x, g_anchor.y);
     const float rad = 3.14159265f / 180.0f;
-    float yaw = GetYaw(cam, 0) - (dx * S.sens + in.lookRight * dt) * rad;  // mouse right = yaw down (same sign as the game's own)
-    float pitch = GetPitch(cam, 0) + ((fc::K.invertY ? -dy : dy) * S.sens - in.lookUp * dt) * rad;  // mouse down = look down
+    fc::Look mouse = fc::mouseLook(dx, dy);
+    float yaw = GetYaw(cam, 0) - (mouse.right + in.lookRight * dt) * rad;  // mouse right = yaw down (same sign as the game's own)
+    float pitch = GetPitch(cam, 0) + (-mouse.up - in.lookUp * dt) * rad;  // the game's pitch grows downwards
     const float lim = 89.5f * rad;
     if (pitch > lim) pitch = lim;
     if (pitch < -lim) pitch = -lim;
@@ -1548,8 +1547,8 @@ static void flyFrame(void* cam, float dt, const RECT& rc, const fc::Controls& in
 // Shift+R all rows.
 static decltype(S) g_iniS;       // settings as read from the ini (R resets to these)
 // Rows kept to what's worth changing while flying (build 52); the other settings stay in the ini.
-enum { R_SPEED, R_SENS, R_FOV, R_PAUSE, R_NEAR, R_FAR, R_CAVEL, NROWS };
-static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Field of view", fc::PAUSE_ROW, L"Near plane", L"Far plane",
+enum { R_SPEED, R_LOOK, R_FOV, R_PAUSE, R_NEAR, R_FAR, R_CAVEL, NROWS };
+static const wchar_t* kRowName[NROWS] = {L"Fly speed", fc::LOOK_ROW, L"Field of view", fc::PAUSE_ROW, L"Near plane", L"Far plane",
     L"Ambient cave light"};
 static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"View", L"View", L"Lighting"};
 static bool rowIsGame(int i) { return (i == R_FOV && S.fov <= 0) || (i == R_NEAR && S.nearPlane <= 0); }   // showing the game's own value (drawn grey)
@@ -1558,7 +1557,6 @@ static struct { int loaded, total, waiting; } A;   // area counts (twice a secon
 static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
     case R_SPEED: swprintf(v, n, L"%.3g", g_speed); break;
-    case R_SENS: swprintf(v, n, L"%.3g", S.sens); break;
     case R_FOV: {
         float f = S.fov > 0 ? S.fov : g_gameFov * 57.29578f;
         swprintf(v, n, L"%.0f\u00b0", f);
@@ -1577,7 +1575,6 @@ static void rowChange(int i, int dir, bool big) {
     int k = big ? 5 : 1;
     switch (i) {
     case R_SPEED: g_speed *= powf(fc::K.wheelStep, (float)(dir * k)); break;
-    case R_SENS: S.sens *= powf(1.1f, (float)(dir * k)); break;
     case R_FOV: {
         float f = (S.fov > 0 ? S.fov : g_gameFov * 57.29578f) + 5.0f * dir * k;
         if (f < 1) f = 1;             // a projection needs 0 < fov < 180
@@ -1603,7 +1600,6 @@ static void rowReset(int i) {
     const auto& d = g_iniS;
     switch (i) {
     case R_SPEED: g_speed = d.speed; break;
-    case R_SENS: S.sens = d.sens; break;
     case R_FOV: S.fov = d.fov; break;
     case R_NEAR: S.nearPlane = d.nearPlane; break;
     case R_FAR: S.farPlane = d.farPlane; break;
@@ -1665,7 +1661,7 @@ static void panelInit() {
     d.game = L"Titan Quest";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
     d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
-    d.view = viewInfo; d.paused = gamePaused; d.togglePause = togglePause; d.pauseRow = R_PAUSE;
+    d.view = viewInfo; d.paused = gamePaused; d.togglePause = togglePause; d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
     d.statusMax = 4; d.status = panelStatus; d.refresh = countAreas;
 }
 
@@ -1896,7 +1892,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 77 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 79 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         g_iniS = S;
         fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game

@@ -46,7 +46,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 29;
+static const int BUILD = 31;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -98,12 +98,10 @@ static FlyUpdateFn g_origFlyUpdate;
 // ---- settings (NoMansSky.ini) ----
 static struct {
     float speed = 50.0f;   // metres a second
-    float mouse = 5.0f;    // degrees per mouse step (the game's axis units)
     float atmosphere = 1276.0f;   // height above a planet's radius where level turning stops (game: AtmosphereEndHeight)
 } S;
 static fc::Setting kSettings[] = {
     {"Camera", "Speed", fc::ST_FLOAT, &S.speed, 0, "Flying speed at the start, in metres per second. The mouse wheel changes it."},
-    {"Camera", "MouseSensitivity", fc::ST_FLOAT, &S.mouse, 0, "Mouse look: degrees per mouse step (as the game reads the mouse)."},
     {"Camera", "AtmosphereHeight", fc::ST_FLOAT, &S.atmosphere, 0,
      "With FreeRotation=0: turning stays level (about the planet's up) up to this height above a planet's surface\n"
      "radius, and is free above it (space). 1276 = the game's own top of the atmosphere on normal planets\n"
@@ -231,6 +229,7 @@ static struct {
     float w[4];         // w components of the first four rows at the start
     LARGE_INTEGER last;
     volatile LONG wheel;  // WHEEL_DELTA units, from the window procedure
+    volatile LONG mx, my; // mouse counts, same
     bool hudOurs;         // we set the game's HUDHidden setting (put back when the camera goes off)
     u8 hudOld;
 } C;
@@ -255,6 +254,15 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_MOUSEWHEEL && C.on) {
         InterlockedAdd(&C.wheel, GET_WHEEL_DELTA_WPARAM(wp));
         return 0;
+    }
+    if (msg == WM_INPUT && C.on) {   // the game asked for these; they still go on to it
+        RAWINPUT ri;
+        UINT size = sizeof ri;
+        if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) != (UINT)-1 &&
+            ri.header.dwType == RIM_TYPEMOUSE && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+            InterlockedAdd(&C.mx, ri.data.mouse.lLastX);
+            InterlockedAdd(&C.my, ri.data.mouse.lLastY);
+        }
     }
     // Camera keys don't reach the game while the camera is on (key-up still passes, so nothing sticks).
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && C.on) {
@@ -578,6 +586,22 @@ static void write_state(u8* m, u8* st) {
 
 static fc::Controls g_in;   // this frame's keys and controller (freecam_on_frame); the update below can run twice on it
 static int g_axisLogs;
+// Mouse counts since the last call (+ = right / down), from the window's raw input. Until some have come, from the game's
+// own axes (+x = right, +y = up), whose scale isn't known in counts: kAxisCounts keeps 5 degrees a unit at the default
+// MouseSensitivity, close to the game's fly camera (about 5.6).
+constexpr float kAxisCounts = 50.0f;
+static void mouse_counts(float dt, float* dx, float* dy) {
+    static bool raw;
+    LONG rx = InterlockedExchange(&C.mx, 0), ry = InterlockedExchange(&C.my, 0);
+    float ax = axis(AXIS_MOUSE_X), ay = axis(AXIS_MOUSE_Y);
+    if ((rx || ry || fabsf(ax) > 1e-4f || fabsf(ay) > 1e-4f) && g_axisLogs < 40) {
+        g_axisLogs++;
+        logf("mouse: %+ld %+ld counts, game's axes %+.4f %+.4f (dt %.4f)", rx, ry, ax, ay, dt);
+    }
+    if (!raw && (rx || ry)) { raw = true; logf("mouse look from raw input"); }
+    if (raw) { *dx = (float)rx; *dy = (float)ry; }
+    else { *dx = ax * kAxisCounts; *dy = -ay * kAxisCounts; }
+}
 static void own_update(u8* m, u8* st) {
     if (C.needInit) { init_from_state(m, st); C.needInit = false; }
 
@@ -596,19 +620,14 @@ static void own_update(u8* m, u8* st) {
 
     if (game_focused()) {
         const fc::Controls& in = g_in;
-        // Mouse: the game's axes 0x0A / 0x0B; +x = right, +y = down (Ctrl+F5 log, 2026-12-24). The game's fly camera
-        // turns about 5.6 degrees per unit; the update runs about twice per drawn frame with the same axis values,
-        // like the game's own.
-        float mx = axis(AXIS_MOUSE_X), my = axis(AXIS_MOUSE_Y);
-        if ((mx != 0 || my != 0) && g_axisLogs < 10) {
-            g_axisLogs++;
-            logf("mouse axes %+.4f %+.4f (dt %.4f)", mx, my, dt);
-        }
-        // Mouse +y = look up (Ctrl+F5 log). Every turn is about the camera's own axes: left / right about its up
+        float mx, my;
+        mouse_counts(dt, &mx, &my);
+        fc::Look mouse = fc::mouseLook(mx, my);
+        // Every turn is about the camera's own axes: left / right about its up
         // row, up / down about its right row, Q / E about its view direction (build 9 turned left / right about a
         // fixed up, so looking down it spun the view round the middle of the screen).
-        double yaw = mx * S.mouse + in.lookRight * dt;
-        double pitch = my * S.mouse * (fc::K.invertY ? -1 : 1) + in.lookUp * dt;
+        double yaw = mouse.right + in.lookRight * dt;
+        double pitch = mouse.up + in.lookUp * dt;
         double roll = -in.roll * dt;   // here + = anticlockwise
         double step = (double)C.speed * in.speed * dt;
         V3 W;
@@ -679,8 +698,8 @@ static void fly_update(void* fly, float dt, u8* state) {
 // ---- settings panel (Tab while the camera is on; common/viewpoint-freecam/fc_panel.h) ----
 // No Man's Sky draws with Vulkan, so the shared code shows the panel as its own window over the game (windowed /
 // borderless only). Keys are polled; the window procedure keeps Tab and the arrows from the game.
-enum { R_SPEED, R_SENS, R_ROLL, R_FREE, R_FOV, NROWS };
-static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Roll", L"Free rotation", L"Field of view"};
+enum { R_SPEED, R_LOOK, R_ROLL, R_FREE, R_FOV, NROWS };
+static const wchar_t* kRowName[NROWS] = {L"Fly speed", fc::LOOK_ROW, L"Roll", L"Free rotation", L"Field of view"};
 static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Lens"};
 // The view against a level one: about the planet's up inside an atmosphere, about the game's own up axis (y) in space.
 struct Level { V3 W, right, up; double roll, pitch; };   // right / up: the screen's without roll; degrees
@@ -701,7 +720,6 @@ static bool rowIsGame(int i) { return i == R_FOV && !C.fovSet; }
 static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
     case R_SPEED: swprintf(v, n, L"%.3g m/s", C.speed); break;
-    case R_SENS: swprintf(v, n, L"%.3g", S.mouse); break;
     case R_FOV: swprintf(v, n, L"%.0f\u00b0", C.fovSet ? C.fov : C.gameFov); break;
     case R_ROLL: swprintf(v, n, L"%.1f\u00b0", level_view().roll); break;
     case R_FREE: wcscpy_s(v, n, fc::K.freeRotation ? L"On" : (C.planet == -1 ? L"Off (free in space)" : L"Off")); break;
@@ -711,7 +729,6 @@ static void rowChange(int i, int dir, bool big) {
     int k = big ? 5 : 1;
     switch (i) {
     case R_SPEED: C.speed *= powf(fc::K.wheelStep, (float)(dir * k)); break;
-    case R_SENS: S.mouse *= powf(1.1f, (float)(dir * k)); break;
     case R_FOV: {
         float f = (C.fovSet ? C.fov : C.gameFov) + 5.0f * dir * k;
         if (f < 1) f = 1;             // a projection needs 0 < fov < 180
@@ -742,7 +759,6 @@ static void resetView() {   // upright about the planet's up, inside an atmosphe
 static void rowReset(int i) {
     switch (i) {
     case R_SPEED: C.speed = g_iniS.speed; break;
-    case R_SENS: S.mouse = g_iniS.mouse; break;
     case R_FOV: resetFov(); break;
     case R_ROLL: add_roll(-level_view().roll); C.roll = 0; break;
     case R_FREE: fc::readSharedNow(&fc::K.freeRotation); C.planet = -2; break;
@@ -762,6 +778,7 @@ static void panelInit() {
     d.game = L"No Man's Sky";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
     d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
+    d.lookRow = R_LOOK;
     d.view = viewInfo;   // no pause key yet: no Game row
 }
 
@@ -858,6 +875,7 @@ extern "C" void freecam_on_frame(void* mgr) {
     }
     C.on = true;
     C.needInit = true;
+    C.mx = C.my = 0;
     C.speed = S.speed;
     fc::P.visible = fc::K.panelOnStart != 0;
     set_mode(m, 1);

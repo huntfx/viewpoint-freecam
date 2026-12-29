@@ -20,7 +20,7 @@ No **Pause** yet (key or panel row).
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Fly speed, Mouse sensitivity, Roll, Free rotation |
+| Camera | Fly speed, Mouse / Stick sensitivity, Roll, Free rotation |
 | Lens | Field of view |
 | Status (read-only) | Position, Heading / pitch |
 
@@ -28,7 +28,7 @@ Grey field of view: the game's value, unchanged. Roll and pitch are measured aga
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\NoMansSky.ini`:
-- `[Camera]` Speed 50 (metres a second), MouseSensitivity 5 (° a mouse step, as the game reads the mouse), AtmosphereHeight 1276: with `FreeRotation=0`, the height above a planet's surface radius up to which turning stays level (the game's own top of the atmosphere on normal planets; gas giants 2476). Planets and their radii come from the game's planet table.
+- `[Camera]` Speed 50 (metres a second), AtmosphereHeight 1276: with `FreeRotation=0`, the height above a planet's surface radius up to which turning stays level (the game's own top of the atmosphere on normal planets; gas giants 2476). Planets and their radii come from the game's planet table.
 - FreeRotation: this game's own default is 1 (as the camera always worked), written as a commented default into `NoMansSky.ini`; an active line in either file wins.
 - Shared settings it ignores: Pause, MouseLook (the mouse always looks), KeepOnLevelChange, PauseOnOpen, KeepLook.
 - Read when the game starts.

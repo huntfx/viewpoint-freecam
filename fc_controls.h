@@ -2,12 +2,13 @@
 // 64-bit.
 //
 // Every camera calls fc::controls() once a frame and uses only the result, so a key, a button and the rules around
-// them (faster / slower, what the panel takes over) are written once, here. Only the mouse stays with each game: each
-// gets its movement from somewhere else.
+// them (faster / slower, what the panel takes over) are written once, here. Only reading the mouse stays with each game:
+// each gets its movement from somewhere else; what it does with it is mouseLook().
 //
 //   fc::Controls in = fc::controls(cameraOn, gameFocused, panelShown);
 //   if (in.open) ...                              // buttons just pressed
-//   yaw += in.lookRight * dt + mouse;             // rates: times the frame time
+//   fc::Look mouse = fc::mouseLook(dx, dy);       // counts since the last frame, + = right / down
+//   yaw += in.lookRight * dt + mouse.right;       // rates: times the frame time
 //   position += forward * in.fwd * speed * in.speed * dt;
 #pragma once
 #include "fc_input.h"
@@ -35,6 +36,42 @@ struct ControlOptions {
     float arrowYaw = 90, arrowPitch = 60;     // arrow keys, degrees a second
 };
 inline ControlOptions g_controlOptions;
+
+// ---- which device is being used: the panel names its buttons and shows its look sensitivity ----
+// The controller while it is used and the keyboard / mouse isn't, and the other way round; with both or neither it stays
+// as it was. Followed with the camera off too, so the panel opens right.
+inline bool g_padInUse;
+inline float g_mouseMoved;                    // counts lately (mouseLook adds, deviceFrame lets it fade)
+constexpr float kMouseMoved = 10;             // less than this in half a second or so: a bump, not use
+constexpr float kStickMoved = 0.3f;           // same for a stick that doesn't rest in the middle
+
+// Any key or mouse button, except the one that opens the camera: a controller player has to use that one.
+inline bool keyboardUsed() {
+    for (int vk = 1; vk <= VK_OEM_102; vk++) {
+        if (vk == VK_CANCEL || vk == 0x07 || vk == K.open || (vk >= 0xC1 && vk <= 0xDA)) continue;   // 0xC3-0xDA: controllers
+        if (down(vk)) return true;
+    }
+    return false;
+}
+inline void deviceFrame(const pad::State& p) {
+    static DWORD last;
+    DWORD now = GetTickCount();
+    float moved = g_mouseMoved;
+    g_mouseMoved *= expf(-(float)(now - last) / 500.0f);
+    last = now;
+    float far_ = K.padDeadZone > kStickMoved ? K.padDeadZone : kStickMoved;
+    auto out = [&](float x, float y) { return x * x + y * y > far_ * far_; };
+    bool padUsed = p.buttons || p.lt > pad::kTriggerDead || p.rt > pad::kTriggerDead || out(p.lx, p.ly) || out(p.rx, p.ry);
+    bool keysUsed = moved > kMouseMoved || keyboardUsed();
+    if (padUsed != keysUsed) g_padInUse = padUsed;
+}
+
+// The mouse's turn this frame, in degrees: MouseSensitivity and InvertY applied. dx / dy: counts, + = right / down.
+struct Look { float right, up; };
+inline Look mouseLook(float dx, float dy) {
+    g_mouseMoved += fabsf(dx) + fabsf(dy);
+    return {dx * K.mouseSens, (K.invertY ? dy : -dy) * K.mouseSens};
+}
 
 constexpr float kFast = 4.0f, kSlow = 0.25f;             // flying
 constexpr float kRollFast = 2.0f, kRollSlow = 0.25f;     // rolling
@@ -71,6 +108,7 @@ inline Controls controls(bool cameraOn, bool focused, bool panelShown, KeySource
 
     Controls c;
     if (!focused) return c;
+    deviceFrame(p);
     c.open = pOpen;
     if (!cameraOn) return c;
     c.exit = pExit; c.pause = pPause; c.panel = pPanel; c.reset = pReset;

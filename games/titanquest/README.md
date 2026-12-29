@@ -24,7 +24,7 @@ The bold keys are in `[Keys]` of `TitanQuest.ini`.
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Fly speed, Mouse sensitivity, Field of view, Game (paused / running) |
+| Camera | Fly speed, Mouse / Stick sensitivity, Field of view, Game (paused / running) |
 | View | Near plane, Far plane |
 | Lighting | Ambient cave light |
 | Status (read-only) | Position, Heading / pitch, Areas loaded, Areas waiting, Memory, Memory state |
@@ -33,7 +33,7 @@ Grey rows: the game's own field of view and near plane.
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\TitanQuest.ini`:
-- `[Camera]` Speed 32 (game units, about metres, a second), MouseSensitivity 0.15 (° a pixel), plus FastMultiplier, FieldOfView (0 = the game's), BlockGameKeys, EyeDistance.
+- `[Camera]` Speed 32 (game units, about metres, a second), plus FastMultiplier, FieldOfView (0 = the game's), BlockGameKeys, EyeDistance.
 - `[View]` near and far plane, shadow distance, cave light.
 - `[Loading]` how areas load and unload while flying.
 - `[Memory]` the memory guard.
@@ -44,5 +44,6 @@ Grey rows: the game's own field of view and near plane.
 - The game is 32-bit and runs out of address space if too much of the world is loaded. The memory guard stops new areas loading near that point, so distant areas can wait a while.
 - Past a far plane of about 12,000, areas flash invisible: the game's own choice of which areas are in view starts jumping around.
 - Mouse clicks still reach the game while flying.
+- `MouseSensitivity` is per pixel the cursor would move, so Windows' pointer speed and acceleration count too.
 - The game's HUD stays on screen.
 - With the game's Direct3D 9 renderer the settings panel is a separate window, so it shows only in windowed or borderless mode (with Direct3D 11 it's drawn into the picture).

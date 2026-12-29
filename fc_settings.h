@@ -107,6 +107,22 @@ inline void padName(int mask, char* out, int n) {
     for (const PadName& p : kPadNames)
         if ((mask & p.bit) && at < n) { at += snprintf(out + at, n - at, "%s%s", at ? "+" : "", p.name); mask &= ~p.bit; }
 }
+// The same for the screen, as printed on the controller: Xbox (Menu and View as their icons, Start and Back on older
+// ones), or with `sony` a PlayStation one.
+inline void padLabel(int mask, bool sony, wchar_t* out, int n) {
+    static const struct { int bit; const wchar_t *xbox, *sony; } kLabels[] = {
+        {PAD_A, L"\u24B6", L"\u2715"}, {PAD_B, L"\u24B7", L"\u25CB"}, {PAD_X, L"\u24CD", L"\u25A1"}, {PAD_Y, L"\u24CE", L"\u25B3"},
+        {PAD_LB, L"LB", L"L1"}, {PAD_RB, L"RB", L"R1"}, {PAD_LT, L"LT", L"L2"}, {PAD_RT, L"RT", L"R2"},
+        {PAD_LS, L"LS", L"L3"}, {PAD_RS, L"RS", L"R3"}, {PAD_START, L"\u2630", L"Options"}, {PAD_BACK, L"\u29C9", L"Share"},
+        {PAD_UP, L"D-pad \u2191", L"D-pad \u2191"}, {PAD_DOWN, L"D-pad \u2193", L"D-pad \u2193"},
+        {PAD_LEFT, L"D-pad \u2190", L"D-pad \u2190"}, {PAD_RIGHT, L"D-pad \u2192", L"D-pad \u2192"}};
+    out[0] = 0;
+    for (const auto& l : kLabels) {
+        if (!(mask & l.bit)) continue;
+        if (*out) wcsncat_s(out, n, L"+", _TRUNCATE);
+        wcsncat_s(out, n, sony ? l.sony : l.xbox, _TRUNCATE);
+    }
+}
 
 // ------------------------------------------------------------------ paths
 inline wchar_t g_settingsDir[MAX_PATH];   // %APPDATA%\viewpoint-freecam
@@ -277,6 +293,7 @@ struct SharedSettings {
     int panelOnStart = 1, panelInFrame = 1;
     float wheelStep = 1.25f;
     char mouseLook[16] = "always";
+    float mouseSens = 0.1f;    // degrees per mouse count
     int invertY = 0;
     float rollSpeed = 45.0f;   // Q / E, degrees a second (E = clockwise)
     int freeRotation = 0;      // 1 = turns about the camera's own axes (no fixed up)
@@ -298,6 +315,7 @@ inline Setting kShared[] = {
     {"Camera", "PanelInFrame", ST_INT, &K.panelInFrame, 0, "1 = the settings panel is drawn into the game's picture, so it also shows in exclusive fullscreen\n(Direct3D 11 games; others use 0 anyway); 0 = its own window over the game (windowed / borderless only)."},
     {"Camera", "WheelSpeedStep", ST_FLOAT, &K.wheelStep, 0, "Mouse wheel: each notch up multiplies the flying speed by this, each notch down divides by it."},
     {"Camera", "MouseLook", ST_STR, K.mouseLook, sizeof K.mouseLook, "always = the mouse looks around without a button (Redout: right click pauses it); hold = only while the\nright button is held (Redout, Gravel)."},
+    {"Camera", "MouseSensitivity", ST_FLOAT, &K.mouseSens, 0, "Mouse look: degrees per mouse count (Titan Quest: per pixel the cursor would move). The controller's is\n[Pad] LookSpeed."},
     {"Camera", "InvertY", ST_INT, &K.invertY, 0, "1 = mouse up / down flipped (mouse forward looks down)."},
     {"Camera", "RollSpeed", ST_FLOAT, &K.rollSpeed, 0, "Q / E roll: degrees a second while held, before Shift / Alt (not Titan Quest: its camera can't roll)."},
     {"Camera", "FreeRotation", ST_INT, &K.freeRotation, 0, "1 = turns about the camera's own axes, as in a spaceship: no limit looking up / down, mouse up always\nlooks towards the top of the screen, Q / E rolls about the view, Space / Ctrl move along the screen's up.\n0 = turns about the world's up (No Man's Sky: the planet's), with Q / E tilting the picture (not Titan Quest: its\ncamera can't roll; No Man's Sky's own default is 1)."},

@@ -37,7 +37,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 20;
+static const int BUILD = 22;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -83,11 +83,9 @@ static VoidFn g_controllerOrig;   // trampoline: the moved bytes, then on into t
 // ---- settings (GodOfWar.ini) ----
 static struct {
     float speed = 8.0f;    // metres a second
-    float mouse = 0.1f;    // degrees per mouse count
 } S;
 static fc::Setting kSettings[] = {
     {"Camera", "Speed", fc::ST_FLOAT, &S.speed, 0, "Flying speed at the start, in metres per second. The mouse wheel changes it."},
-    {"Camera", "MouseSensitivity", fc::ST_FLOAT, &S.mouse, 0, "Mouse look: degrees per mouse count."},
 };
 static const int kSettingCount = sizeof kSettings / sizeof *kSettings;
 static volatile LONG g_settingsLoaded;
@@ -317,7 +315,8 @@ static void move(float dt, bool focused, const fc::Controls& in) {
     if (!focused) return;
     bool look = _stricmp(fc::K.mouseLook, "hold") != 0 || down(VK_RBUTTON);
     if (!look) mx = my = 0;
-    float right = mx * S.mouse + in.lookRight * dt, up = (fc::K.invertY ? my : -my) * S.mouse + in.lookUp * dt, roll = in.roll * dt;   // degrees
+    fc::Look mouse = fc::mouseLook((float)mx, (float)my);
+    float right = mouse.right + in.lookRight * dt, up = mouse.up + in.lookUp * dt, roll = in.roll * dt;   // degrees
     if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
         if (C.fr) C.roll = fc::uprightRoll(C.roll);
         C.fr = false;
@@ -350,8 +349,8 @@ static void move(float dt, bool focused, const fc::Controls& in) {
 }
 
 // ---- settings panel (Tab) ----
-enum { R_SPEED, R_FOV, R_ROLL, R_FREE, R_MOUSE, ROWS };
-static const wchar_t* const kRowName[ROWS] = {L"Speed", L"Field of view", L"Roll", L"Free rotation", L"Mouse"};
+enum { R_SPEED, R_LOOK, R_FOV, R_ROLL, R_FREE, ROWS };
+static const wchar_t* const kRowName[ROWS] = {L"Speed", fc::LOOK_ROW, L"Field of view", L"Roll", L"Free rotation"};
 static const wchar_t* const kRowCat[ROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
 static void row_text(int r, wchar_t* v, int n) {
     switch (r) {
@@ -359,7 +358,6 @@ static void row_text(int r, wchar_t* v, int n) {
     case R_FOV: swprintf(v, n, L"%.1f\u00B0", C.fovSet ? C.fov : C.fovGame); break;
     case R_ROLL: swprintf(v, n, L"%.1f\u00B0", C.roll); break;
     case R_FREE: swprintf(v, n, L"%ls", fc::K.freeRotation ? L"On" : L"Off"); break;
-    case R_MOUSE: swprintf(v, n, L"%.3f\u00B0", S.mouse); break;
     }
 }
 static void row_change(int r, int dir, bool big) {
@@ -369,7 +367,6 @@ static void row_change(int r, int dir, bool big) {
     case R_FOV: C.fov = fmaxf(1, fminf(179, (C.fovSet ? C.fov : C.fovGame) + dir * k)); C.fovSet = true; break;
     case R_ROLL: if (C.fr) { C.F.look(0, 0, dir * k); level_from_frame(); } else C.roll += dir * k; break;
     case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; break;
-    case R_MOUSE: S.mouse *= powf(1.1f, (float)(dir * k)); break;
     }
 }
 static void reset_fov() {
@@ -384,7 +381,6 @@ static void row_reset(int r) {
     case R_FOV: reset_fov(); break;
     case R_ROLL: C.roll = 0; C.fr = false; break;   // free: the frame is built again with no roll
     case R_FREE: fc::readSharedNow(&fc::K.freeRotation); break;
-    case R_MOUSE: fc::readSettingNow(kSettings[1]); break;
     }
 }
 static bool row_dim(int r) { return r == R_FOV && !C.fovSet; }
@@ -405,6 +401,7 @@ static void panel_setup() {
     d.resetView = reset_view;
     d.dim = row_dim;
     d.view = view_info;
+    d.lookRow = R_LOOK;
 }
 
 // ---- the controller detour (game thread) ----

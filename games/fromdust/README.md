@@ -19,14 +19,14 @@ The camera works only during play (not in menus), including while a tip or messa
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Fly speed, Mouse sensitivity, Field of view, Roll, Free rotation, Game (paused / running) |
+| Camera | Fly speed, Mouse / Stick sensitivity, Field of view, Roll, Free rotation, Game (paused / running) |
 | Status (read-only) | Position, Heading / pitch |
 
 Grey row: the game's own field of view.
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\FromDust.ini`:
-- `[Camera]` Speed 40 (world units a second; a map is about 768 across), MouseSensitivity 0.15 (° a mouse count), plus FieldOfView (0 = the game's), ArrowLookSpeed, BlockGameKeys, BlockGameMouse.
+- `[Camera]` Speed 40 (world units a second; a map is about 768 across), plus FieldOfView (0 = the game's), ArrowLookSpeed, BlockGameKeys, BlockGameMouse.
 - Shared settings it ignores: KeepOnLevelChange (the camera goes off on a level change), KeepLook. PanelInFrame has no effect (Direct3D 9: the panel is always a window).
 
 ## Limits

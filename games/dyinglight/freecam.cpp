@@ -43,7 +43,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 22;
+static const int BUILD = 24;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -93,11 +93,9 @@ static volatile LONG g_ready;   // engine functions found, settings loaded, mana
 // ---- settings (DyingLight.ini) ----
 static struct {
     float speed = 10.0f;   // metres a second
-    float mouse = 0.1f;    // degrees per mouse count
 } S;
 static fc::Setting kSettings[] = {
     {"Camera", "Speed", fc::ST_FLOAT, &S.speed, 0, "Flying speed at the start, in metres per second. The mouse wheel changes it."},
-    {"Camera", "MouseSensitivity", fc::ST_FLOAT, &S.mouse, 0, "Mouse look: degrees per mouse count."},
 };
 static const int kSettingCount = sizeof kSettings / sizeof *kSettings;
 
@@ -452,8 +450,9 @@ static void move(float dt, bool focused, const fc::Controls& in) {
     if (!focused) return;
     bool look = _stricmp(fc::K.mouseLook, "hold") != 0 || down(VK_RBUTTON);
     if (!look) mx = my = 0;
-    double yaw = mx * S.mouse + in.lookRight * dt;       // + = right
-    double pitch = (fc::K.invertY ? my : -my) * S.mouse + in.lookUp * dt;        // + = up
+    fc::Look mouse = fc::mouseLook((float)mx, (float)my);
+    double yaw = mouse.right + in.lookRight * dt;        // + = right
+    double pitch = mouse.up + in.lookUp * dt;            // + = up
     double roll = in.roll * dt;
     if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
         if (C.fr) C.roll = fc::uprightRoll(C.roll);
@@ -493,8 +492,8 @@ static void move(float dt, bool focused, const fc::Controls& in) {
 }
 
 // ---- settings panel (Tab) ----
-enum { R_SPEED, R_FOV, R_ROLL, R_FREE, R_MOUSE, R_PAUSE, ROWS };
-static const wchar_t* const kRowName[ROWS] = {L"Speed", L"Field of view", L"Roll", L"Free rotation", L"Mouse", fc::PAUSE_ROW};
+enum { R_SPEED, R_LOOK, R_FOV, R_ROLL, R_FREE, R_PAUSE, ROWS };
+static const wchar_t* const kRowName[ROWS] = {L"Speed", fc::LOOK_ROW, L"Field of view", L"Roll", L"Free rotation", fc::PAUSE_ROW};
 static const wchar_t* const kRowCat[ROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
 static void row_text(int r, wchar_t* v, int n) {
     switch (r) {
@@ -502,7 +501,6 @@ static void row_text(int r, wchar_t* v, int n) {
     case R_FOV: swprintf(v, n, L"%.1f\u00B0", C.fovSet ? C.fov : C.fovGame); break;
     case R_ROLL: swprintf(v, n, L"%.1f\u00B0", C.roll); break;
     case R_FREE: swprintf(v, n, L"%ls", fc::K.freeRotation ? L"On" : L"Off"); break;
-    case R_MOUSE: swprintf(v, n, L"%.3f\u00B0", S.mouse); break;
     }
 }
 static void row_change(int r, int dir, bool big) {
@@ -512,7 +510,6 @@ static void row_change(int r, int dir, bool big) {
     case R_FOV: C.fov = fmaxf(1, fminf(179, (C.fovSet ? C.fov : C.fovGame) + dir * k)); C.fovSet = true; break;
     case R_ROLL: if (C.fr) { C.F.look(0, 0, dir * k); level_from_frame(); } else C.roll += dir * k; break;
     case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; break;
-    case R_MOUSE: S.mouse *= powf(1.1f, (float)(dir * k)); break;
     }
 }
 static void reset_fov() {
@@ -527,7 +524,6 @@ static void row_reset(int r) {
     case R_FOV: reset_fov(); break;
     case R_ROLL: C.roll = 0; C.fr = false; break;   // free: the frame is built again from fwd with no roll
     case R_FREE: fc::readSharedNow(&fc::K.freeRotation); break;
-    case R_MOUSE: fc::readSettingNow(kSettings[1]); break;
     }
 }
 static bool row_dim(int r) { return r == R_FOV && !C.fovSet; }
@@ -556,6 +552,7 @@ static void panel_setup() {
     d.paused = is_paused;
     d.togglePause = toggle_pause;
     d.pauseRow = R_PAUSE;
+    d.lookRow = R_LOOK;
 }
 
 // ---- pause (F6): every level's timer stopped, as the game's developer free camera does ----
