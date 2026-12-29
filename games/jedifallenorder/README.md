@@ -6,6 +6,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 
 ## Install
 - `xinput1_3.dll`, in `SwGame\Binaries\Win64\`, next to `starwarsjedifallenorder.exe` and `SwGame-Win64-Shipping.exe`. Start the game as usual.
+- **Only tested with the Steam version** (exe of May 2020). With any other exe the camera stays off, the log says so, and the game runs as normal.
 
 ## Keys
 | Key | Does |
