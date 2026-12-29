@@ -160,7 +160,10 @@ static const char* game_id() {   // Redout 2 and Redout 1 keep separate settings
     }
     return id;
 }
-static void load_settings() { fc::loadSettings(game_id(), strcmp(game_id(), "Redout2") == 0 ? "Redout 2" : "Redout", kSettings, kSettingCount); }
+static void load_settings() {   // called once
+    fc::gameDefault(&fc::K.freeRotation, "1");
+    fc::loadSettings(game_id(), strcmp(game_id(), "Redout2") == 0 ? "Redout 2" : "Redout", kSettings, kSettingCount);
+}
 
 // Keys the window hook takes from the game (PrintScreen: handled apart).
 static bool is_action_key(WPARAM wp) { return (int)wp == fc::K.open || (int)wp == fc::K.pause; }
@@ -1698,7 +1701,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 47 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 48 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

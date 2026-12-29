@@ -88,7 +88,7 @@ Follow the section above and these rules when adding a game. If the game can't f
 - Panel steps come from `fc::panelSteps`, and held keys repeat. Alt works in the panel in every game, even where it doesn't slow the flying.
 - Always hide the HUD while the camera is on, and bring it back when it goes off. There's no key or setting for it.
 
-`FreeRotation=1` turns about the camera's own axes (`fc_frame.h`). `0` turns about the world's up and stops just short of straight up / down. Every camera supports it except Titan Quest, which can't roll. In No Man's Sky the default is 1, and "world up" is the planet's: it only applies inside the atmosphere, and space is always free.
+`FreeRotation=1` turns about the camera's own axes (`fc_frame.h`). `0` turns about the world's up and stops just short of straight up / down. Every camera supports it except Titan Quest, which can't roll. The default is 1 in No Man's Sky and Redout / Redout 2. In No Man's Sky, "world up" is the planet's: it only applies inside the atmosphere, and space is always free.
 
 ## Controllers
 - XInput is tried first, which covers Xbox controllers, most others, and anything Steam Input turns into one. If it has none (games that use Steam Input themselves), an Xbox controller is read from Windows' driver. If there's none there either, a DualShock 4 or DualSense is read directly.
@@ -103,7 +103,7 @@ Follow the section above and these rules when adding a game. If the game can't f
   - `[Pad]`: Enabled, the buttons in the controller table, LookSpeed (120° a second), DeadZone, InvertY
 - A game ignores the shared settings it has no use for, and its README says which.
 - **A game's own settings** go in `<Game>.ini`. Every camera has `[Camera] Speed`, the start speed in the game's units per second. Anything else goes under a section named after what it's about.
-- A game can have its own default for a shared setting (`fc::gameDefault`, before `loadSettings`). It's written as a commented default into the game's file, and an active line in either file still wins. Only use it to keep a camera's earlier behaviour, as with No Man's Sky's `FreeRotation=1`.
+- A game can have its own default for a shared setting (`fc::gameDefault`, before `loadSettings`). It's written as a commented default into the game's file, and an active line in either file still wins. Only use it where a game clearly suits another default, as with `FreeRotation=1` in No Man's Sky and Redout.
 - Every setting needs a description. It's written into the file, so the README doesn't have to repeat it.
 
 ## Opening the camera
