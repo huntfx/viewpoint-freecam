@@ -12,6 +12,7 @@ The shared code sits at the top of this folder. Each game has its own folder und
 | [Titan Quest Anniversary Edition](games/titanquest/README.md) | `dinput8.dll` (32-bit) |
 | [Redout 2 / Redout](games/redout/README.md) | `xinput1_3.dll` (64-bit) |
 | [Gravel](games/gravel/README.md) | `xinput1_3.dll` (64-bit) |
+| [STAR WARS Jedi: Fallen Order](games/jedifallenorder/README.md) | `xinput1_3.dll` (64-bit) |
 | [God of War (2018)](games/godofwar/README.md) | `xinput1_4.dll` (64-bit) |
 | [From Dust](games/fromdust/README.md) | `dinput8.dll` (32-bit) |
 | [No Man's Sky](games/nomanssky/README.md) | `xinput9_1_0.dll` (64-bit) |
