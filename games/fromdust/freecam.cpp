@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 35
+#define BUILD 36
 
 #include <d3d9.h>
 
@@ -1053,7 +1053,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::openLog("FromDust");
         QueryPerformanceFrequency(&g_freq);
         InitializeCriticalSection(&g_hudLock);
-        logf("---- viewpoint-freecam FromDust dinput8.dll build %d loaded (common code v%d)", BUILD, FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", FromDust dinput8.dll build %d loaded (common code v%d)", BUILD, FC_COMMON_VERSION);
         HMODULE exe = GetModuleHandleA(nullptr);
         IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)((BYTE*)exe + ((IMAGE_DOS_HEADER*)exe)->e_lfanew);
         g_exeLo = (BYTE*)exe; g_exeHi = (BYTE*)exe + nt->OptionalHeader.SizeOfImage;

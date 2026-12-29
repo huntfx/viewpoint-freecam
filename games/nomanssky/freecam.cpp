@@ -46,7 +46,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 39;
+static const int BUILD = 40;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -797,7 +797,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     if (!fc::vk::besideExe(inst)) return TRUE;   // loaded as a Vulkan layer by a process the game started: do nothing
     fc::setDir(inst);
     fc::openLog("NoMansSky");
-    logf("---- viewpoint-freecam %s xinput9_1_0.dll build %d loaded (common code v%d)", "NoMansSky", BUILD, FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput9_1_0.dll build %d loaded (common code v%d)", "NoMansSky", BUILD, FC_COMMON_VERSION);
     fc::vk::arm("NoMansSky", inst);
     HMODULE h = fc::loadOriginal("xinput9_1_0");
     if (!h) return FALSE;

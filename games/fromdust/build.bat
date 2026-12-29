@@ -7,4 +7,5 @@ set "D=%~dp0..\..\dist\fromdust"
 if not exist "%B%" mkdir "%B%"
 if not exist "%D%" mkdir "%D%"
 cd /d "%B%"
-cl /nologo /O1 /std:c++17 /EHa /LD /MT /I "%~dp0..\.." "%~dp0freecam.cpp" /Fe:"%D%\dinput8.dll" /link /DEF:"%~dp0exports.def" /IMPLIB:dinput8.lib kernel32.lib user32.lib gdi32.lib
+call "%~dp0..\..\version.bat" "From Dust" dinput8.dll || exit /b 1
+cl /nologo /DFC_VERSION=%FC_VERSION% /O1 /std:c++17 /EHa /LD /MT /I "%~dp0..\.." "%~dp0freecam.cpp" version.res /Fe:"%D%\dinput8.dll" /link /DEF:"%~dp0exports.def" /IMPLIB:dinput8.lib kernel32.lib user32.lib gdi32.lib

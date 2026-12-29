@@ -8,6 +8,7 @@ set "P=%~dp0..\..\proxies\xinput9_1_0"
 if not exist "%B%" mkdir "%B%"
 if not exist "%D%" mkdir "%D%"
 cd /d "%B%"
+call "%~dp0..\..\version.bat" "No Man's Sky" xinput9_1_0.dll || exit /b 1
 ml64 /nologo /c /Fo stubs.obj "%P%\stubs.asm" || exit /b 1
 ml64 /nologo /c /Fo hook.obj "%~dp0hook.asm" || exit /b 1
-cl /nologo /O1 /std:c++17 /LD /MT /I "%~dp0..\.." "%~dp0freecam.cpp" stubs.obj hook.obj /Fe:"%D%\xinput9_1_0.dll" /link /DEF:"%P%\exports.def" /IMPLIB:xinput9_1_0.lib kernel32.lib user32.lib gdi32.lib
+cl /nologo /DFC_VERSION=%FC_VERSION% /O1 /std:c++17 /LD /MT /I "%~dp0..\.." "%~dp0freecam.cpp" stubs.obj hook.obj version.res /Fe:"%D%\xinput9_1_0.dll" /link /DEF:"%P%\exports.def" /IMPLIB:xinput9_1_0.lib kernel32.lib user32.lib gdi32.lib

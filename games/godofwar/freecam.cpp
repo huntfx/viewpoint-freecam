@@ -37,7 +37,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 27;
+static const int BUILD = 28;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -584,7 +584,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog("GodOfWar");
-    logf("---- viewpoint-freecam %s xinput1_4.dll build %d loaded (common code v%d)", "GodOfWar", BUILD, FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_4.dll build %d loaded (common code v%d)", "GodOfWar", BUILD, FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_4");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

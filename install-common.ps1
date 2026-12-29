@@ -44,7 +44,7 @@ function Invoke-ProxyInstall {
     elseif (-not (Test-ViewpointFreecam $dll)) { "viewpoint-freecam not installed ($Name.dll in $Dir is another mod's)" }
     else {
         $same = (Get-FileHash -LiteralPath $dll).Hash -eq (Get-FileHash -LiteralPath $Ours -ErrorAction SilentlyContinue).Hash
-        $line = 'viewpoint-freecam installed (' + $(if ($same) { 'same build as dist\' } else { 'a different build from the one in dist\' }) + ')'
+        $line = "viewpoint-freecam $((Get-Item -LiteralPath $dll).VersionInfo.ProductVersion) installed (" + $(if ($same) { 'same build as dist\' } else { 'a different build from the one in dist\' }) + ')'
         $line + $(if (Test-Path -LiteralPath $orig) { "; calls go on to $Name$Orig" } else { "; calls go on to Windows' $Name.dll" })
     }
 }

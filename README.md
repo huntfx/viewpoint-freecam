@@ -67,6 +67,12 @@ The shared code is at the top of this folder. Each game has a folder under `game
 - Building needs only VS 2022 Build Tools, no game and no Python. Intermediate files go in `build/<game>/`. Git ignores `build/` and `dist/`.
 - The headers are header-only (C++17 `inline` variables), build as 32-bit and 64-bit with VS 2022 `cl`, and need `user32.lib` and `gdi32.lib`.
 
+## Versions
+- A release's version is its date, without leading zeros: `2026.12.29`, or `2026.12.29.1` for a second release that day. It covers every game.
+- Set the `FC_VERSION` environment variable to it before running `build.bat`. Builds made without it are marked `dev`.
+- It's shown in the DLL's Properties, the log and `install.ps1 status`.
+- Each game's source also has a build number, which is only shown in the log.
+
 ## How settings files work
 - Every setting is written into its file as a commented-out default (`;Open=F5`) with a description above it. Missing files, sections and settings are added each time the settings are read.
 - If a newer build changes a default, the commented line is updated. Active lines are never touched.
@@ -146,6 +152,7 @@ Vulkan games only. A Vulkan layer in the game's own process draws the panel into
 - The panel is copied into the swapchain image, so it's opaque. Only 8- and 10-bit sRGB formats work; others get the window.
 
 ### Other files
+- `version.bat`: called by every `build.bat`. Checks `FC_VERSION` and makes the version details for the DLL.
 - `proxies/<dll>/`: pass-through stubs for each stand-in (`stubs.asm`, `exports.def`, `stub_names.h`), generated once from Windows' copy and committed.
 - `gen_stubs.py`: makes those files, and is only needed for a new DLL name. Run `python gen_stubs.py C:\Windows\System32\<dll>.dll`, or use the copy in `SysWOW64` for 32-bit, which goes into `proxies/<dll>_x86/`. Exports that only have an ordinal are kept.
 - `install-common.ps1`: install, remove and status for every game's `install.ps1`. It recognises our DLLs by the text `viewpoint-freecam` inside them and never touches any other.
@@ -158,7 +165,7 @@ Vulkan games only. A Vulkan layer in the game's own process draws the panel into
 2. **Make `games/<game>/`.** Copy `build.bat`, `install.ps1` and `README.md` from another game and change the names. `install.ps1` checks for the game's exe, then calls `Invoke-ProxyInstall` from `install-common.ps1`.
 3. **Include** `"freecam_common.h"` and `"proxies/<dll>/stub_names.h"`. Add `using fc::logf;` and `using fc::down;` if the code calls them unqualified.
 4. **Write `DllMain`** (copy another game's):
-   - Call `fc::setDir(inst)` and `fc::openLog("<Game>")`, and log a loaded line with `FC_COMMON_VERSION`.
+   - Call `fc::setDir(inst)` and `fc::openLog("<Game>")`, and log a loaded line with `FC_VERSION_TEXT`, the build number and `FC_COMMON_VERSION`.
    - Then call `fc::fillStubs(fc::loadOriginal("<dll>"), g_real, STUB_NAMES, STUB_COUNT)`.
    - A Vulkan game also includes `fc_overlay_vk.h`. It returns from `DllMain` straight away if `!fc::vk::besideExe(inst)` (a process the game started, loading the layer), and calls `fc::vk::arm("<Game>", inst)` once the log is open.
 5. **Settings:**

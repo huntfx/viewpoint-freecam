@@ -8,5 +8,6 @@ set "P=%~dp0..\..\proxies\xinput1_4"
 if not exist "%B%" mkdir "%B%"
 if not exist "%D%" mkdir "%D%"
 cd /d "%B%"
+call "%~dp0..\..\version.bat" "God of War" xinput1_4.dll || exit /b 1
 ml64 /nologo /c /Fo stubs.obj "%P%\stubs.asm" || exit /b 1
-cl /nologo /O1 /std:c++17 /LD /MT /I "%~dp0..\.." "%~dp0freecam.cpp" stubs.obj /Fe:"%D%\xinput1_4.dll" /link /DEF:"%P%\exports.def" /IMPLIB:xinput1_4.lib kernel32.lib user32.lib gdi32.lib
+cl /nologo /DFC_VERSION=%FC_VERSION% /O1 /std:c++17 /LD /MT /I "%~dp0..\.." "%~dp0freecam.cpp" stubs.obj version.res /Fe:"%D%\xinput1_4.dll" /link /DEF:"%P%\exports.def" /IMPLIB:xinput1_4.lib kernel32.lib user32.lib gdi32.lib
