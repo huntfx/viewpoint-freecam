@@ -46,7 +46,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 33;
+static const int BUILD = 35;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -717,7 +717,15 @@ static void add_roll(double deg) {   // + = up towards right (E); level mode bui
     turn(C.Up, C.R, deg);
     C.roll += deg;
 }
-static bool rowIsGame(int i) { return i == R_FOV && !C.fovSet; }
+static bool rowEdited(int i) {   // the value isn't the starting one (what R gives)
+    switch (i) {
+    case R_SPEED: return fc::differs(C.speed, g_iniS.speed);
+    case R_FOV: return C.fovSet && fc::differs(C.fov, C.gameFov);
+    case R_ROLL: return fc::rolled(level_view().roll);
+    case R_FREE: return fc::freeEdited();
+    }
+    return false;
+}
 static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
     case R_SPEED: swprintf(v, n, L"%.3g m/s", C.speed); break;
@@ -778,7 +786,7 @@ static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.game = L"No Man's Sky";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
-    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
+    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.edited = rowEdited;
     d.lookRow = R_LOOK;
     d.view = viewInfo;   // no pause key yet: no Game row
 }

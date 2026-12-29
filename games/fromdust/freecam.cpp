@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 32
+#define BUILD 33
 
 #include <d3d9.h>
 
@@ -728,7 +728,16 @@ static bool ownHandOver(BYTE* m) {
 enum { R_SPEED, R_LOOK, R_FOV, R_ROLL, R_FREE, R_PAUSE, NROWS };
 static const wchar_t* kRowName[NROWS] = {L"Fly speed", fc::LOOK_ROW, L"Field of view", L"Roll", L"Free rotation", fc::PAUSE_ROW};
 static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
-static bool rowIsGame(int i) { return i == R_FOV && S.fov <= 0; }
+static bool rowEdited(int i) {   // the value isn't the starting one (what R gives); fov 0 in the file = the game's own
+    float gameFov = g_gameFocal * 57.29578f;
+    switch (i) {
+    case R_SPEED: return fc::differs(g_speed, g_iniS.speed);
+    case R_FOV: return fc::differs(S.fov > 0 ? S.fov : gameFov, g_iniS.fov > 0 ? g_iniS.fov : gameFov);
+    case R_ROLL: return fc::rolled(remainderf(g_roll * 57.29578f, 360));
+    case R_FREE: return fc::freeEdited();
+    }
+    return false;
+}
 static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
     case R_SPEED: swprintf(v, n, L"%.3g", g_speed); break;
@@ -773,7 +782,7 @@ static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.game = L"From Dust";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
-    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
+    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.edited = rowEdited;
     d.view = viewInfo; d.paused = isPaused; d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
     if (g_pauseApply) d.togglePause = togglePause;
 }

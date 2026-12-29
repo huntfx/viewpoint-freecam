@@ -306,6 +306,7 @@ struct SharedSettings {
     int padInvertY = 0;
 };
 inline SharedSettings K;
+inline SharedSettings g_fileK;   // the shared settings as the files have them, for what the player changed since (panel)
 inline Setting kShared[] = {
     {"Keys", "Open", ST_KEY, &K.open, 0, "Camera on / off."},
     {"Keys", "Exit", ST_KEY, &K.exit, 0, "Camera off."},
@@ -378,7 +379,7 @@ inline int g_ownN;
 // Reads (and fills in) settings.ini and <game>.ini. Can be called again to re-read: every value first goes back to its
 // built-in default (the value in its variable at the first call). `own` = this game's settings (its own file).
 // Logs every value that differs from its default.
-inline void loadSettings(const char* game, Setting* own, int nOwn) {
+inline void readSettingsFiles(const char* game, Setting* own, int nOwn) {
     static bool first = true;   // first call: the variables hold the built-in defaults; later calls go back to them
     snprintf(g_game, sizeof g_game, "%s", game);
     g_own = own;
@@ -443,6 +444,10 @@ inline void loadSettings(const char* game, Setting* own, int nOwn) {
              game, !gm.existed ? "created" : gm.changed ? "updated" : "read");
     if (!ok1 || !ok2) logf("settings: writing a settings file failed (%lu)", err);
 }
+inline void loadSettings(const char* game, Setting* own, int nOwn) {
+    readSettingsFiles(game, own, nOwn);
+    g_fileK = K;
+}
 
 // Every camera calls this when the player opens it, then sets its live values (speed, field of view, ...) from the
 // settings: opening always starts from the files, so nothing changed while flying survives closing the camera. Not
@@ -470,7 +475,7 @@ inline void readSettingNow(Setting& s) {
 
 // Re-reads one shared setting (given by its variable, e.g. &K.freeRotation) now: the game's file wins over settings.ini,
 // as at start-up; falls back to the default. Call loadSettings first.
-inline void readSharedNow(const void* var) {
+inline void readSharedVar(const void* var) {
     for (int i = 0; i < kSharedCount; i++) {
         Setting& s = kShared[i];
         if (s.ptr != var) continue;
@@ -490,5 +495,7 @@ inline void readSharedNow(const void* var) {
         return;
     }
 }
+inline void readSharedNow(int* var) { readSharedVar(var); *(int*)((char*)&g_fileK + ((char*)var - (char*)&K)) = *var; }
+inline void readSharedNow(float* var) { readSharedVar(var); *(float*)((char*)&g_fileK + ((char*)var - (char*)&K)) = *var; }
 
 }  // namespace fc

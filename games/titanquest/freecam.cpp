@@ -1558,7 +1558,21 @@ enum { R_SPEED, R_LOOK, R_FOV, R_PAUSE, R_NEAR, R_FAR, R_CAVEL, NROWS };
 static const wchar_t* kRowName[NROWS] = {L"Fly speed", fc::LOOK_ROW, L"Field of view", fc::PAUSE_ROW, L"Near plane", L"Far plane",
     L"Ambient cave light"};
 static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"View", L"View", L"Lighting"};
-static bool rowIsGame(int i) { return (i == R_FOV && S.fov <= 0) || (i == R_NEAR && S.nearPlane <= 0); }   // showing the game's own value (drawn grey)
+// The value isn't the starting one (what R gives); 0 in the file = the game's own.
+static bool rowEdited(int i) {
+    float gameFov = g_gameFov * 57.29578f;
+    switch (i) {
+    case R_SPEED: return fc::differs(g_speed, g_iniS.speed);
+    case R_FOV: return fc::differs(S.fov > 0 ? S.fov : gameFov, g_iniS.fov > 0 ? g_iniS.fov : gameFov);
+    case R_NEAR: return fc::differs(S.nearPlane > 0 ? S.nearPlane : g_gameNear, g_iniS.nearPlane > 0 ? g_iniS.nearPlane : g_gameNear);
+    case R_FAR: return fc::differs(S.farPlane, g_iniS.farPlane);
+    case R_CAVEL: return !g_caveLightOn != !(g_iniS.caveLight > 0);
+    }
+    return false;
+}
+static bool g_noPause;   // a multiplayer game: setPause refuses (twice a second)
+// Can't be used right now: pausing in multiplayer.
+static bool rowOff(int i) { return i == R_PAUSE && g_noPause && !gamePaused(); }
 static struct { int loaded, total, waiting; } A;   // area counts (twice a second)
 
 static void rowText(int i, wchar_t* v, int n) {
@@ -1630,6 +1644,8 @@ static void viewInfo(fc::ViewInfo& v) {
 static void countAreas() {
     int total = 0, loaded = 0, waiting = 0;
     __try {
+        BYTE* eng = g_ppCoreEngine ? (BYTE*)*g_ppCoreEngine : nullptr;
+        g_noPause = eng && IsNetworkEnabled && IsNetworkEnabled(eng, 0);
         if (g_world) {
             void** b = *(void***)((char*)g_world + 0x50), **e = *(void***)((char*)g_world + 0x54);
             for (void** it = b; b && it < e; it++) {
@@ -1667,7 +1683,7 @@ static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.game = L"Titan Quest";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
-    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
+    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.edited = rowEdited; d.off = rowOff;
     d.view = viewInfo; d.paused = gamePaused; d.togglePause = togglePause; d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
     d.statusMax = 4; d.status = panelStatus; d.refresh = countAreas;
 }
@@ -1899,7 +1915,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 80 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 82 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         applySettings();
         fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game

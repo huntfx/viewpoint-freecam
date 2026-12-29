@@ -660,6 +660,20 @@ static float row_value(int i) {
     }
 }
 
+// The value isn't the starting one (what R gives): drawn white, else grey.
+static bool row_edited(int i) {
+    switch (ROWS[i].kind) {
+    case K_PAUSE: return true;   // a state, not a setting
+    case K_LOOK: return fc::lookEdited();
+    case K_FREE: return fc::freeEdited();
+    case K_ROLL: return fc::rolled(C.roll);
+    case K_FOV: return fc::differs(C.fov, C.startFov);
+    case K_SPEED: return fc::differs(C.speed, RS.speed);
+    case K_DOF: return P.set[i] && (P.val[i] != 0) != game_dof();
+    default: return P.set[i] && fc::differs(P.val[i], game_value(i));
+    }
+}
+
 static void row_set(int i, float v) {
     const Row& r = ROWS[i];
     if (r.lo != NO_LO && v < r.lo) v = r.lo;
@@ -840,9 +854,7 @@ static void panel_paint(HDC mem, int w, int h) {
             DeleteObject(sb);
         }
         RowKind kind = ROWS[i].kind;
-        bool cam = kind == K_SPEED || kind == K_FOV || kind == K_ROLL || kind == K_FREE || kind == K_LOOK || kind == K_PAUSE;
-        bool act = cam || P.set[i];
-        SetTextColor(mem, act ? RGB(235, 235, 240) : RGB(130, 130, 140));
+        SetTextColor(mem, fc::col::text);
         t = {pad * 2, y, rc.right - pad, y + lh};
         DrawTextW(mem, kind == K_LOOK ? fc::lookName() : ROWS[i].name, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         wchar_t v[64];
@@ -851,9 +863,8 @@ static void panel_paint(HDC mem, int w, int h) {
         else if (kind == K_LOOK) fc::lookText(v, 64);
         else if (kind == K_DOF || kind == K_FREE) wcscpy(v, x != 0 ? L"On" : L"Off");
         else swprintf(v, 64, ROWS[i].fmt, x * ROWS[i].show);
-        if (!act) wcscat(v, L"  (game)");
-        else if (P.set[i] && !cam) wcscat(v, L" \u2022");
         if (i == P.sel) { wchar_t w2[80]; swprintf(w2, 80, L"\u25C2 %s \u25B8", v); wcscpy(v, w2); }
+        SetTextColor(mem, row_edited(i) ? fc::col::text : fc::col::dim);
         DrawTextW(mem, v, -1, &t, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
         y += lh;
     }
@@ -1768,7 +1779,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 29 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 30 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

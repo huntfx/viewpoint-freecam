@@ -8,7 +8,11 @@
 //   text(row)                 value shown on the right
 //   change(row, dir, big)     ← / → pressed (dir -1 / +1; big = Shift held: the usual 5 steps)
 //   reset(row)                R (Shift+R calls it for every row)
-//   dim(row)                  optional: drawn grey (e.g. showing the game's own value)
+//   edited(row)               the value isn't the one reset(row) gives (differs()): drawn white, else grey. Not asked about
+//                             pauseRow (always white) and lookRow
+//   off(row)                  optional: row that can't do anything right now (e.g. a race-only effect outside a race):
+//                             name and value both grey, skipped by the selection, never changed or reset. Also asked
+//                             about pauseRow
 //   resetView()               R while the panel is hidden: roll and zoom back to normal
 //   shown(row)                optional: row left out (e.g. not available in this game / level)
 //   view(ViewInfo&)           the camera's position and direction, for the Status block under the rows
@@ -63,6 +67,13 @@ inline void lookText(wchar_t* v, int n) {
     else swprintf(v, n, L"%.3g\u00b0", K.mouseSens);
 }
 inline void lookChange(int dir, bool big) { (g_padInUse ? K.padLookSpeed : K.mouseSens) *= powf(1.1f, (float)(dir * (big ? 5 : 1))); }
+// Whether a row's value `a` is another than its starting value `b` (rounding aside).
+inline bool differs(double a, double b) { return fabs(a - b) > fabs(b) * 1e-3 + 1e-4; }
+inline bool rolled(double degrees) { return fabs(degrees) >= 0.05; }   // the rows show 0.1 degrees
+inline bool lookEdited() {
+    return g_padInUse ? differs(K.padLookSpeed, g_fileK.padLookSpeed) : differs(K.mouseSens, g_fileK.mouseSens);
+}
+inline bool freeEdited() { return !K.freeRotation != !g_fileK.freeRotation; }
 // The one shown goes back to the files' value.
 inline void lookReset() { readSharedNow(g_padInUse ? &K.padLookSpeed : &K.mouseSens); }
 // Once a frame while the panel shows: repaints it when the player picks up the other device.
@@ -104,6 +115,22 @@ inline void helpText(wchar_t out[HELP_LINES][96], bool canPause) {
     else swprintf(out[2], 96, L"%S / %S camera off", exit, open);
 }
 
+// ---- selection: only rows that can be used now (usable(row)) ----
+// The next usable row up (-1) or down (+1), going round at the ends; `sel` if there is no other.
+template <class F> int stepRow(int sel, int rows, int dir, F usable) {
+    for (int k = 1; k < rows; k++) {
+        int i = (sel + dir * k % rows + rows) % rows;
+        if (usable(i)) return i;
+    }
+    return sel;
+}
+// `sel` if it's usable, else the first usable row below it, else the nearest above.
+template <class F> int nearRow(int sel, int rows, F usable) {
+    for (int i = sel; i < rows; i++) if (usable(i)) return i;
+    for (int i = sel - 1; i >= 0; i--) if (usable(i)) return i;
+    return sel;
+}
+
 // The panel's first line, the same in every camera.
 inline void panelTitle(wchar_t (&out)[64], const wchar_t* game) {
     swprintf(out, 64, L"Viewpoint Freecam - %s", game);
@@ -118,8 +145,9 @@ struct PanelDef {
     void (*change)(int row, int dir, bool big) = nullptr;
     void (*reset)(int row) = nullptr;
     void (*resetView)() = nullptr;
-    bool (*dim)(int row) = nullptr;
+    bool (*edited)(int row) = nullptr;
     bool (*shown)(int row) = nullptr;
+    bool (*off)(int row) = nullptr;
     void (*view)(ViewInfo& v) = nullptr;
     bool (*paused)() = nullptr;
     void (*togglePause)() = nullptr;
@@ -146,6 +174,10 @@ inline bool panelCanPause() { return P.def.paused && P.def.togglePause; }
 inline bool panelRowShown(int i) {
     if (i == P.def.pauseRow && !panelCanPause()) return false;
     return !P.def.shown || P.def.shown(i);
+}
+inline bool panelRowUsable(int i) { return panelRowShown(i) && !(P.def.off && P.def.off(i)); }
+inline bool panelRowEdited(int i) {
+    return i == P.def.pauseRow || (i == P.def.lookRow ? lookEdited() : P.def.edited && P.def.edited(i));
 }
 inline void panelRowText(int i, wchar_t* v, int n) {
     if (i == P.def.pauseRow) wcscpy_s(v, n, pauseText(P.def.paused()));
@@ -178,10 +210,11 @@ inline void panelPaint(HDC mem, int w, int h) {
         SelectObject(mem, P.font);
         y += lh;
     };
-    auto line = [&](const wchar_t* name, const wchar_t* val, COLORREF c) {
+    auto line = [&](const wchar_t* name, const wchar_t* val, COLORREF c, COLORREF cv) {
         SetTextColor(mem, c);
         t = {pad * 2, y, rc.right - pad, y + lh};
         DrawTextW(mem, name, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        SetTextColor(mem, cv);
         if (val) DrawTextW(mem, val, -1, &t, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
         y += lh;
     };
@@ -196,7 +229,8 @@ inline void panelPaint(HDC mem, int w, int h) {
             y += lh / 4;
             heading(cat, col::heading);
         }
-        if (i == P.sel) {
+        bool off = !panelRowUsable(i), sel = i == P.sel && !off;
+        if (sel) {
             RECT sr = {pad / 2, y, rc.right - pad / 2, y + lh};
             HBRUSH sb = CreateSolidBrush(col::select);
             FillRect(mem, &sr, sb);
@@ -204,8 +238,8 @@ inline void panelPaint(HDC mem, int w, int h) {
         }
         wchar_t v[64] = L"", w[80];
         panelRowText(i, v, 64);
-        if (i == P.sel) { swprintf(w, 80, L"\u25C2 %s \u25B8", v); wcscpy_s(v, w); }
-        line(panelRowName(i), v, i != d.pauseRow && i != d.lookRow && d.dim && d.dim(i) ? col::dim : col::text);
+        if (sel) { swprintf(w, 80, L"\u25C2 %s \u25B8", v); wcscpy_s(v, w); }
+        line(panelRowName(i), v, off ? col::dim : col::text, off || !panelRowEdited(i) ? col::dim : col::text);
     }
     if (panelStatusLines() > 0) {
         PanelLine lines[32];
@@ -218,7 +252,7 @@ inline void panelPaint(HDC mem, int w, int h) {
         if (d.status) n += d.status(lines + n, d.statusMax < 32 - n ? d.statusMax : 32 - n);
         y += lh / 4;
         heading(L"Status", col::heading);
-        for (int i = 0; i < n; i++) line(lines[i].name, lines[i].value, lines[i].color);
+        for (int i = 0; i < n; i++) line(lines[i].name, lines[i].value, lines[i].color, lines[i].color);
     }
     y += lh / 3;
     SetTextColor(mem, col::help);
@@ -273,17 +307,24 @@ inline void panelToggle() {
     logf("settings panel %s", P.visible ? "shown" : "hidden");
 }
 
+// Moves the selection off a row that can't be used any more.
+inline void panelSettle() {
+    int i = P.def.rows > 0 ? nearRow(P.sel, P.def.rows, panelRowUsable) : P.sel;
+    if (i != P.sel) { P.sel = i; panelRedraw(); }
+}
+
 // One key press for the panel: Up / Down select, Left / Right change, R reset. Returns true if the panel used it.
 // repeat: the key is being held down (the pause row only takes the press itself, and R leaves it alone).
 inline bool panelPress(int vk, bool big, bool repeat = false) {
     const PanelDef& d = P.def;
     if (!P.visible || d.rows <= 0) return false;
-    if (!panelRowShown(P.sel)) {                       // selection on a row that went away
-        for (int i = 0; i < d.rows; i++) if (panelRowShown(i)) { P.sel = i; break; }
+    if (!panelRowUsable(P.sel) && (vk == VK_LEFT || vk == VK_RIGHT || vk == 'R')) {
+        panelSettle();                                 // the press was meant for the row that just went, not the new one
+        return true;
     }
     switch (vk) {
-    case VK_UP: { int n = d.rows; do P.sel = (P.sel + d.rows - 1) % d.rows; while (!panelRowShown(P.sel) && --n); break; }
-    case VK_DOWN: { int n = d.rows; do P.sel = (P.sel + 1) % d.rows; while (!panelRowShown(P.sel) && --n); break; }
+    case VK_UP: P.sel = stepRow(P.sel, d.rows, -1, panelRowUsable); break;
+    case VK_DOWN: P.sel = stepRow(P.sel, d.rows, 1, panelRowUsable); break;
     case VK_LEFT: case VK_RIGHT:                       // on / off rows: either key flips
         if (P.sel == d.pauseRow ? !repeat : P.sel == d.lookRow || d.change != nullptr) {
             if (P.sel == d.pauseRow) d.togglePause();
@@ -311,7 +352,7 @@ inline bool panelPress(int vk, bool big, bool repeat = false) {
 // The twice-a-second refresh, and at once when the game is paused / resumed (panelPoll calls it).
 inline void panelFrame() {
     DWORD now = GetTickCount();
-    if (P.visible) panelDevice();
+    if (P.visible) { panelDevice(); panelSettle(); }
     if (P.visible && P.def.paused) {
         bool p = P.def.paused();
         if (p != P.wasPaused) { P.wasPaused = p; panelRedraw(); }

@@ -29,7 +29,7 @@ The bold keys are in `[Keys]` of `TitanQuest.ini`.
 | Lighting | Ambient cave light |
 | Status (read-only) | Position, Heading / pitch, Areas loaded, Areas waiting, Memory, Memory state |
 
-Grey rows: the game's own field of view and near plane.
+Ambient cave light only shows inside caves. Game can't be changed in multiplayer.
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\TitanQuest.ini`:

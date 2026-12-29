@@ -802,11 +802,11 @@ static constexpr Row ROWS[] = {
     {L"Motion blur", L"Motion blur", K_MB, 0, 0, 0, 0, 1, 1, 0, nullptr},
     {L"Motion blur", L"Shutter speed", K_MBS, 0, 0, 0, 0, 100, 0.05f, 1, L"%.2f"},
 };
-const int R_DOF = 5, R_AF = 6, R_FD = 7, R_AP = 8, R_SW = 9, R_KL = 21, R_KLI = 22, R_MB = 23, R_MBS = 24;
+const int R_DOF = 5, R_AF = 6, R_FD = 7, R_AP = 8, R_SW = 9, R_CA = 18, R_CAO = 19, R_KL = 21, R_KLI = 22, R_MB = 23, R_MBS = 24;
 static bool g_paused;   // the game is paused (status_update)
 const int NROWS = sizeof ROWS / sizeof ROWS[0];
 static_assert(ROWS[2].kind == K_FREE && ROWS[3].kind == K_LOOK && ROWS[4].kind == K_PAUSE && ROWS[R_DOF].kind == K_DOF && ROWS[R_AF].kind == K_AF && ROWS[R_AP].kind == K_APERTURE &&
-              ROWS[R_SW].kind == K_SENSOR && ROWS[R_KL].kind == K_KL && ROWS[R_KLI].kind == K_KLI && ROWS[R_MB].kind == K_MB &&
+              ROWS[R_SW].kind == K_SENSOR && ROWS[R_CA].off == 0x214 && ROWS[R_CAO].off == 0x218 && ROWS[R_KL].kind == K_KL && ROWS[R_KLI].kind == K_KLI && ROWS[R_MB].kind == K_MB &&
               ROWS[R_MBS].kind == K_MBS, "row indices");
 
 static struct {
@@ -909,7 +909,7 @@ static void scene_update() {
 static bool is_pp_row(int i) { RowKind k = ROWS[i].kind; return k == K_DOF || k == K_PP || k == K_VEC || k == K_APERTURE || k == K_SENSOR; }
 static bool is_fx_row(int i) { return ROWS[i].kind >= K_KL; }
 // Rows left out of the panel: photo mode's effects where they can't work at all (Redout 1 has no photo mode,
-// or the exe's functions don't match). In Redout 2 outside races they stay, marked "(race only)".
+// or the exe's functions don't match). In Redout 2 outside races they stay, but can't be used (row_off).
 static bool row_shown(int i) { return !(is_fx_row(i) && !FX.ok); }
 static bool snap_bit(int i) { return (P.snapBits[ROWS[i].bitByte] & ROWS[i].bitMask) != 0; }
 
@@ -931,15 +931,26 @@ static float base_value(int i) {
 static float row_value(int i) {
     if (i == R_FD && af_on()) return AF.dist;
     return (ROWS[i].kind == K_FOV || ROWS[i].kind == K_ROLL || ROWS[i].kind == K_FREE || !P.set[i]) ? base_value(i) : P.val[i]; }
-static bool row_active(int i) {  // drawn bright: changed here, or inherited
-    const Row& r = ROWS[i];
-    if (r.kind == K_AF || (i == R_FD && af_on())) return af_on() || P.set[i];
-    if (r.kind == K_SENSOR && P.set[R_DOF] && P.val[R_DOF] != 0) return true;  // written while our depth of field is on
-    if (is_fx_row(i)) {  // a slider is lit while its switch is on
-        int sw = (r.kind == K_KLI) ? R_KL : (r.kind == K_MBS) ? R_MB : i;
-        return FX.avail && P.set[sw] && P.val[sw] != 0;
+// Rows that can't do anything right now (fc_panel.h, PanelDef::off): photo mode's effects outside a race, the
+// autofocus without a ship, the aberration's offset without aberration.
+static bool row_off(int i) {
+    if (is_fx_row(i)) return !FX.avail;
+    if (ROWS[i].kind == K_AF) return !AF.avail;
+    if (i == R_CAO) return row_value(R_CA) <= 0;
+    return false;
+}
+static bool row_usable(int i) { return row_shown(i) && !row_off(i); }
+// The value isn't the starting one (what R gives): drawn white, else grey.
+static bool row_edited(int i) {
+    if (i == R_FD && af_on()) return false;   // the autofocus' distance
+    switch (ROWS[i].kind) {
+    case K_PAUSE: return true;   // a state, not a setting
+    case K_LOOK: return fc::lookEdited();
+    case K_FREE: return fc::freeEdited();
+    case K_ROLL: return fc::rolled(P.roll);
+    case K_FOV: return fc::differs(C.fov, C.startFov);
+    default: return P.set[i] && fc::differs(row_value(i), base_value(i));
     }
-    return r.kind == K_PAUSE || r.kind == K_LOOK || r.kind == K_FOV || r.kind == K_ROLL || r.kind == K_FREE || P.set[i] || (C.keepPP && snap_bit(i));
 }
 
 // Is `obj` one of photo mode's own blendables (its filter / kinetic lines)? Only those are inherited (build 11):
@@ -1151,7 +1162,7 @@ static void af_update_safe(void* pc) {
     }
 }
 
-static void fx_update_safe(void* pc) {
+static void fx_try(void* pc) {
     af_update_safe(pc);
     static int fails;
     __try { fx_update(pc); }
@@ -1159,6 +1170,11 @@ static void fx_update_safe(void* pc) {
         FX.avail = false;
         if (fails++ < 5) logf("exception 0x%08lx in kinetic lines / motion blur", GetExceptionCode());
     }
+}
+static void fx_update_safe(void* pc) {
+    fx_try(pc);
+    int s = fc::nearRow(P.sel, NROWS, row_usable);   // the selected row can't be used any more
+    if (s != P.sel) { P.sel = s; panel_redraw(); }
 }
 
 static void write_view(void* pcm) {
@@ -1273,14 +1289,14 @@ static void panel_paint(HDC mem, int w, int h) {
             SelectObject(mem, P.font);
             y += lh;
         }
-        if (i == P.sel) {
+        bool off = row_off(i), sel = i == P.sel && !off;
+        if (sel) {
             RECT sr = {pad / 2, y, rc.right - pad / 2, y + lh};
             HBRUSH sb = CreateSolidBrush(RGB(60, 70, 100));
             FillRect(mem, &sr, sb);
             DeleteObject(sb);
         }
-        bool act = row_active(i);
-        SetTextColor(mem, act ? RGB(235, 235, 240) : RGB(130, 130, 140));
+        SetTextColor(mem, off ? fc::col::dim : fc::col::text);
         t = {pad * 2, y, rc.right - pad, y + lh};
         DrawTextW(mem, ROWS[i].kind == K_LOOK ? fc::lookName() : ROWS[i].name, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         wchar_t v[48];
@@ -1290,12 +1306,9 @@ static void panel_paint(HDC mem, int w, int h) {
         else if (kind == K_LOOK) fc::lookText(v, 48);
         else if (kind == K_DOF || kind == K_AF || kind == K_KL || kind == K_MB || kind == K_FREE) wcscpy(v, x ? L"On" : L"Off");
         else swprintf(v, 48, ROWS[i].fmt, x);
-        if (kind == K_AF) { if (x && !AF.avail) wcscat(v, L"  (no ship)"); }
-        else if (i == R_FD && af_on()) wcscat(v, L"  (auto)");
-        else if (is_fx_row(i) && !FX.avail) wcscat(v, L"  (race only)");
-        else if (!act && !is_fx_row(i)) wcscat(v, L"  (scene)");
-        else if (P.set[i] && ROWS[i].kind != K_FOV && ROWS[i].kind != K_ROLL && ROWS[i].kind != K_FREE) wcscat(v, L" \u2022");
-        if (i == P.sel) { wchar_t w[64]; swprintf(w, 64, L"\u25C2 %s \u25B8", v); wcscpy(v, w); }
+        if (i == R_FD && af_on()) wcscat(v, L"  (auto)");
+        if (sel) { wchar_t w[64]; swprintf(w, 64, L"\u25C2 %s \u25B8", v); wcscpy(v, w); }
+        SetTextColor(mem, off || !row_edited(i) ? fc::col::dim : fc::col::text);
         DrawTextW(mem, v, -1, &t, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
         y += lh;
     }
@@ -1710,8 +1723,9 @@ static void panel_key(WPARAM wp, bool big, bool repeat = false) {
         if (wp == 'R') { P.roll = 0; C.fov = C.startFov; }
         return;
     }
-    if (wp == VK_UP) do P.sel = (P.sel + NROWS - 1) % NROWS; while (!row_shown(P.sel));
-    else if (wp == VK_DOWN) do P.sel = (P.sel + 1) % NROWS; while (!row_shown(P.sel));
+    if (wp == VK_UP) P.sel = fc::stepRow(P.sel, NROWS, -1, row_usable);
+    else if (wp == VK_DOWN) P.sel = fc::stepRow(P.sel, NROWS, 1, row_usable);
+    else if (!row_usable(P.sel)) return;   // went away this frame: the press wasn't meant for another row
     else if (wp == VK_LEFT) row_change(-1, big);
     else if (wp == VK_RIGHT) row_change(1, big);
     else if (wp == 'R') row_reset(P.sel);
@@ -1997,7 +2011,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 38 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 40 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

@@ -22,7 +22,7 @@ F5 does nothing while the game's own menu has it paused.
 | Camera | Speed, Mouse / Stick sensitivity, Field of view, Roll, Free rotation, Game (paused / running) |
 | Status (read-only) | Position, Heading / pitch |
 
-Grey row: the game's field of view when the camera went on, unchanged.
+Game can't be changed while the game itself has stopped time.
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\DyingLight.ini`:

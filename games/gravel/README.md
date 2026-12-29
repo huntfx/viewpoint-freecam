@@ -21,7 +21,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 | Effects | Bloom, Vignette, Chromatic aberration, Grain |
 | Status (read-only) | Position, Heading / pitch |
 
-Grey rows: the game's look, unchanged. The panel is its own copy, not the shared panel.
+Grey values: the game's own look, unchanged. The panel is its own copy, not the shared panel.
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\Gravel.ini`:

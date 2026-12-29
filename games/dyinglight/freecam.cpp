@@ -43,7 +43,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 25;
+static const int BUILD = 27;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -526,7 +526,15 @@ static void row_reset(int r) {
     case R_FREE: fc::readSharedNow(&fc::K.freeRotation); break;
     }
 }
-static bool row_dim(int r) { return r == R_FOV && !C.fovSet; }
+static bool row_edited(int r) {   // the value isn't the starting one (what R gives)
+    switch (r) {
+    case R_SPEED: return fc::differs(C.speed, S.speed);
+    case R_FOV: return C.fovSet && fc::differs(C.fov, C.fovGame);
+    case R_ROLL: return fc::rolled(C.roll);
+    case R_FREE: return fc::freeEdited();
+    }
+    return false;
+}
 static void view_info(fc::ViewInfo& v) {
     V3 north = fabs(C.W.y) > 0.5 ? V3{0, 0, 1} : V3{0, 1, 0};   // heading 0: along the game's z (y if z is up)
     V3 east = norm(cross(north, C.W));                          // the level right when facing north
@@ -535,6 +543,8 @@ static void view_info(fc::ViewInfo& v) {
     v.pitch = asin(fmax(-1.0, fmin(1.0, dot(C.fwd, C.W)))) / kRad;
 }
 static bool is_paused() { return C.pausedByUs || (C.on && C.level && E.isTimerFrozen(C.level)); }
+// Can't do anything right now: Game while the game itself has stopped the level's timer (set_paused leaves it alone).
+static bool row_off(int r) { return r == R_PAUSE && !C.pausedByUs && C.level && E.isTimerFrozen(C.level); }
 static void set_paused(void* level, bool want, const char* why);
 static void toggle_pause() { set_paused(C.level, !C.pausedByUs, "panel"); }
 static void panel_setup() {
@@ -547,7 +557,8 @@ static void panel_setup() {
     d.change = row_change;
     d.reset = row_reset;
     d.resetView = reset_view;
-    d.dim = row_dim;
+    d.edited = row_edited;
+    d.off = row_off;
     d.view = view_info;
     d.paused = is_paused;
     d.togglePause = toggle_pause;

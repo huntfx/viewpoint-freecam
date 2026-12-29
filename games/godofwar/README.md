@@ -19,7 +19,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 | Camera | Speed, Mouse / Stick sensitivity, Field of view, Roll, Free rotation |
 | Status (read-only) | Position, Heading / pitch |
 
-Grey row: the field of view photo mode started with, unchanged.
+A grey field of view is the one photo mode started with.
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\GodOfWar.ini`:

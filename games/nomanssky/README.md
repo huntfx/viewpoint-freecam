@@ -24,7 +24,7 @@ No **Pause** yet (key or panel row).
 | Lens | Field of view |
 | Status (read-only) | Position, Heading / pitch |
 
-Grey field of view: the game's value, unchanged. Roll and pitch are measured against the planet's up inside its atmosphere, against the game's own up axis in space.
+Free rotation makes no difference in space, where turning is always free. Roll and pitch are measured against the planet's up inside its atmosphere, against the game's own up axis in space.
 
 ## Settings
 `%APPDATA%\viewpoint-freecam\NoMansSky.ini`:

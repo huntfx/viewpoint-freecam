@@ -37,7 +37,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 23;
+static const int BUILD = 24;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -383,7 +383,15 @@ static void row_reset(int r) {
     case R_FREE: fc::readSharedNow(&fc::K.freeRotation); break;
     }
 }
-static bool row_dim(int r) { return r == R_FOV && !C.fovSet; }
+static bool row_edited(int r) {   // the value isn't the starting one (what R gives)
+    switch (r) {
+    case R_SPEED: return fc::differs(C.speed, S.speed);
+    case R_FOV: return C.fovSet && fc::differs(C.fov, C.fovGame);
+    case R_ROLL: return fc::rolled(C.roll);
+    case R_FREE: return fc::freeEdited();
+    }
+    return false;
+}
 static void view_info(fc::ViewInfo& v) {
     v.x = C.pos.x; v.y = C.pos.y; v.z = C.pos.z;
     v.heading = C.yaw * C.yawSign;
@@ -399,7 +407,7 @@ static void panel_setup() {
     d.change = row_change;
     d.reset = row_reset;
     d.resetView = reset_view;
-    d.dim = row_dim;
+    d.edited = row_edited;
     d.view = view_info;
     d.lookRow = R_LOOK;
 }
