@@ -4,17 +4,18 @@
 // The panel is painted with GDI by a paint callback (fc_panel.h, or a game's own), then shown one of two ways:
 //   in the game's frame   a hook on the swap chain's Present draws the painted picture into the game's own image just
 //                         before it goes to the screen, so it shows in exclusive fullscreen too. Needs a Direct3D 11
-//                         game; checked at the first frame the game presents to its window. Vulkan games use
-//                         fc_overlay_vk.h's layer instead (it sets O.vulkan), which copies the same picture in.
+//                         or 12 game (12: fc_overlay_d3d12.h); checked at the first frame the game presents to its
+//                         window. Vulkan games use fc_overlay_vk.h's layer instead (it sets O.vulkan), which copies the same picture in.
 //   own window            an owned popup over the game window's top-left: layered (220/255 opaque), click-through,
 //                         never takes focus. Shows in windowed / borderless mode only. Used when the game doesn't
-//                         present through Direct3D 11 or Vulkan (Direct3D 9 / 12) or with PanelInFrame=0.
+//                         present through Direct3D 11 / 12 or Vulkan (Direct3D 9) or with PanelInFrame=0.
 // Both are driven from the game thread: surfaceUpdate once a frame, surfaceRedraw when the content changed. The game's
 // own message pump dispatches the window's paint messages; the Present hook runs on the game's render thread and only
 // copies the last painted picture.
 #pragma once
 #include "fc_log.h"
 #include "fc_settings.h"
+#include "fc_overlay_d3d12.h"
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <d3dcompiler.h>
@@ -23,12 +24,12 @@ namespace fc {
 
 typedef void (*SurfacePaint)(HDC dc, int w, int h);   // paints the whole w x h panel, background included
 
-// ------------------------------------------------------------------ in-frame route (Direct3D 11 Present hook)
+// ------------------------------------------------------------------ in-frame route (Direct3D 11 / 12 Present hook)
 namespace ov {
 
 enum Status : LONG { NotInstalled, Installing, Waiting, Drawing, Unavailable };
 constexpr float kAlpha = 220.0f / 255.0f;   // same as the window route
-// No Direct3D 11 (or Vulkan) frame for the game window after both of these: own window instead. Counting the game's
+// No Direct3D 11 / 12 (or Vulkan) frame for the game window after both of these: own window instead. Counting the game's
 // updates too means a stall (a level loading: no updates, no frames) doesn't use up the wait (Dying Light gave up after
 // one 9 s load stall, before the game had drawn a frame).
 constexpr DWORD kWaitMs = 3000;
@@ -236,6 +237,24 @@ inline void restore(ID3D11DeviceContext* c, Saved& s) {
     c->IASetInputLayout(s.il); rel(s.il);
 }
 
+// The same for a Direct3D 12 swap chain. Takes over the reference to `dev`.
+inline void onPresent12(IDXGISwapChain* sc, const DXGI_SWAP_CHAIN_DESC& scd, ID3D12Device* dev) {
+    if (!d12::prepare(sc, dev, scd.BufferDesc.Format, kAlpha)) { giveUp("Direct3D 12 setup failed"); return; }
+    if (InterlockedCompareExchange(&O.status, Drawing, Waiting) == Waiting)
+        logf("settings panel: drawn in the game's frame (Direct3D 12, %ux%u, format %d)", scd.BufferDesc.Width,
+             scd.BufferDesc.Height, (int)scd.BufferDesc.Format);
+    if (!O.show) return;
+    d12::Slot* slot = d12::nextSlot();                   // may wait: not under cs
+    if (!slot) return;
+    EnterCriticalSection(&O.cs);
+    int x = O.x, y = O.y, w = O.w, h = O.h, cw = O.cw, ch = O.ch, pw = O.pw, ph = O.ph;
+    bool show = O.show && O.pix && pw > 0 && ph > 0 && d12::upload(*slot, O.pix, pw, ph, O.version);
+    LeaveCriticalSection(&O.cs);
+    if (!show) return;
+    HRESULT hr = d12::draw(sc, *slot, pw, ph, x, y, w, h, cw, ch);
+    if (FAILED(hr) && O.errors++ < 5) logf("settings panel: Direct3D 12 drawing failed 0x%08lX", (unsigned long)hr);
+}
+
 // Called from the Present hook (the game's render thread) for every frame of every Direct3D 11 / 12 swap chain.
 inline void onPresent(IDXGISwapChain* sc) {
     LONG st = O.status;
@@ -246,7 +265,9 @@ inline void onPresent(IDXGISwapChain* sc) {
         return;                                          // some other window's swap chain
     ID3D11Device* dev = nullptr;
     if (FAILED(sc->GetDevice(__uuidof(ID3D11Device), (void**)&dev)) || !dev) {
-        giveUp("the game window's swap chain isn't Direct3D 11");
+        ID3D12Device* dev12 = nullptr;
+        if (SUCCEEDED(sc->GetDevice(__uuidof(ID3D12Device), (void**)&dev12)) && dev12) onPresent12(sc, scd, dev12);
+        else giveUp("the game window's swap chain isn't Direct3D 11 or 12");
         return;
     }
     if (dev != O.dev) {                                  // first frame, or the game made a new device
@@ -370,8 +391,14 @@ inline bool patch(void** slot, void* hook, void** orig) {
 // game doesn't wait for the device to be made.
 inline DWORD WINAPI installThread(void*) {
     HMODULE d3d = GetModuleHandleW(L"d3d11.dll");
+    if (!d3d && GetModuleHandleW(L"d3d12.dll")) {        // a Direct3D 12 game's swap chain has the same method table
+        wchar_t path[MAX_PATH];
+        GetSystemDirectoryW(path, MAX_PATH);
+        wcscat_s(path, L"\\d3d11.dll");
+        d3d = LoadLibraryW(path);
+    }
     auto createFn = d3d ? (PFN_D3D11_CREATE_DEVICE_AND_SWAP_CHAIN)GetProcAddress(d3d, "D3D11CreateDeviceAndSwapChain") : nullptr;
-    if (!createFn) { giveUp("the game hasn't loaded Direct3D 11"); return 0; }
+    if (!createFn) { giveUp("the game hasn't loaded Direct3D 11 or 12"); return 0; }
     WNDCLASSW wc = {};
     wc.lpfnWndProc = DefWindowProcW;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -529,7 +556,7 @@ inline void surfaceUpdate(HWND game, bool show, int x, int y, int w, int h, Surf
     LONG st = ov::O.status;
     if (K.panelInFrame && game && st == ov::NotInstalled) { ov::install(); st = ov::O.status; }
     if (st == ov::Waiting && ++ov::O.waitUpdates > ov::kWaitUpdates && GetTickCount() - ov::O.waitSince > ov::kWaitMs)
-        ov::giveUp(ov::O.vulkan ? "no Vulkan frame for the game window" : "no Direct3D 11 frame for the game window"),
+        ov::giveUp(ov::O.vulkan ? "no Vulkan frame for the game window" : "no Direct3D 11 / 12 frame for the game window"),
             st = ov::O.status;
     bool frame = K.panelInFrame && st == ov::Drawing;
     bool waiting = K.panelInFrame && (st == ov::Installing || st == ov::Waiting);

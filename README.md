@@ -162,8 +162,11 @@ The maths for `FreeRotation`.
 The settings panel, painted with GDI and shown by `fc_overlay.h`. Handles rows, headings, colours, hidden rows, rows that can't be changed right now, the Status lines (`PanelDef::view`, plus the game's own) and the help lines. `fc::controls` works it (`panelPoll`), and `fc::K.panel` is the key that shows or hides it.
 
 ### `fc_overlay.h`
-Puts the panel on screen. It's drawn into the game's frame from a Direct3D 11 `Present` hook, which works in exclusive fullscreen, or by `fc_overlay_vk.h` in a Vulkan game. With other renderers, or `PanelInFrame=0`, it's a click-through window over the game.
+Puts the panel on screen. It's drawn into the game's frame from a `Present` hook in a Direct3D 11 or 12 game, which works in exclusive fullscreen, or by `fc_overlay_vk.h` in a Vulkan game. With other renderers, or `PanelInFrame=0`, it's a click-through window over the game.
 - `fc::surfaceUpdate`: call once a frame. `fc::surfaceRedraw`: call on a change.
+
+### `fc_overlay_d3d12.h`
+The Direct3D 12 half of that hook. Used by `fc_overlay.h`; a game doesn't include or call it.
 
 ### `fc_overlay_vk.h`
 Vulkan games only. A Vulkan layer in the game's own process draws the panel into the frame.

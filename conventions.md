@@ -74,7 +74,7 @@ If the game can reopen the camera after a level change (`KeepOnLevelChange`), yo
 ## Panel
 - White values have been changed, grey ones haven't. If the name is grey too, the row can't be changed right now.
 - The Status lines at the bottom show the camera's position, heading (grows to the right) and pitch (positive is up).
-- If the panel doesn't show in fullscreen, use windowed or borderless mode. It can only be drawn over exclusive fullscreen in Direct3D 11 and Vulkan games.
+- If the panel doesn't show in fullscreen, use windowed or borderless mode. It can only be drawn over exclusive fullscreen in Direct3D 11, Direct3D 12 and Vulkan games.
 
 # For developers
 
@@ -148,7 +148,7 @@ Read-only lines below the rows (`fc::commonStatus`), in this order:
 - Buttons are shown as printed on an Xbox controller (Ⓐ Ⓑ Ⓧ Ⓨ, ☰ for Start, ⧉ for Back), or a PlayStation one (✕ ○ □ △, Options, Share) if a DualShock 4 / DualSense is read directly.
 
 ### Drawing
-The panel is drawn into the game's own picture in Direct3D 11 and Vulkan games, so it also shows in exclusive fullscreen. In Vulkan it's opaque, because it's copied in rather than blended. With other renderers, or `PanelInFrame=0`, it's a window on top of the game that only shows in windowed or borderless mode.
+The panel is drawn into the game's own picture in Direct3D 11, Direct3D 12 and Vulkan games, so it also shows in exclusive fullscreen. In Vulkan it's opaque, because it's copied in rather than blended. With other renderers, or `PanelInFrame=0`, it's a window on top of the game that only shows in windowed or borderless mode.
 
 ## A game's README
 Copy another game's `games/<game>/README.md` and keep the same parts:
