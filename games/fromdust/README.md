@@ -2,6 +2,8 @@
 
 Takes over the game's own camera while the camera is on; the game's camera keeps running underneath and takes back over when it goes off. Keys and settings not listed here follow [the conventions](../../conventions.md).
 
+![The free camera low over a river valley, with the settings panel open](image.jpg)
+
 ## Install
 - `dinput8.dll`, in the game's folder next to `From_Dust.exe`.
 
