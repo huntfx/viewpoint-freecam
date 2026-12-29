@@ -15,7 +15,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 | Ctrl+**Open** (Ctrl+F5) | the game's own debug fly camera instead (its keys: W A S D E Q, ↑ / ↓ speed); its movement is logged |
 | F9 | write the camera state to the log |
 
-No **Pause** (F6) yet.
+No **Pause** yet (key or panel row).
 
 ## Panel rows
 | Heading | Rows |

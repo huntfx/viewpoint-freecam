@@ -9,18 +9,18 @@ Takes over the game's own camera while the camera is on; the game's camera keeps
 ## Keys
 | Key | Does |
 |---|---|
-| Pause = F6 | the whole world frozen: creatures and villagers through the engine's own world pause, water, lava, plants and fire by stopping the engine's clock, and the water's moving surface held still; the camera keeps flying; paused when the camera goes on (`PauseOnOpen`) |
+| **Pause** (no key by default) or the panel's Game row | the whole world frozen: creatures and villagers through the engine's own world pause, water, lava, plants and fire by stopping the engine's clock, and the water's moving surface held still; the camera keeps flying; paused when the camera goes on (`PauseOnOpen`) |
 | Print Screen | not used |
 
 While the camera is on, the game's HUD is off (the same four display switches as in the game's options: HUD, timeline, decals, power radius), and the rest of the on-screen interface (tips, message boxes) isn't drawn either.
 
-The camera works only during play (not in menus), including while a tip or message box waits for its key; going back to the main menu switches it off. In the pause menu (also opened by the game when its window is minimised) the camera stays on and where it is, and the keys, mouse and controller work the menu; the HUD comes back there and goes again when play resumes. A world paused with F6 stays paused after the pause menu.
+The camera works only during play (not in menus), including while a tip or message box waits for its key; going back to the main menu switches it off. In the pause menu (also opened by the game when its window is minimised) the camera stays on and where it is, and the keys, mouse and controller work the menu; the HUD comes back there and goes again when play resumes. A world paused by the camera stays paused after the pause menu.
 
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Fly speed, Mouse sensitivity, Field of view, Roll, Free rotation |
-| Status (read-only) | Position, Heading / pitch, Game |
+| Camera | Fly speed, Mouse sensitivity, Field of view, Roll, Free rotation, Game (paused / running) |
+| Status (read-only) | Position, Heading / pitch |
 
 Grey row: the game's own field of view.
 

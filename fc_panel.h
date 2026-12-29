@@ -12,8 +12,9 @@
 //   resetView()               R while the panel is hidden: roll and zoom back to normal
 //   shown(row)                optional: row left out (e.g. not available in this game / level)
 //   view(ViewInfo&)           the camera's position and direction, for the Status block under the rows
-//   paused()                  whether the game is paused, for the same block (null = can't tell: line left out)
-//   pauseKey                  the camera has a Pause key: shown in the help lines
+//   pauseRow, paused(), togglePause()   the "Game" row (paused / running), if the camera can pause: the index of a row
+//                             named PAUSE_ROW in the game's list; its text and keys are handled here, not by text() /
+//                             change() / reset(). togglePause = what the Pause key does. Null = row left out
 //   status() / statusMax      optional: the game's own lines in the Status block, below the common ones (loading, memory...)
 //   refresh()                 optional: called twice a second while shown, to gather status data
 // Keys and controller: panelPoll() once a frame with fc::controls()'s result.
@@ -38,9 +39,11 @@ constexpr COLORREF text = RGB(235, 235, 240), dim = RGB(130, 130, 140), status =
 }
 
 // ---- the parts every panel shows the same way (also used by panels that paint themselves: Redout, Gravel) ----
-constexpr int STATUS_COMMON = 3, HELP_LINES = 3;
-// Position, Heading / pitch, Game. paused: 1 / 0, or -1 to leave the line out. Returns the number of lines.
-inline int commonStatus(PanelLine* o, const ViewInfo& v, int paused) {
+constexpr int STATUS_COMMON = 2, HELP_LINES = 3;
+constexpr const wchar_t* PAUSE_ROW = L"Game";            // last row under Camera (or the first heading)
+inline const wchar_t* pauseText(bool paused) { return paused ? L"paused" : L"running"; }
+// Position, Heading / pitch. Returns the number of lines.
+inline int commonStatus(PanelLine* o, const ViewInfo& v) {
     for (int i = 0; i < STATUS_COMMON; i++) o[i].color = col::status;
     o[0].name = L"Position";
     bool wide = fabs(v.x) >= 1e5 || fabs(v.y) >= 1e5 || fabs(v.z) >= 1e5;   // decimals wouldn't fit
@@ -48,19 +51,16 @@ inline int commonStatus(PanelLine* o, const ViewInfo& v, int paused) {
     o[1].name = L"Heading / pitch";
     int h = (int)lround(fmod(v.heading, 360.0));
     swprintf(o[1].value, 80, L"%d\u00b0  %ld\u00b0", (h + 360) % 360, lround(v.pitch));
-    if (paused < 0) return 2;
-    o[2].name = L"Game";
-    wcscpy_s(o[2].value, paused ? L"paused" : L"running");
-    return 3;
+    return STATUS_COMMON;
 }
 // The help lines at the bottom, with the keys as they are set.
-inline void helpText(wchar_t out[HELP_LINES][96], bool pauseKey) {
+inline void helpText(wchar_t out[HELP_LINES][96], bool canPause) {
     char panel[32], pause[32], open[32], exit[32];
     keyName(K.panel, panel, sizeof panel); keyName(K.pause, pause, sizeof pause);
     keyName(K.open, open, sizeof open); keyName(K.exit, exit, sizeof exit);
     wcscpy_s(out[0], L"\u2191\u2193 select   \u2190\u2192 change   Shift: \u00d75");
     swprintf(out[1], 96, L"R reset row   Shift+R reset all   %S hide", panel);
-    if (pauseKey) swprintf(out[2], 96, L"%S pause/resume   %S / %S camera off", pause, exit, open);
+    if (canPause && K.pause) swprintf(out[2], 96, L"%S pause/resume   %S / %S camera off", pause, exit, open);
     else swprintf(out[2], 96, L"%S / %S camera off", exit, open);
 }
 
@@ -77,7 +77,8 @@ struct PanelDef {
     bool (*shown)(int row) = nullptr;
     void (*view)(ViewInfo& v) = nullptr;
     bool (*paused)() = nullptr;
-    bool pauseKey = false;
+    void (*togglePause)() = nullptr;
+    int pauseRow = -1;
     int statusMax = 0;                                   // lines status() fills (sets the panel height)
     int (*status)(PanelLine* out, int max) = nullptr;
     void (*refresh)() = nullptr;
@@ -95,13 +96,21 @@ struct PanelState {
 };
 inline PanelState P;
 
-inline bool panelRowShown(int i) { return !P.def.shown || P.def.shown(i); }
+inline bool panelCanPause() { return P.def.paused && P.def.togglePause; }
+inline bool panelRowShown(int i) {
+    if (i == P.def.pauseRow && !panelCanPause()) return false;
+    return !P.def.shown || P.def.shown(i);
+}
+inline void panelRowText(int i, wchar_t* v, int n) {
+    if (i == P.def.pauseRow) wcscpy_s(v, n, pauseText(P.def.paused()));
+    else if (P.def.text) P.def.text(i, v, n);
+}
 inline void panelRedraw() { surfaceRedraw(); }
 
 // Lines in the Status block, heading not counted (0 = no block).
 inline int panelStatusLines() {
     const PanelDef& d = P.def;
-    return (d.view ? (d.paused ? 3 : 2) : 0) + (d.status ? d.statusMax : 0);
+    return (d.view ? STATUS_COMMON : 0) + (d.status ? d.statusMax : 0);
 }
 
 inline void panelPaint(HDC mem, int w, int h) {
@@ -144,9 +153,9 @@ inline void panelPaint(HDC mem, int w, int h) {
             DeleteObject(sb);
         }
         wchar_t v[64] = L"", w[80];
-        if (d.text) d.text(i, v, 64);
+        panelRowText(i, v, 64);
         if (i == P.sel) { swprintf(w, 80, L"\u25C2 %s \u25B8", v); wcscpy_s(v, w); }
-        line(d.rowName[i], v, d.dim && d.dim(i) ? col::dim : col::text);
+        line(d.rowName[i], v, i != d.pauseRow && d.dim && d.dim(i) ? col::dim : col::text);
     }
     if (panelStatusLines() > 0) {
         PanelLine lines[32];
@@ -154,7 +163,7 @@ inline void panelPaint(HDC mem, int w, int h) {
         if (d.view) {
             ViewInfo v;
             d.view(v);
-            n = commonStatus(lines, v, d.paused ? (d.paused() ? 1 : 0) : -1);
+            n = commonStatus(lines, v);
         }
         if (d.status) n += d.status(lines + n, d.statusMax < 32 - n ? d.statusMax : 32 - n);
         y += lh / 4;
@@ -164,7 +173,7 @@ inline void panelPaint(HDC mem, int w, int h) {
     y += lh / 3;
     SetTextColor(mem, col::help);
     wchar_t help[HELP_LINES][96];
-    helpText(help, d.pauseKey);
+    helpText(help, panelCanPause());
     for (int i = 0; i < HELP_LINES; i++) {
         t = {pad, y, rc.right - pad, y + lh};
         DrawTextW(mem, help[i], -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
@@ -215,7 +224,8 @@ inline void panelToggle() {
 }
 
 // One key press for the panel: Up / Down select, Left / Right change, R reset. Returns true if the panel used it.
-inline bool panelPress(int vk, bool big) {
+// repeat: the key is being held down (the pause row only takes the press itself, and R leaves it alone).
+inline bool panelPress(int vk, bool big, bool repeat = false) {
     const PanelDef& d = P.def;
     if (!P.visible || d.rows <= 0) return false;
     if (!panelRowShown(P.sel)) {                       // selection on a row that went away
@@ -225,17 +235,18 @@ inline bool panelPress(int vk, bool big) {
     case VK_UP: { int n = d.rows; do P.sel = (P.sel + d.rows - 1) % d.rows; while (!panelRowShown(P.sel) && --n); break; }
     case VK_DOWN: { int n = d.rows; do P.sel = (P.sel + 1) % d.rows; while (!panelRowShown(P.sel) && --n); break; }
     case VK_LEFT: case VK_RIGHT:                       // on / off rows: either key flips
-        if (d.change) {
-            d.change(P.sel, vk == VK_RIGHT ? 1 : -1, big);
+        if (P.sel == d.pauseRow ? !repeat : d.change != nullptr) {
+            if (P.sel == d.pauseRow) d.togglePause();
+            else d.change(P.sel, vk == VK_RIGHT ? 1 : -1, big);
             wchar_t v[64] = L"";
-            if (d.text) d.text(P.sel, v, 64);
+            panelRowText(P.sel, v, 64);
             logf("panel: %ls = %ls", d.rowName[P.sel], v);
         }
         break;
     case 'R':
         if (!d.reset) break;
-        if (big) { for (int i = 0; i < d.rows; i++) d.reset(i); logf("panel: all rows reset"); }
-        else { d.reset(P.sel); logf("panel: %ls reset", d.rowName[P.sel]); }
+        if (big) { for (int i = 0; i < d.rows; i++) if (i != d.pauseRow) d.reset(i); logf("panel: all rows reset"); }
+        else if (P.sel != d.pauseRow) { d.reset(P.sel); logf("panel: %ls reset", d.rowName[P.sel]); }
         break;
     default: return false;
     }
@@ -260,7 +271,7 @@ inline void panelFrame() {
 // Once a frame while the camera is on and the game has focus: show / hide, then the panel's keys and buttons.
 inline void panelPoll(const Controls& in) {
     if (in.panel) panelToggle();
-    if (in.panelKey) panelPress(in.panelKey, in.fast);
+    if (in.panelKey) panelPress(in.panelKey, in.fast, in.panelRepeat);
     if (in.reset && P.visible) panelPress('R', in.fast);
     else if (in.reset && P.def.resetView) { P.def.resetView(); logf("roll and zoom reset"); }
     panelFrame();

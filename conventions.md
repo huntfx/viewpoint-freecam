@@ -21,7 +21,7 @@ Keys in **bold** are in `[Keys]` of `%APPDATA%\viewpoint-freecam\settings.ini` a
 | ↑ ↓ / ← → (panel shown) | select a row / change it; Shift = 5 steps; held keys repeat | `fc_panel.h` |
 | R / Shift+R (panel shown) | reset the row / every row | |
 | R (panel hidden) | reset roll and zoom | |
-| **Pause** = F6 | game paused / running | if the game can be paused |
+| **Pause** = none | game paused / running | if the game can be paused; no key by default, because the panel's Game row does it (set e.g. `Pause=F6`) |
 | F7–F11 | free for the game's own extras | |
 | Print Screen | screenshot | if the engine has a screenshot command |
 
@@ -35,7 +35,7 @@ Works in every camera. The buttons (bold) are in `[Pad]` of `settings.ini` (or t
 |---|---|---|
 | Left stick / right stick | fly / look | `LookSpeed` (120° a second), `DeadZone`, `InvertY` |
 | **Up** = RT / **Down** = LT | up / down | faster the further the trigger is pressed |
-| **ZoomIn** = X / **ZoomOut** = A | zoom in / out | |
+| **ZoomIn** = A / **ZoomOut** = X | zoom in / out | |
 | **RollLeft** = LB / **RollRight** = RB | roll | as Q / E |
 | **Fast** = left stick click / **Slow** = right stick click, held | as Shift / Alt | |
 | **Panel** = Back / **Pause** = Start / **Exit** = B | as the keys of the same name | only while the camera is on |
@@ -61,10 +61,10 @@ Works in every camera. The buttons (bold) are in `[Pad]` of `settings.ini` (or t
 - A read-only **Status** block below the rows, the same in every camera (`fc::commonStatus`), in this order:
   1. Position (in the unit the speed row uses; metres in Unreal games).
   2. Heading / pitch, in degrees: heading grows to the right, pitch is + looking up.
-  3. Game: running / paused, whoever paused it. Left out where the camera can't tell.
-  4. The game's own lines, if it needs any (Titan Quest: areas and memory).
+  3. The game's own lines, if it needs any (Titan Quest: areas and memory).
 - Roll is a row under Camera, not a status line.
-- Three help lines at the bottom (`fc::helpText`), with the keys as they are set; the Pause key is left out where the camera has none.
+- **Game** is the last row under Camera (Redout: under Lens): `paused` / `running`; ← / → does what the Pause key does, once per press. R and Shift+R leave it alone. Left out where the camera can't pause the game.
+- Three help lines at the bottom (`fc::helpText`), with the keys as they are set; the Pause key is left out where none is set or the camera can't pause.
 
 ## A game's README
 `games/<game>/README.md`, with these parts (copy another game's):

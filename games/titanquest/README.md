@@ -12,7 +12,7 @@ Drives the game's own free-fly camera. Keys and settings not listed here follow 
 | Shift, held | flies ×5 faster (`FastMultiplier`; also the controller's Fast); no slow key (Alt shows item labels in the game), only the controller's Slow |
 | R (panel hidden) | resets the zoom |
 | Q / E | not used: the game's camera has no roll |
-| **Shadows** = F11 | shadows on / off while flying (F6 until build 66; F6 is Pause now) |
+| **Shadows** = F11 | shadows on / off while flying |
 | **Portals** = F7 | view through doors and cave entrances on / off |
 | **AreaDump** = F8 | test: log every area drawn in the next frame |
 | **CaveLight** = F9 | minimum cave light on / off |
@@ -24,10 +24,10 @@ The bold keys are in `[Keys]` of `TitanQuest.ini`.
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Fly speed, Mouse sensitivity, Field of view |
+| Camera | Fly speed, Mouse sensitivity, Field of view, Game (paused / running) |
 | View | Near plane, Far plane |
 | Lighting | Ambient cave light |
-| Status (read-only) | Position, Heading / pitch, Game, Areas loaded, Areas waiting, Memory, Memory state |
+| Status (read-only) | Position, Heading / pitch, Areas loaded, Areas waiting, Memory, Memory state |
 
 Grey rows: the game's own field of view and near plane.
 

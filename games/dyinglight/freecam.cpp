@@ -43,7 +43,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 19;
+static const int BUILD = 21;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -493,9 +493,9 @@ static void move(float dt, bool focused, const fc::Controls& in) {
 }
 
 // ---- settings panel (Tab) ----
-enum { R_SPEED, R_FOV, R_ROLL, R_FREE, R_MOUSE, ROWS };
-static const wchar_t* const kRowName[ROWS] = {L"Speed", L"Field of view", L"Roll", L"Free rotation", L"Mouse"};
-static const wchar_t* const kRowCat[ROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
+enum { R_SPEED, R_FOV, R_ROLL, R_FREE, R_MOUSE, R_PAUSE, ROWS };
+static const wchar_t* const kRowName[ROWS] = {L"Speed", L"Field of view", L"Roll", L"Free rotation", L"Mouse", fc::PAUSE_ROW};
+static const wchar_t* const kRowCat[ROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
 static void row_text(int r, wchar_t* v, int n) {
     switch (r) {
     case R_SPEED: swprintf(v, n, L"%.2f m/s", C.speed); break;
@@ -539,6 +539,8 @@ static void view_info(fc::ViewInfo& v) {
     v.pitch = asin(fmax(-1.0, fmin(1.0, dot(C.fwd, C.W)))) / kRad;
 }
 static bool is_paused() { return C.pausedByUs || (C.on && C.level && E.isTimerFrozen(C.level)); }
+static void set_paused(void* level, bool want, const char* why);
+static void toggle_pause() { set_paused(C.level, !C.pausedByUs, "panel"); }
 static void panel_setup() {
     fc::PanelDef& d = fc::P.def;
     d.title = L"Dying Light free camera";
@@ -552,14 +554,15 @@ static void panel_setup() {
     d.dim = row_dim;
     d.view = view_info;
     d.paused = is_paused;
-    d.pauseKey = true;
+    d.togglePause = toggle_pause;
+    d.pauseRow = R_PAUSE;
 }
 
 // ---- pause (F6): every level's timer stopped, as the game's developer free camera does ----
 static void set_paused(void* level, bool want, const char* why) {
     void* game = get_game();
     if (!game || want == C.pausedByUs) return;
-    if (want && level && E.isTimerFrozen(level)) { logf("F6: the level's timer is stopped already (by the game): left alone"); return; }
+    if (want && level && E.isTimerFrozen(level)) { logf("pause: the level's timer is stopped already (by the game): left alone"); return; }
     if (want) E.timersStop(game); else E.timersStart(game);
     C.pausedByUs = want;
     logf("game %s (%s); level timer frozen now: %d", want ? "paused" : "resumed", why, level ? E.isTimerFrozen(level) : -1);
@@ -610,7 +613,7 @@ static void before_update(void* level, void* cam, bool focused, const fc::Contro
         }
     }
     if (g_dump(VK_F9, focused)) log_camera("F9", cam);
-    if (in.pause) set_paused(level, !C.pausedByUs, "F6");
+    if (in.pause) set_paused(level, !C.pausedByUs, "Pause key");
     if (!in.open && !in.exit) return;
     if (C.on) {
         if (!in.open) InterlockedExchange64(&g_exitAtMs, (LONG64)GetTickCount64());

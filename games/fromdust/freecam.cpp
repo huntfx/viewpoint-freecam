@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 26
+#define BUILD 28
 
 #include <d3d9.h>
 
@@ -718,9 +718,9 @@ static bool ownHandOver(BYTE* m) {
 }
 
 // ---------------------------------------------------------------- settings panel
-enum { R_SPEED, R_SENS, R_FOV, R_ROLL, R_FREE, NROWS };
-static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Field of view", L"Roll", L"Free rotation"};
-static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
+enum { R_SPEED, R_SENS, R_FOV, R_ROLL, R_FREE, R_PAUSE, NROWS };
+static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Field of view", L"Roll", L"Free rotation", fc::PAUSE_ROW};
+static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
 static bool rowIsGame(int i) { return i == R_FOV && S.fov <= 0; }
 static void rowText(int i, wchar_t* v, int n) {
     switch (i) {
@@ -764,12 +764,14 @@ static void viewInfo(fc::ViewInfo& v) {
     v.pitch = g_pitch * 57.29578f;
 }
 static bool isPaused() { return g_paused; }
+static void togglePause() { setPause(!g_paused, "panel"); }
 static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.title = L"Free camera";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
     d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
-    d.view = viewInfo; d.paused = isPaused; d.pauseKey = g_pauseApply != nullptr;
+    d.view = viewInfo; d.paused = isPaused; d.pauseRow = R_PAUSE;
+    if (g_pauseApply) d.togglePause = togglePause;
 }
 
 // ---------------------------------------------------------------- the hook

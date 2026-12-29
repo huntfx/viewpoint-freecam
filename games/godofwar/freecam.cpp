@@ -37,7 +37,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 17;
+static const int BUILD = 19;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -393,7 +393,6 @@ static void view_info(fc::ViewInfo& v) {
     v.heading = C.yaw * C.yawSign;
     v.pitch = C.pitch;
 }
-static bool is_paused() { return true; }   // photo mode always pauses the game (no Pause key)
 static void panel_setup() {
     fc::PanelDef& d = fc::P.def;
     d.title = L"God of War free camera";
@@ -406,7 +405,6 @@ static void panel_setup() {
     d.resetView = reset_view;
     d.dim = row_dim;
     d.view = view_info;
-    d.paused = is_paused;
 }
 
 // ---- the controller detour (game thread) ----

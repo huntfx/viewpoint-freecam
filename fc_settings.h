@@ -41,10 +41,11 @@ inline const KeyName kKeyNames[] = {
     {"MiddleMouse", VK_MBUTTON}, {"Mouse4", VK_XBUTTON1}, {"Mouse5", VK_XBUTTON2},
 };
 
-// "F5", "Tab", "A", "7", "Numpad3", or a number ("0x74" / "116"). Returns -1 if not understood.
+// "F5", "Tab", "A", "7", "Numpad3", "none" (0: no key), or a number ("0x74" / "116"). Returns -1 if not understood.
 inline int keyFromName(const char* s) {
     while (*s == ' ') s++;
     if (!*s) return -1;
+    if (_stricmp(s, "none") == 0) return 0;
     if (isdigit((unsigned char)s[0]) && s[1]) {                  // number (a single digit is the digit key)
         char* e; long v = strtol(s, &e, 0);
         return (*e == 0 && v > 0 && v < 256) ? (int)v : -1;
@@ -59,6 +60,7 @@ inline int keyFromName(const char* s) {
     return -1;
 }
 inline void keyName(int vk, char* out, int n) {
+    if (!vk) { snprintf(out, n, "none"); return; }
     if (vk >= VK_F1 && vk <= VK_F24) { snprintf(out, n, "F%d", vk - VK_F1 + 1); return; }
     if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) { snprintf(out, n, "%c", vk); return; }
     if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) { snprintf(out, n, "Numpad%d", vk - VK_NUMPAD0); return; }
@@ -271,7 +273,7 @@ inline bool settingParse(const Setting& s, const char* v) {
 
 // ---- settings every camera shares (settings.ini). One table, so every game writes the same defaults.
 struct SharedSettings {
-    int open = VK_F5, exit = VK_ESCAPE, panel = VK_TAB, pause = VK_F6;
+    int open = VK_F5, exit = VK_ESCAPE, panel = VK_TAB, pause = 0;   // 0 = no key ("none")
     int panelOnStart = 1, panelInFrame = 1;
     float wheelStep = 1.25f;
     char mouseLook[16] = "always";
@@ -281,7 +283,7 @@ struct SharedSettings {
     int keepOnLevelChange = 1, pauseOnOpen = 1, keepLook = 1;
     int padOn = 1;             // controller (fc_pad.h)
     int padOpen = 0, padExit = PAD_B, padPanel = PAD_BACK, padPause = PAD_START, padUp = PAD_RT, padDown = PAD_LT,
-        padZoomIn = PAD_X, padZoomOut = PAD_A, padRollLeft = PAD_LB, padRollRight = PAD_RB, padFast = PAD_LS,
+        padZoomIn = PAD_A, padZoomOut = PAD_X, padRollLeft = PAD_LB, padRollRight = PAD_RB, padFast = PAD_LS,
         padSlow = PAD_RS, padReset = PAD_Y;
     float padLookSpeed = 120.0f, padDeadZone = 0.15f;
     int padInvertY = 0;
@@ -291,7 +293,7 @@ inline Setting kShared[] = {
     {"Keys", "Open", ST_KEY, &K.open, 0, "Camera on / off."},
     {"Keys", "Exit", ST_KEY, &K.exit, 0, "Camera off."},
     {"Keys", "Panel", ST_KEY, &K.panel, 0, "Settings panel on / off while the camera is on."},
-    {"Keys", "Pause", ST_KEY, &K.pause, 0, "Game paused / running (Redout, Gravel, From Dust, Dying Light, Titan Quest)."},
+    {"Keys", "Pause", ST_KEY, &K.pause, 0, "Game paused / running, e.g. F6; none = only from the panel's Game row (Redout, Gravel, From Dust,\nDying Light, Titan Quest)."},
     {"Camera", "PanelOnStart", ST_INT, &K.panelOnStart, 0, "1 = the settings panel shows when the camera goes on."},
     {"Camera", "PanelInFrame", ST_INT, &K.panelInFrame, 0, "1 = the settings panel is drawn into the game's picture, so it also shows in exclusive fullscreen\n(Direct3D 11 games; others use 0 anyway); 0 = its own window over the game (windowed / borderless only)."},
     {"Camera", "WheelSpeedStep", ST_FLOAT, &K.wheelStep, 0, "Mouse wheel: each notch up multiplies the flying speed by this, each notch down divides by it."},

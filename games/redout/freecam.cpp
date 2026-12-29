@@ -1,4 +1,4 @@
-// F5 free camera, F6 pause for Redout 2 and Redout 1: stand-in xinput1_3.dll.
+// F5 free camera (with pause from its panel) for Redout 2 and Redout 1: stand-in xinput1_3.dll.
 // (The Ctrl+F5 debug camera described below has no key since build 13: it crashed Redout 1. Code kept.)
 //
 // Loaded as xinput1_3.dll next to the game's exe (install.ps1 puts it there; the game imports that Windows DLL,
@@ -259,13 +259,13 @@ static void watch_race_start() {
     }
 }
 
-// F6: the engine's Pause exec on the local controller (AGameModeBase allows pausing in standalone).
+// Pause key / panel row: the engine's Pause exec on the local controller (AGameModeBase allows pausing in standalone).
 static void toggle_pause() {
     __try {
         void* vp = nullptr;
         void* pc = local_controller(&vp);
         if (!pc) return;
-        logf("F6: Pause via controller %p", pc);
+        logf("pause: Pause command via controller %p", pc);
         run(vp, pc, L"Pause");
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         logf("exception 0x%08lx while pausing", GetExceptionCode());
@@ -758,7 +758,7 @@ const int OFF_POV_PP = 0x40;
 const int OFF_PP_SENSORWIDTH = 0x480, OFF_PP_MINFSTOP = 0x30C;  // DepthOfFieldSensorWidth (bit 0x16/0x80), MinFstop
 const int PP_BITS = 0x20;  // bOverride_ bits: bytes 0..0x1F (0x20: one other bit, 0x21.. BloomMethod, AutoExposureMethod)
 
-enum RowKind { K_FOV, K_ROLL, K_FREE, K_DOF, K_PP, K_VEC, K_APERTURE, K_SENSOR, K_AF, K_KL, K_KLI, K_MB, K_MBS };
+enum RowKind { K_FOV, K_ROLL, K_FREE, K_PAUSE, K_DOF, K_PP, K_VEC, K_APERTURE, K_SENSOR, K_AF, K_KL, K_KLI, K_MB, K_MBS };
 struct Row {
     const wchar_t* cat;
     const wchar_t* name;
@@ -775,6 +775,7 @@ static constexpr Row ROWS[] = {
     {L"Lens", L"Field of view", K_FOV, 0, 0, 0, 1, 179, 1, 90, L"%.0f\u00b0"},
     {L"Lens", L"Roll", K_ROLL, 0, 0, 0, -180, 180, 1, 0, L"%.0f\u00b0"},
     {L"Lens", L"Free rotation", K_FREE, 0, 0, 0, 0, 1, 1, 0, nullptr},
+    {L"Lens", fc::PAUSE_ROW, K_PAUSE, 0, 0, 0, 0, 1, 1, 0, nullptr},
     {L"Depth of field", L"Depth of field", K_DOF, 0x484, 0x16, 0x08, 0, 1, 1, 0, nullptr},
     // build 7: autofocus = focal distance follows the camera's distance to the ship (not in photo mode)
     {L"Depth of field", L"Focus on ship", K_AF, 0, 0, 0, 0, 1, 1, 0, nullptr},
@@ -801,9 +802,10 @@ static constexpr Row ROWS[] = {
     {L"Motion blur", L"Motion blur", K_MB, 0, 0, 0, 0, 1, 1, 0, nullptr},
     {L"Motion blur", L"Shutter speed", K_MBS, 0, 0, 0, 0, 100, 0.05f, 1, L"%.2f"},
 };
-const int R_DOF = 3, R_AF = 4, R_FD = 5, R_AP = 6, R_SW = 7, R_KL = 19, R_KLI = 20, R_MB = 21, R_MBS = 22;
+const int R_DOF = 4, R_AF = 5, R_FD = 6, R_AP = 7, R_SW = 8, R_KL = 20, R_KLI = 21, R_MB = 22, R_MBS = 23;
+static bool g_paused;   // the game is paused (status_update)
 const int NROWS = sizeof ROWS / sizeof ROWS[0];
-static_assert(ROWS[2].kind == K_FREE && ROWS[R_DOF].kind == K_DOF && ROWS[R_AF].kind == K_AF && ROWS[R_AP].kind == K_APERTURE &&
+static_assert(ROWS[2].kind == K_FREE && ROWS[3].kind == K_PAUSE && ROWS[R_DOF].kind == K_DOF && ROWS[R_AF].kind == K_AF && ROWS[R_AP].kind == K_APERTURE &&
               ROWS[R_SW].kind == K_SENSOR && ROWS[R_KL].kind == K_KL && ROWS[R_KLI].kind == K_KLI && ROWS[R_MB].kind == K_MB &&
               ROWS[R_MBS].kind == K_MBS, "row indices");
 
@@ -918,6 +920,7 @@ static float base_value(int i) {
     if (r.kind == K_FOV) return C.fov;
     if (r.kind == K_ROLL) return P.roll;
     if (r.kind == K_FREE) return fc::K.freeRotation ? 1.0f : 0.0f;
+    if (r.kind == K_PAUSE) return g_paused ? 1.0f : 0.0f;
     if (is_fx_row(i)) return r.def;
     if (r.kind == K_SENSOR && P.set[R_DOF] && P.val[R_DOF] != 0) return r.def;  // our depth of field: engine default
     if (r.kind == K_DOF) return ((C.keepPP && snap_bit(i) && P.snapF[i][0] > 0) || (SC.touched[i] && SC.val[i][0] > 0)) ? 1.0f : 0.0f;
@@ -936,7 +939,7 @@ static bool row_active(int i) {  // drawn bright: changed here, or inherited
         int sw = (r.kind == K_KLI) ? R_KL : (r.kind == K_MBS) ? R_MB : i;
         return FX.avail && P.set[sw] && P.val[sw] != 0;
     }
-    return r.kind == K_FOV || r.kind == K_ROLL || r.kind == K_FREE || P.set[i] || (C.keepPP && snap_bit(i));
+    return r.kind == K_PAUSE || r.kind == K_FOV || r.kind == K_ROLL || r.kind == K_FREE || P.set[i] || (C.keepPP && snap_bit(i));
 }
 
 // Is `obj` one of photo mode's own blendables (its filter / kinetic lines)? Only those are inherited (build 11):
@@ -1180,6 +1183,7 @@ static void write_view(void* pcm) {
 static void row_change(int dir, bool big) {
     int i = P.sel;
     const Row& r = ROWS[i];
+    if (r.kind == K_PAUSE) { toggle_pause(); return; }
     float v = row_value(i);
     int n = big ? 5 : 1;
     switch (r.kind) {
@@ -1215,12 +1219,12 @@ static void row_reset(int i) {
     if (ROWS[i].kind == K_FOV) C.fov = C.startFov;
     else if (ROWS[i].kind == K_ROLL) P.roll = 0;
     else if (ROWS[i].kind == K_FREE) fc::readSharedNow(&fc::K.freeRotation);
+    else if (ROWS[i].kind == K_PAUSE) return;   // R leaves the pause alone
     else P.set[i] = false;
 }
 
-// The Status block's pause line, looked up once a frame with a controller known to be right; the numbers are
+// The Game row's paused / running, looked up once a frame with a controller known to be right; the numbers are
 // repainted twice a second.
-static bool g_paused;
 static void status_update(void* pc) {
     static DWORD last;
     bool p = g_isPaused && g_isPaused(pc);
@@ -1273,7 +1277,8 @@ static void panel_paint(HDC mem, int w, int h) {
         wchar_t v[48];
         float x = row_value(i);
         RowKind kind = ROWS[i].kind;
-        if (kind == K_DOF || kind == K_AF || kind == K_KL || kind == K_MB || kind == K_FREE) wcscpy(v, x ? L"On" : L"Off");
+        if (kind == K_PAUSE) wcscpy(v, fc::pauseText(x != 0));
+        else if (kind == K_DOF || kind == K_AF || kind == K_KL || kind == K_MB || kind == K_FREE) wcscpy(v, x ? L"On" : L"Off");
         else swprintf(v, 48, ROWS[i].fmt, x);
         if (kind == K_AF) { if (x && !AF.avail) wcscat(v, L"  (no ship)"); }
         else if (i == R_FD && af_on()) wcscat(v, L"  (auto)");
@@ -1289,7 +1294,7 @@ static void panel_paint(HDC mem, int w, int h) {
     fc::ViewInfo vi;
     vi.x = C.x / 100; vi.y = C.y / 100; vi.z = C.z / 100;   // cm -> m
     vi.heading = C.yaw; vi.pitch = C.pitch;
-    int ns = fc::commonStatus(st, vi, g_paused ? 1 : 0);
+    int ns = fc::commonStatus(st, vi);
     y += lh / 4;
     SelectObject(mem, P.bold);
     SetTextColor(mem, fc::col::heading);
@@ -1680,7 +1685,8 @@ static void open_pressed(const char* what) {
 }
 static void panel_toggle() { P.visible = !P.visible; panel_update(); }
 // Panel keys: arrows and R; `big` = Shift. R with the panel hidden resets roll and zoom.
-static void panel_key(WPARAM wp, bool big) {
+static void panel_key(WPARAM wp, bool big, bool repeat = false) {
+    if (repeat && ROWS[P.sel].kind == K_PAUSE && (wp == VK_LEFT || wp == VK_RIGHT)) return;   // held: one change only
     if (!P.visible) {
         if (wp == 'R') { P.roll = 0; C.fov = C.startFov; }
         return;
@@ -1708,7 +1714,7 @@ static fc::Controls read_controls() {
     if (!C.on) return in;
     if (in.panel) panel_toggle();
     if (in.pause) toggle_pause();
-    if (in.panelKey) panel_key(in.panelKey, in.fast);
+    if (in.panelKey) panel_key(in.panelKey, in.fast, in.panelRepeat);
     if (in.reset) panel_key('R', in.fast);
     if (in.notches) speed_notches((float)in.notches);
     return in;
@@ -1876,7 +1882,7 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
         if (msg == WM_KEYDOWN) {
             bool first = !(lp & (1 << 30));
             if ((int)wp == fc::K.panel && first) panel_toggle();
-            if (first || wp != 'R') panel_key(wp, key(VK_SHIFT));   // auto-repeat for the arrows
+            if (first || wp != 'R') panel_key(wp, key(VK_SHIFT), !first);   // auto-repeat for the arrows
         }
         return is_cam_key(wp);
     case WM_SYSKEYDOWN: case WM_SYSKEYUP:
@@ -1972,7 +1978,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 32 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 34 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

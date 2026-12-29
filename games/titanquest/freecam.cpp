@@ -1548,10 +1548,10 @@ static void flyFrame(void* cam, float dt, const RECT& rc, const fc::Controls& in
 // Shift+R all rows.
 static decltype(S) g_iniS;       // settings as read from the ini (R resets to these)
 // Rows kept to what's worth changing while flying (build 52); the other settings stay in the ini.
-enum { R_SPEED, R_SENS, R_FOV, R_NEAR, R_FAR, R_CAVEL, NROWS };
-static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Field of view", L"Near plane", L"Far plane",
+enum { R_SPEED, R_SENS, R_FOV, R_PAUSE, R_NEAR, R_FAR, R_CAVEL, NROWS };
+static const wchar_t* kRowName[NROWS] = {L"Fly speed", L"Mouse sensitivity", L"Field of view", fc::PAUSE_ROW, L"Near plane", L"Far plane",
     L"Ambient cave light"};
-static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"View", L"View", L"Lighting"};
+static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"View", L"View", L"Lighting"};
 static bool rowIsGame(int i) { return (i == R_FOV && S.fov <= 0) || (i == R_NEAR && S.nearPlane <= 0); }   // showing the game's own value (drawn grey)
 static struct { int loaded, total, waiting; } A;   // area counts (twice a second)
 
@@ -1659,12 +1659,13 @@ static int panelStatus(fc::PanelLine* o, int max) {
     wcscpy_s(o[3].value, g_memCritical ? L"full: new loads paused" : g_memLow ? L"freeing unused areas" : L"normal");
     return 4;
 }
+static void togglePause() { setPause(!gamePaused(), "panel"); }
 static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.title = L"Free camera";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
     d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
-    d.view = viewInfo; d.paused = gamePaused; d.pauseKey = true;
+    d.view = viewInfo; d.paused = gamePaused; d.togglePause = togglePause; d.pauseRow = R_PAUSE;
     d.statusMax = 4; d.status = panelStatus; d.refresh = countAreas;
 }
 
@@ -1895,7 +1896,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 74 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam TitanQuest dinput8.dll build 76 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         g_iniS = S;
         fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game

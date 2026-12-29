@@ -46,7 +46,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void flycam_update_thunk();
 
-static const int BUILD = 26;
+static const int BUILD = 28;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -762,7 +762,7 @@ static void panelInit() {
     d.title = L"Free camera";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
     d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.dim = rowIsGame;
-    d.view = viewInfo;   // no pause key yet, and whether the game is paused isn't known: no Game line
+    d.view = viewInfo;   // no pause key yet: no Game row
 }
 
 // ---- per-frame, on the game thread (manager update) ----

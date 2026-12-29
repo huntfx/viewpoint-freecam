@@ -26,6 +26,7 @@ struct Controls {
     bool open = false, exit = false, pause = false, panel = false;   // just pressed
     bool reset = false;                       // just pressed: the panel's row (with fast: all), or roll and zoom
     int panelKey = 0;                         // panel shown: VK_UP / DOWN / LEFT / RIGHT pressed or repeating
+    bool panelRepeat = false;                 // panelKey comes from holding it down
 };
 
 // Where a game differs; set before the first frame.
@@ -88,7 +89,10 @@ inline Controls controls(bool cameraOn, bool focused, bool panelShown, KeySource
     c.roll = clamp1(keyPair('E', 'Q') + amount(K.padRollRight) - amount(K.padRollLeft)) * K.rollSpeed *
              (c.fast ? kRollFast : c.slow ? kRollSlow : 1.0f);
     c.zoom = clamp1(keyPair('X', 'Z') + amount(K.padZoomOut) - amount(K.padZoomIn)) * kZoomDegPerSec;
-    if (panelShown) c.panelKey = padDir ? padDir : keyDir;
+    if (panelShown) {
+        c.panelKey = padDir ? padDir : keyDir;
+        c.panelRepeat = padDir ? !dpad.first : keyDir && !arrows.first;
+    }
     else {
         c.lookRight += keyPair(VK_RIGHT, VK_LEFT) * o.arrowYaw;
         c.lookUp += keyPair(VK_UP, VK_DOWN) * o.arrowPitch;

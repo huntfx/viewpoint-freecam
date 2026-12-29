@@ -18,11 +18,13 @@ struct Press {
 // the direction when it fires, else 0.
 struct Repeat {
     int was = 0; DWORD next = 0;
+    bool first = false;                       // this one is the press itself, not a repeat
     int operator()(int dir) {
         DWORD now = GetTickCount();
         bool fire = false;
         if (dir && dir != was) { fire = true; next = now + 400; }
         else if (dir && now - next < 0x80000000u) { fire = true; next = now + 60; }
+        first = dir && dir != was;
         was = dir;
         return fire ? dir : 0;
     }

@@ -10,14 +10,14 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 ## Keys
 | Key | Does |
 |---|---|
-| F6 | nothing: photo mode always pauses the game (the controller's Pause likewise) |
+| **Pause** | nothing: photo mode always pauses the game (the controller's Pause likewise) |
 | F9 | write the photo camera's state to the log |
 
 ## Panel rows
 | Heading | Rows |
 |---|---|
 | Camera | Speed, Field of view, Roll, Free rotation, Mouse |
-| Status (read-only) | Position, Heading / pitch, Game (always paused: photo mode) |
+| Status (read-only) | Position, Heading / pitch |
 
 Grey row: the field of view photo mode started with, unchanged.
 

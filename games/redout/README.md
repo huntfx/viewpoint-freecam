@@ -16,12 +16,12 @@ One DLL for both games. Keys and settings not listed here follow [the convention
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Lens / view | Field of view, Roll, Free rotation |
+| Lens / view | Field of view, Roll, Free rotation, Game (paused / running) |
 | Depth of field | On / off, Focus on ship, Focal distance, Aperture, Sensor width |
 | Picture | Exposure, Brightness, Contrast, Highlights, Shadows, Temperature, Tint |
 | Effects | Vignette, Chromatic aberration, Aberration offset, Grain, Kinetic lines and Kinetic intensity (Redout 2) |
 | Motion blur | Motion blur, Shutter speed (Redout 2) |
-| Status (read-only) | Position, Heading / pitch, Game |
+| Status (read-only) | Position, Heading / pitch |
 
 Grey rows show "(scene)": the level's own value. The panel has no speed or mouse rows. It is its own copy, not the shared panel.
 

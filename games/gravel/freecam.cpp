@@ -274,13 +274,13 @@ static void run_cmd(const wchar_t* cmd) {
     }
 }
 
-// F6: the engine's Pause command on the local controller.
+// Pause key / panel row: the engine's Pause command on the local controller.
 static void toggle_pause() {
     __try {
         void* vp = nullptr;
         void* pc = local_controller(&vp);
         if (!pc) return;
-        logf("F6: Pause via controller %p", pc);
+        logf("pause: Pause command via controller %p", pc);
         run(vp, pc, L"Pause");
     } __except (ex_filter(GetExceptionCode())) {
         logf("exception 0x%08lx while pausing", GetExceptionCode());
@@ -395,7 +395,7 @@ static void run_cmd(const wchar_t* cmd);
 // FMinimalViewInfo.PostProcessSettings (+0x40) every frame, and detail settings (console variables, tile streaming).
 // FPostProcessSettings in 4.17 (read from the exe's property data):
 // override bits are uint32 bitfields at +0..+0x13; fields from +0x14; size 0x500.
-enum RowKind { K_SPEED, K_FOV, K_ROLL, K_FREE, K_MOUSE, K_DOF, K_PP, K_VEC };
+enum RowKind { K_SPEED, K_FOV, K_ROLL, K_FREE, K_MOUSE, K_PAUSE, K_DOF, K_PP, K_VEC };
 enum CvarConv { CV_SAME, CV_RECIP, CV_NEG };  // console value = shown value, 1 / shown value, -shown value
 struct Row {
     const wchar_t* cat;
@@ -419,6 +419,7 @@ static constexpr Row ROWS[] = {
     {L"Camera", L"Roll", K_ROLL, 0, 0, 0, NO_LO, 1, false, 0, L"%.0f\u00b0", 1},
     {L"Camera", L"Free rotation", K_FREE, 0, 0, 0, 0, 1, false, 0, nullptr, 1},
     {L"Camera", L"Mouse", K_MOUSE, 0, 0, 0, 0.0001f, 1.1f, true, 0.1f, L"%.3f\u00b0/count", 1},
+    {L"Camera", fc::PAUSE_ROW, K_PAUSE, 0, 0, 0, 0, 1, false, 0, nullptr, 1},
     // Depth of field: the game's (its own method and values), Off (r.DepthOfFieldQuality 0), or the panel's own:
     // method CircleDOF (2) with focal distance + f-stop, as the engine's camera actors do in 4.17
     {L"Depth of field", L"Depth of field", K_DOF, 0x428, 0x10, 0x80, 0, 1, false, 0, nullptr, 1, L"r.DepthOfFieldQuality"},
@@ -435,10 +436,11 @@ static constexpr Row ROWS[] = {
     {L"Effects", L"Grain", K_PP, 0x3D0, 0x0B, 0x02, 0, 0.05f, false, 0, L"%.2f", 1},
 };
 const int NROWS = sizeof ROWS / sizeof ROWS[0];
-const int R_SPEED = 0, R_FOV = 1, R_ROLL = 2, R_FREE = 3, R_MOUSE = 4, R_DOF = 5, R_FD = 6, R_AP = 7;
+const int R_SPEED = 0, R_FOV = 1, R_ROLL = 2, R_FREE = 3, R_MOUSE = 4, R_PAUSE = 5, R_DOF = 6, R_FD = 7, R_AP = 8;
+static bool g_paused;   // the game is paused (status_update)
 static_assert(ROWS[R_SPEED].kind == K_SPEED && ROWS[R_FOV].kind == K_FOV && ROWS[R_ROLL].kind == K_ROLL &&
               ROWS[R_FREE].kind == K_FREE &&
-              ROWS[R_MOUSE].kind == K_MOUSE && ROWS[R_DOF].kind == K_DOF &&
+              ROWS[R_MOUSE].kind == K_MOUSE && ROWS[R_PAUSE].kind == K_PAUSE && ROWS[R_DOF].kind == K_DOF &&
               ROWS[R_FD].off == 0x438 && ROWS[R_AP].off == 0x430, "row indices");
 
 static struct {
@@ -653,6 +655,7 @@ static float row_value(int i) {
     case K_ROLL: return C.roll;
     case K_FREE: return fc::K.freeRotation ? 1.0f : 0.0f;
     case K_MOUSE: return C.mouse;
+    case K_PAUSE: return g_paused ? 1.0f : 0.0f;
     case K_DOF: return P.set[i] ? P.val[i] : (game_dof() ? 1.0f : 0.0f);
     default: return P.set[i] ? P.val[i] : game_value(i);
     }
@@ -684,6 +687,7 @@ static void row_reset(int i);
 static void row_change(int dir, bool big) {
     int i = P.sel;
     const Row& r = ROWS[i];
+    if (r.kind == K_PAUSE) { toggle_pause(); return; }
     int n = big ? 5 : 1;
     float v = row_value(i);
     if (r.kind == K_FREE) { row_set(i, v != 0 ? 0.0f : 1.0f); logf("free rotation %s", fc::K.freeRotation ? "on" : "off"); return; }
@@ -706,6 +710,7 @@ static void row_reset(int i) {
     case K_ROLL: C.roll = 0; return;
     case K_FREE: fc::readSharedNow(&fc::K.freeRotation); return;
     case K_MOUSE: C.mouse = RS.mouse; return;
+    case K_PAUSE: return;   // R leaves the pause alone
     default: break;
     }
     P.set[i] = false;
@@ -782,9 +787,8 @@ static void pp_apply(u8* pov) {
     }
 }
 
-// The Status block's pause line, looked up once a frame with a controller known to be right; the numbers are
+// The Game row's paused / running, looked up once a frame with a controller known to be right; the numbers are
 // repainted twice a second.
-static bool g_paused;
 static void status_update(void* pc) {
     static DWORD last;
     bool p = g_isPaused(pc);
@@ -830,14 +834,15 @@ static void panel_paint(HDC mem, int w, int h) {
             DeleteObject(sb);
         }
         RowKind kind = ROWS[i].kind;
-        bool cam = kind == K_SPEED || kind == K_FOV || kind == K_ROLL || kind == K_FREE || kind == K_MOUSE;
+        bool cam = kind == K_SPEED || kind == K_FOV || kind == K_ROLL || kind == K_FREE || kind == K_MOUSE || kind == K_PAUSE;
         bool act = cam || P.set[i];
         SetTextColor(mem, act ? RGB(235, 235, 240) : RGB(130, 130, 140));
         t = {pad * 2, y, rc.right - pad, y + lh};
         DrawTextW(mem, ROWS[i].name, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         wchar_t v[64];
         float x = row_value(i);
-        if (kind == K_DOF || kind == K_FREE) wcscpy(v, x != 0 ? L"On" : L"Off");
+        if (kind == K_PAUSE) wcscpy(v, fc::pauseText(x != 0));
+        else if (kind == K_DOF || kind == K_FREE) wcscpy(v, x != 0 ? L"On" : L"Off");
         else swprintf(v, 64, ROWS[i].fmt, x * ROWS[i].show);
         if (!act) wcscat(v, L"  (game)");
         else if (P.set[i] && !cam) wcscat(v, L" \u2022");
@@ -850,7 +855,7 @@ static void panel_paint(HDC mem, int w, int h) {
     fc::ViewInfo vi;
     vi.x = C.x / 100; vi.y = C.y / 100; vi.z = C.z / 100;   // cm -> m
     vi.heading = C.yaw; vi.pitch = C.pitch;
-    int ns = fc::commonStatus(st, vi, g_paused ? 1 : 0);
+    int ns = fc::commonStatus(st, vi);
     y += lh / 4;
     SelectObject(mem, P.bold);
     SetTextColor(mem, fc::col::heading);
@@ -1409,7 +1414,8 @@ static void open_pressed(const char* what) {
 }
 static void panel_toggle() { P.visible = !P.visible; panel_update(); }
 // Panel keys: arrows and R; `big` = Shift. R with the panel hidden resets roll and zoom.
-static void panel_key(WPARAM wp, bool big) {
+static void panel_key(WPARAM wp, bool big, bool repeat = false) {
+    if (repeat && ROWS[P.sel].kind == K_PAUSE && (wp == VK_LEFT || wp == VK_RIGHT)) return;   // held: one change only
     if (!P.visible) {
         if (wp == 'R') { C.roll = 0; C.fov = C.startFov; }
         return;
@@ -1437,7 +1443,7 @@ static fc::Controls read_controls() {
     if (!C.on) return in;
     if (in.panel) panel_toggle();
     if (in.pause) toggle_pause();
-    if (in.panelKey) panel_key(in.panelKey, in.fast);
+    if (in.panelKey) panel_key(in.panelKey, in.fast, in.panelRepeat);
     if (in.reset) panel_key('R', in.fast);
     if (in.notches) speed_notches((float)in.notches);
     return in;
@@ -1652,7 +1658,7 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
         if (msg == WM_KEYDOWN) {
             bool first = !(lp & (1 << 30));
             if ((int)wp == fc::K.panel && first) panel_toggle();
-            if (first || wp != 'R') panel_key(wp, key(VK_SHIFT));   // auto-repeat for the arrows
+            if (first || wp != 'R') panel_key(wp, key(VK_SHIFT), !first);   // auto-repeat for the arrows
         }
         return is_cam_key(wp);
     case WM_SYSKEYDOWN: case WM_SYSKEYUP:
@@ -1749,7 +1755,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam %s xinput1_3.dll build 22 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam %s xinput1_3.dll build 24 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
