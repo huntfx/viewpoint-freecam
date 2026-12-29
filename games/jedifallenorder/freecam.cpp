@@ -85,6 +85,14 @@ static const struct { const char* name; u32 rva; const char* bytes; } CHECKS[] =
     {"viewport overlay (+0xC0)", 0x1A41A35, "48 8B BD C0 00 00 00"},
     {"game layer manager (+0xC8)", 0x1A41A98, "48 8B B5 C8 00 00 00"},
     {"SWidget::SetVisibility call (slot 0x1C8)", 0x16F0D35, "49 8B 00 FF 90 C8 01 00 00"},
+    {"streaming manager of a world", 0x1CCD2C0, "48 8B 81 88 00 00 00 48 85 C0 75 29 48 8B 41 30"},
+    {"find / create a level piece", 0x1CCCFE0, "48 89 5C 24 18 48 89 74 24 20 57 48 83 EC 20 41 0F B6 F0 48 8B DA"},
+    {"level piece: add reference", 0x1CAC9C0, "44 88 4C 24 20 4C 89 44 24 18 48 89 54 24 10 48 89 4C 24 08 53 56 57 41"},
+    {"level piece: remove reference", 0x1CB8BD0, "48 8B C4 4C 89 40 18 48 89 48 08 53 41 55 48 83 EC 48 45 0F B6 E9"},
+    {"level piece: what its references add up to", 0x1CBD6A0, "40 53 41 56 48 83 EC 68 48 89 6C 24 60 4C 8B F1 33 ED"},
+    {"GetCachedScalabilityCVars", 0x1DEBF40, "48 8D 05 F1 1E 70 01 C3"},
+    {"r.StaticMeshLODDistanceScale read", 0x133EEEE, "48 8B 05 E3 E2 5C 02 F3 0F 59 48 04"},
+    {"FName(text)", 0xC0CF50, "40 53 48 83 EC 30 48 8B D9 48 85 D2 74 21 45 8B C8"},
 };
 const u32 RVA_CONSOLEMANAGER_LOAD = 0x1CCB600;  // mov rcx,[rip+disp32] (IConsoleManager::Singleton)
 const u32 RVA_EXEC = 0x1AB3FB0, RVA_ISPAUSED = 0x1A3C5C0, RVA_SETPAUSED = 0x1A44150;
@@ -234,58 +242,20 @@ static void toggle_pause() {
 static struct {
     float speed = 1000;
     int hideFades = 1;
-    char f7[256] = "r.ViewDistanceScale 10", f8[256] = "r.ViewDistanceScale 1", f9[256] = "r.StaticMeshLODDistanceScale 0.1",
-         f10[256] = "r.StaticMeshLODDistanceScale 1", f11[256] = "", prt[256] = "HighResShot 1";
+    float detail = 10;
+    char prt[256] = "HighResShot 1";
 } RS;
 static fc::Setting kSettings[] = {
     {"Camera", "Speed", fc::ST_FLOAT, &RS.speed, 0, "Flying speed at the start, in cm per second (1000 = 10 m/s). The mouse wheel changes it."},
     {"Camera", "HideFades", fc::ST_INT, &RS.hideFades, 0, "1 = the game's camera fades (e.g. to black) aren't drawn while the camera is on."},
-    {"Commands", "F7", fc::ST_STR, RS.f7, sizeof RS.f7, "Console commands run by a key (F7-F11, PrintScreen), sent to the local player's controller. Several\ncommands on one key: separate with |. Read on every key press.\nr.ViewDistanceScale: how far away objects with their own cull distance are still drawn (1 = normal).\nr.StaticMeshLODDistanceScale: lower = models keep their detailed versions further away (1 = normal)."},
-    {"Commands", "F8", fc::ST_STR, RS.f8, sizeof RS.f8, nullptr},
-    {"Commands", "F9", fc::ST_STR, RS.f9, sizeof RS.f9, nullptr},
-    {"Commands", "F10", fc::ST_STR, RS.f10, sizeof RS.f10, nullptr},
-    {"Commands", "F11", fc::ST_STR, RS.f11, sizeof RS.f11, nullptr},
-    {"Commands", "PrintScreen", fc::ST_STR, RS.prt, sizeof RS.prt, "Screenshot without menus, saved under %LOCALAPPDATA%\\SwGame\\Saved\\Screenshots\\ (HighResShot 2 = twice\nthe resolution). Works with the camera off too."},
+    {"Camera", "DetailDistance", fc::ST_FLOAT, &RS.detail, 0, "How many times further away grass, small objects and detailed models are drawn. Lower it if the game\nruns slowly while the camera is on (1 = as in the game)."},
+    {"Commands", "PrintScreen", fc::ST_STR, RS.prt, sizeof RS.prt, "Console command run by Print Screen: a screenshot without menus, saved under %LOCALAPPDATA%\\SwGame\\Saved\\Screenshots\\ (HighResShot 2 = twice\nthe resolution). Works with the camera off too."},
 };
 static const int kSettingCount = sizeof kSettings / sizeof *kSettings;
 static const char* game_id() { return "JediFallenOrder"; }
 static void load_settings() { fc::loadSettings(game_id(), "STAR WARS Jedi: Fallen Order", kSettings, kSettingCount); }
-static fc::Setting* command_for(const char* key) {
-    for (fc::Setting& s : kSettings) if (strcmp(s.section, "Commands") == 0 && _stricmp(s.key, key) == 0) return &s;
-    return nullptr;
-}
-// Keys the window hook takes from the game: Open, Pause and the command keys F7-F11 (PrintScreen: handled apart).
-static bool is_action_key(WPARAM wp) {
-    int vk = (int)wp;
-    if (vk == fc::K.open || vk == fc::K.pause) return true;
-    if (vk == VK_SNAPSHOT) return false;
-    char k[32];
-    fc::keyName(vk, k, sizeof k);
-    return command_for(k) != nullptr;
-}
-
-static void run_bound(const char* key) {
-    fc::Setting* cmd = command_for(key);
-    if (!cmd) return;
-    fc::readSettingNow(*cmd);     // re-read on every press, so the file can be edited while the game runs
-    char found[1024];
-    snprintf(found, sizeof found, "%s", (char*)cmd->ptr);
-    if (!found[0]) { logf("%s: nothing bound ([Commands] in %s.ini)", key, game_id()); return; }
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp);
-        if (!pc) return;
-        for (char* cmd = strtok(found, "|"); cmd; cmd = strtok(nullptr, "|")) {
-            while (*cmd == ' ') cmd++;
-            wchar_t w[1024];
-            MultiByteToWideChar(CP_UTF8, 0, cmd, -1, w, 1024);
-            logf("%s: %s", key, cmd);
-            run(vp, pc, w);
-        }
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx running %s commands", GetExceptionCode(), key);
-    }
-}
+// Keys the window hook takes from the game (Print Screen: handled apart).
+static bool is_action_key(WPARAM wp) { return (int)wp == fc::K.open || (int)wp == fc::K.pause; }
 
 // ---- free camera state ----
 static HWND g_hwnd;
@@ -369,6 +339,7 @@ static constexpr Row ROWS[] = {
 const int NROWS = sizeof ROWS / sizeof ROWS[0];
 const int R_SPEED = 0, R_LOOK = 1, R_FOV = 2, R_ROLL = 3, R_FREE = 4, R_PAUSE = 5, R_DOF = 6, R_FD = 7, R_AP = 8;
 static bool g_paused;   // the game is paused (status_update)
+static struct { u64 name; int frame, ready, total; bool lowMemory; } S;   // distant scenery; name: FName of our references
 static_assert(ROWS[R_SPEED].kind == K_SPEED && ROWS[R_FOV].kind == K_FOV && ROWS[R_ROLL].kind == K_ROLL &&
               ROWS[R_FREE].kind == K_FREE &&
               ROWS[R_LOOK].kind == K_LOOK && ROWS[R_PAUSE].kind == K_PAUSE && ROWS[R_DOF].kind == K_DOF &&
@@ -810,11 +781,13 @@ static void panel_paint(HDC mem, int w, int h) {
         y += lh;
     }
     // Status block and help lines: the shared ones (fc_panel.h)
-    fc::PanelLine st[fc::STATUS_COMMON];
+    fc::PanelLine st[fc::STATUS_COMMON + 1];
     fc::ViewInfo vi;
     vi.x = C.x / 100; vi.y = C.y / 100; vi.z = C.z / 100;   // cm -> m
     vi.heading = C.yaw; vi.pitch = C.pitch;
     int ns = fc::commonStatus(st, vi);
+    st[ns].name = L"Areas loaded"; st[ns].color = fc::col::status;
+    swprintf(st[ns++].value, 80, S.lowMemory ? L"%d of %d (low memory)" : L"%d of %d", S.ready, S.total);
     y += lh / 4;
     SelectObject(mem, P.bold);
     SetTextColor(mem, fc::col::heading);
@@ -845,7 +818,7 @@ static int panel_height() {
     const wchar_t* cat = nullptr;
     for (int i = 0; i < NROWS; i++)
         if (!cat || wcscmp(cat, ROWS[i].cat) != 0) { cat = ROWS[i].cat; cats++; }
-    return P.fontH + lh * (1 + (C.keepPP ? 0 : 1) + NROWS + cats + 1 + fc::STATUS_COMMON + fc::HELP_LINES) + (cats + 1) * lh / 4 + lh / 3;
+    return P.fontH + lh * (1 + (C.keepPP ? 0 : 1) + NROWS + cats + 1 + fc::STATUS_COMMON + 1 + fc::HELP_LINES) + (cats + 1) * lh / 4 + lh / 3;
 }
 
 // Shows / hides / moves the panel to the game window's top-left; called on the game thread (fc_overlay.h: drawn into
@@ -868,7 +841,7 @@ static void panel_update() {
         }
     }
     int m = P.fontH;
-    fc::surfaceUpdate(g_hwnd, want, m, m, P.fontH * 19, want ? panel_height() : 0, panel_paint);
+    fc::surfaceUpdate(g_hwnd, want, m, m, P.fontH * 20, want ? panel_height() : 0, panel_paint);
 }
 
 static void panel_redraw() { fc::surfaceRedraw(); }
@@ -1125,7 +1098,176 @@ static void widgets_show() {
     }
 }
 
+// ---- distant scenery ----
+// The game cuts a planet into pieces (sublevels). Its streaming manager keeps for each piece a list of named references
+// {who, name, wanted state, detail level}; the highest state and the most detailed level asked for win. Areas around the
+// player add and remove references as the player walks. The camera adds its own (named ViewpointFreecam) and later removes
+// only those, so whatever the game asked for stays. The manager runs every frame, paused or not.
+// Which pieces: a planet / district definition has named areas, each listing pieces and how they are wanted there. Loaded are
+// - containers (bIsLevelContainer: a place with everything in it) that some area shows, and
+// - loose static pieces (bIsStatic) that one area shows and another only holds ready (loaded, not shown). That is terrain
+//   and the like; skyboxes and lighting are static too, but are never held ready.
+// Pieces and definitions can be freed by the game between frames, so no pointer to one is kept: each step starts from the world.
+const u32 RVA_MANAGER = 0x1CCD2C0, RVA_FINDPIECE = 0x1CCCFE0, RVA_ADDREF = 0x1CAC9C0, RVA_REMOVEREF = 0x1CB8BD0;
+const u32 RVA_FNAME = 0xC0CF50;
+const int OFF_MGR_PIECES = 0x28, OFF_MGR_STATE = 0x1C8;                      // TArray of pieces; 1 = active
+const int OFF_PIECE_DEF = 0x28, OFF_PIECE_STATE = 0x104, OFF_PIECE_REFS = 0x120, OFF_PIECE_CURRENTLOD = 0x138;
+const int OFF_PIECE_LOD = 0x230, OFF_PIECE_DESIRED = 0x250;                  // wanted detail level (-1 full) and state
+const int OFF_DEF_STATIC = 0x30, OFF_DEF_CONTAINER = 0x31, OFF_DEF_AREAS = 0x68;
+const int ST_FAILED = 3, ST_VISIBLE = 12;                                    // RsStreamingState_*
+const u8 LOAD_VISIBLE = 0, LOAD_UNLOADED = 3;                                // LoadEntry.type; between them: hidden, loaded
+struct Arr { u8* data; int num, max; };
+struct PieceRef { void* parent; u64 name; int state, lod; u8 keepOnAreaChange, dropWithParent, exclusive, applyLod; u32 pad; };
+struct LoadEntry { void* def; int lod; u8 type; u8 pad[3]; };
+struct Area { u64 name; u8 flags[0x18]; Arr entries; };
+static_assert(sizeof(PieceRef) == 0x20 && sizeof(LoadEntry) == 0x10 && sizeof(Area) == 0x30, "layouts read from the exe");
+typedef void* (*ManagerFn)(void* world);
+typedef void* (*FindPieceFn)(void* mgr, void* def, bool create);
+typedef void (*AddRefFn)(void* piece, const PieceRef* ref, void* order, u8 zero);
+typedef bool (*RemoveRefFn)(void* piece, u64 name, void* parent, u8 anyParent);
+typedef u64* (*FNameFn)(u64* out, const wchar_t* text, int add);
+
+const int LOAD_AT_ONCE = 2;
+static u64 free_memory() {
+    MEMORYSTATUSEX m = {sizeof m};
+    GlobalMemoryStatusEx(&m);
+    return m.ullAvailPhys < m.ullAvailPageFile ? m.ullAvailPhys : m.ullAvailPageFile;
+}
+static u64 (*g_memory)() = free_memory;   // the offline test puts its own here
+const u64 KEEP_FREE = 500ull << 20;        // nothing more is loaded with less than this free
+
+static int pi(void* piece, int off) { return *(int*)((u8*)piece + off); }
+static bool wanted_in_full(void* p) { return pi(p, OFF_PIECE_DESIRED) == ST_VISIBLE && pi(p, OFF_PIECE_LOD) == -1; }
+static bool piece_ready(void* p) {
+    void* lod = rd(p, OFF_PIECE_CURRENTLOD);
+    return wanted_in_full(p) && pi(p, OFF_PIECE_STATE) == ST_VISIBLE && (!lod || lod == p);
+}
+
+static void* scenery_manager(void* world) {
+    if (!S.name) ((FNameFn)(g_imageLo + RVA_FNAME))(&S.name, L"ViewpointFreecam", 1);
+    return world && S.name ? ((ManagerFn)(g_imageLo + RVA_MANAGER))(world) : nullptr;
+}
+
+static void scenery_release() {
+    void* mgr = S.total ? scenery_manager(C.world) : nullptr;
+    if (!mgr) return;
+    Arr* all = (Arr*)((u8*)mgr + OFF_MGR_PIECES);
+    int gone = 0;
+    for (int i = all->num - 1; i >= 0; i--)
+        if (void* p = ((void**)all->data)[i]) gone += ((RemoveRefFn)(g_imageLo + RVA_REMOVEREF))(p, S.name, nullptr, 1);
+    logf("scenery: %d areas given back", gone);
+}
+
+struct Wanted { void *def, *parent; bool shown, heldReady; };
+const int MAX_WANTED = 512;
+// The pieces of every planet / district that is there, in the order its areas list them.
+static int scenery_wanted(void* mgr, Wanted* w) {
+    Arr* all = (Arr*)((u8*)mgr + OFF_MGR_PIECES);
+    int n = 0;
+    for (int i = 0; i < all->num; i++) {
+        void* owner = ((void**)all->data)[i];
+        u8* def = owner ? (u8*)rd(owner, OFF_PIECE_DEF) : nullptr;
+        if (!def || def[OFF_DEF_CONTAINER] || pi(owner, OFF_PIECE_STATE) != ST_VISIBLE) continue;
+        Arr* areas = (Arr*)(def + OFF_DEF_AREAS);
+        int first = n;
+        bool places = false;
+        for (int a = 0; a < areas->num; a++) {
+            Arr* es = &((Area*)areas->data + a)->entries;
+            for (int k = 0; k < es->num; k++) {
+                LoadEntry* e = (LoadEntry*)es->data + k;
+                u8* d = (u8*)e->def;
+                if (!d || e->type >= LOAD_UNLOADED || (!d[OFF_DEF_CONTAINER] && !d[OFF_DEF_STATIC])) continue;
+                places |= d[OFF_DEF_CONTAINER] != 0;
+                int t = first;
+                while (t < n && w[t].def != d) t++;
+                if (t == n) {
+                    if (n == MAX_WANTED) continue;
+                    w[n++] = {d, owner, false, false};
+                }
+                if (e->type == LOAD_VISIBLE) w[t].shown = true; else w[t].heldReady = true;
+            }
+        }
+        if (!places) n = first;   // not a place: cutscene sets, the ship
+    }
+    int out = 0;
+    for (int t = 0; t < n; t++) {
+        bool ok = w[t].shown && (((u8*)w[t].def)[OFF_DEF_CONTAINER] || w[t].heldReady);
+        for (int k = 0; ok && k < out; k++) ok = w[k].def != w[t].def;   // two districts can share a piece
+        if (ok) w[out++] = w[t];
+    }
+    return out;
+}
+
+// Once per frame while the camera is on, whether the game is paused or not.
+static void scenery_frame() {
+    if (++S.frame % 5) return;
+    void* mgr = scenery_manager(C.world);
+    if (!mgr || pi(mgr, OFF_MGR_STATE) != 1) return;
+    FindPieceFn find = (FindPieceFn)(g_imageLo + RVA_FINDPIECE);
+    static Wanted w[MAX_WANTED];
+    int n = scenery_wanted(mgr, w), ready = 0, loading = 0;
+    for (int i = 0; i < n; i++) {
+        void* p = find(mgr, w[i].def, false);
+        if (!p || !wanted_in_full(p)) continue;
+        if (piece_ready(p)) ready++;
+        else if (pi(p, OFF_PIECE_STATE) != ST_FAILED) loading++;
+    }
+    bool low = ready + loading < n && g_memory() < KEEP_FREE;
+    if (ready != S.ready && !loading) logf("scenery: %d of %d areas loaded", ready, n);
+    if (low && !S.lowMemory) logf("scenery: stopped at %d of %d areas, little memory left", ready, n);
+    S.ready = ready; S.total = n; S.lowMemory = low;
+    for (int i = 0; i < n && loading < LOAD_AT_ONCE && !low; i++) {
+        void* p = find(mgr, w[i].def, true);
+        if (!p || wanted_in_full(p)) continue;
+        // As the game's area loader fills it in, but kept when the game switches areas (keepOnAreaChange) and dropped
+        // with the planet / district it belongs to (dropWithParent).
+        PieceRef ref = {w[i].parent, S.name, ST_VISIBLE, -1, 1, 1, 0, 1, 0};
+        ((AddRefFn)(g_imageLo + RVA_ADDREF))(p, &ref, nullptr, 0);
+        loading += wanted_in_full(p);
+    }
+}
+
 static float cache_time(void* pcm) { return *(float*)((u8*)pcm + OFF_PCM_CAMERACACHE); }  // FCameraCacheEntry.TimeStamp
+
+// ---- detail further away ----
+// The engine keeps the draw distance settings in one block (GetCachedScalabilityCVars). Buildings here are groups of
+// models (RsInstanceMergedActor) swapped for one simple merged model from 20 m on; the engine's merged-model code
+// multiplies that distance by the block's field of view scales if the "affects HLOD" value is set.
+// Written straight into the block: console commands would keep the game's own graphics options from changing it later.
+struct DrawDistance { float view, viewSq; int scalesMerged; float meshLod, unused, minAngle, minScale, maxAngle, maxScale; };
+const u32 RVA_SCALABILITY = 0x1DEBF40;   // lea rax,[block]; ret
+const int OFF_SCALABILITY_DRAWDISTANCE = 0x18;
+const u32 RVA_MESHLOD_LOAD = 0x133EEEE;  // mov rax,[data of r.StaticMeshLODDistanceScale]: {game thread, render thread}
+static struct { bool on; DrawDistance game, ours; float gameMeshLod; } D;
+
+static u8* rip_target(u32 rva) { u8* p = g_imageLo + rva; return p + 7 + *(int*)(p + 3); }
+
+static void detail_on() {
+    if (!(RS.detail > 0)) return;
+    DrawDistance* now = (DrawDistance*)(rip_target(RVA_SCALABILITY) + OFF_SCALABILITY_DRAWDISTANCE);
+    if (D.on && !memcmp(now, &D.ours, sizeof *now)) return;
+    D.game = D.ours = *now;   // first time, or the engine has filled it in again after a settings change
+    D.ours.view *= RS.detail;
+    D.ours.viewSq = D.ours.view * D.ours.view;
+    D.ours.scalesMerged = 1;
+    D.ours.minScale *= RS.detail;
+    D.ours.maxScale *= RS.detail;
+    *now = D.ours;
+    float* lod = *(float**)rip_target(RVA_MESHLOD_LOAD);
+    if (!D.on) D.gameMeshLod = lod[0];
+    lod[0] = lod[1] = D.gameMeshLod / RS.detail;   // lower = detailed models further away
+    if (!D.on) logf("detail: %g times further away (draw distance %g -> %g)", RS.detail, D.game.view, D.ours.view);
+    D.on = true;
+}
+
+static void detail_off() {
+    if (!D.on) return;
+    DrawDistance* now = (DrawDistance*)(rip_target(RVA_SCALABILITY) + OFF_SCALABILITY_DRAWDISTANCE);
+    if (!memcmp(now, &D.ours, sizeof *now)) *now = D.game;
+    float* lod = *(float**)rip_target(RVA_MESHLOD_LOAD);
+    lod[0] = lod[1] = D.gameMeshLod;
+    D.on = false;
+}
 
 // ---- switching on / off ----
 static void freecam_off(const char* why) {
@@ -1134,8 +1276,11 @@ static void freecam_off(const char* why) {
     stop_looking();
     __try {
         widgets_show();
+        detail_off();
         void* vp = nullptr;
         void* pc = local_controller(&vp, true);
+        if (vp && rd(vp, OFF_VIEWPORT_WORLD) == C.world) scenery_release();   // before unpausing
+        S.ready = S.total = 0;
         if (pc && pc == C.pc && rd(vp, OFF_VIEWPORT_WORLD) == C.world && rd(pc, OFF_PC_CAMERAMANAGER) == C.pcm) {
             give_game_view(C.pcm);
             *(float*)((u8*)C.pcm + OFF_PCM_LOCKEDFOV) = C.gameLockedFov;
@@ -1371,6 +1516,10 @@ static void freecam_frame() {
         if (C.fov < 1) C.fov = 1;          // the camera's own clamp
         if (C.fov > 179) C.fov = 179;
         write_view(pcm);
+        g_stage = "drawing detail further away (frame)";
+        detail_on();
+        g_stage = "loading scenery (frame)";
+        scenery_frame();
         g_stage = "reading the level's post-process volumes (frame)";
         scene_update();
         g_stage = "drawing the panel (frame)";
@@ -1470,24 +1619,27 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
     return false;
 }
 
+static void screenshot() {
+    if (!g_ok) return;
+    wchar_t w[256];
+    MultiByteToWideChar(CP_UTF8, 0, RS.prt, -1, w, 256);
+    if (w[0]) run_cmd(w);
+}
+
 static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if ((msg == WM_KEYDOWN || msg == WM_KEYUP) && is_action_key(wp)) {
         if (msg == WM_KEYDOWN && !(lp & (1 << 30))) {
             if ((int)wp == fc::K.open) {
                 open_pressed("F5");
-            } else if ((int)wp == fc::K.pause) {
-                if (g_ok) toggle_pause();
-            } else {
-                char k[32];
-                fc::keyName((int)wp, k, sizeof k);
-                run_bound(k);
+            } else if (g_ok) {
+                toggle_pause();
             }
         }
-        return 0;  // the game does not see the camera's keys (Open, Pause, command keys)
+        return 0;  // the game does not see the camera's keys (Open, Pause)
     }
     // Print Screen: Windows normally sends only the key-up to apps, so act on that.
     if (wp == VK_SNAPSHOT && (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP)) {
-        if (msg == WM_KEYUP || msg == WM_SYSKEYUP) run_bound("PrintScreen");
+        if (msg == WM_KEYUP || msg == WM_SYSKEYUP) screenshot();
         return 0;
     }
     LRESULT res;
@@ -1534,7 +1686,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 5 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 8 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
