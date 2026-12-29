@@ -115,8 +115,7 @@ jobs:
           if ($dll.Count -ne 1) { throw "expected one DLL in dist\$env:FOLDER, found $($dll.Count)" }
           $info = $dll[0].VersionInfo
           if ($info.ProductVersion -ne $env:FC_VERSION) { throw "the DLL says version '$($info.ProductVersion)'" }
-          Copy-Item LICENSE LICENSE.txt
-          Compress-Archive $dll[0].FullName, LICENSE.txt "$env:ZIP.zip"
+          Compress-Archive $dll[0].FullName "$env:ZIP.zip"
           # The game's full name, as its build.bat gives it to version.bat.
           "TITLE=$($info.FileDescription -replace '^Viewpoint Freecam - ') - $env:FC_VERSION" >> $env:GITHUB_ENV
           "DLL=$($dll[0].Name)" >> $env:GITHUB_ENV
@@ -132,6 +131,10 @@ jobs:
         if: ${{ !inputs.test_run }}
         run: |
           $page = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/blob/$env:TAG/games/$env:FOLDER/README.md"
-          $notes = "Copy ``$env:DLL`` next to the game's exe. [Where that is, and how this camera works]($page)."
+          $notes = @(
+            '### Installation'
+            "- Copy ``$env:DLL`` next to the game's exe."
+            "- See [readme]($page) for details."
+          ) -join "`n"
           gh release create $env:TAG "$env:ZIP.zip" --target $env:GITHUB_SHA --title $env:TITLE --notes $notes
           if ($LASTEXITCODE) { throw 'the release failed' }
