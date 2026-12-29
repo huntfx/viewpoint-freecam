@@ -17,6 +17,8 @@ While the camera is on, the game's HUD is off (the same four display switches as
 
 The camera works only during play (not in menus), including while a tip or message box waits for its key; going back to the main menu switches it off. In the pause menu (also opened by the game when its window is minimised) the camera stays on and where it is, and the keys, mouse and controller work the menu; the HUD comes back there and goes again when play resumes. A world paused by the camera stays paused after the pause menu.
 
+While a tip or message box is waiting for its key, the game itself is stopped: the Game row says paused and can't be changed, and the Pause key does nothing. Close the camera and answer the message to go on.
+
 ## Panel rows
 | Heading | Rows |
 |---|---|

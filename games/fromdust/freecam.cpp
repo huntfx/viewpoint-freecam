@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 37
+#define BUILD 39
 
 #include <d3d9.h>
 
@@ -372,21 +372,51 @@ static void patchVt(void** vt, int slot, void* hook, void** orig) {
     vt[slot] = hook;
     VirtualProtect(&vt[slot], sizeof(void*), old, &old);
 }
+static IDirect3DDevice9* volatile g_dev;   // the device whose vtable is patched (once each: another overlay may chain to us)
+static void patchDevice(IDirect3DDevice9* dev, const char* how) {
+    void** vt = *(void***)dev;
+    g_dev = dev;
+    patchVt(vt, 107, (void*)&hkSetPS, (void**)&g_setPS);
+    patchVt(vt, 109, (void*)&hkSetPSConst, (void**)&g_setPSConst);
+    patchVt(vt, 81, (void*)&hkDrawP, (void**)&g_drawP);
+    patchVt(vt, 82, (void*)&hkDrawIP, (void**)&g_drawIP);
+    patchVt(vt, 83, (void*)&hkDrawPUP, (void**)&g_drawPUP);
+    patchVt(vt, 84, (void*)&hkDrawIPUP, (void**)&g_drawIPUP);
+    patchVt(vt, 17, (void*)&hkPresent, (void**)&g_present);
+    logf("Direct3D 9 device %p: vtable %p patched (pixel shader, constants, draws, Present; %s)", dev, vt, how);
+}
 static HRESULT WINAPI hkCreateDevice(IDirect3D9* self, UINT ad, D3DDEVTYPE type, HWND w, DWORD flags,
                                      D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** out) {
     HRESULT hr = g_d3dCreateDevice(self, ad, type, w, flags, pp, out);
     if (SUCCEEDED(hr) && out && *out) {
-        void** vt = *(void***)*out;
-        patchVt(vt, 107, (void*)&hkSetPS, (void**)&g_setPS);
-        patchVt(vt, 109, (void*)&hkSetPSConst, (void**)&g_setPSConst);
-        patchVt(vt, 81, (void*)&hkDrawP, (void**)&g_drawP);
-        patchVt(vt, 82, (void*)&hkDrawIP, (void**)&g_drawIP);
-        patchVt(vt, 83, (void*)&hkDrawPUP, (void**)&g_drawPUP);
-        patchVt(vt, 84, (void*)&hkDrawIPUP, (void**)&g_drawIPUP);
-        patchVt(vt, 17, (void*)&hkPresent, (void**)&g_present);
-        logf("Direct3D 9 device %p: vtable %p patched (pixel shader, constants, draws, Present)", *out, vt);
+        patchDevice(*out, "at CreateDevice");
     } else logf("Direct3D 9 CreateDevice -> 0x%08lX", hr);
     return hr;
+}
+// The CreateDevice hook can be lost (seen once: something else had put the shared vtable's slot back before the game made
+// its device), so the game's own pointers are checked too: renderer [0x92B4C0], +0x2714 IDirect3D9, +0x2710 device (its
+// CreateDevice call is at 0x53E8FE). Called from the game's input read and the camera update.
+static void checkDevice() {
+    static int known = -1;
+    static const BYTE kCall[] = {0x8B,0x83,0x14,0x27,0x00,0x00,0x8B,0x10,0x8B,0x52,0x40,0x8D,0xB3,0x10,0x27,0x00,0x00};
+    static const BYTE kStore[] = {0xA3,0xC0,0xB4,0x92,0x00};
+    __try {
+        if (known < 0) {
+            BYTE *c = (BYTE*)0x53E8FE, *st = (BYTE*)0x53ADC6;
+            known = inExe(c) && inExe(st) && !memcmp(c, kCall, sizeof kCall) && !memcmp(st, kStore, sizeof kStore);
+            if (!known) logf("the game's Direct3D 9 pointers not found (different exe?): device only caught through CreateDevice");
+        }
+        BYTE* ren = known ? *(BYTE**)0x92B4C0 : nullptr;
+        IDirect3DDevice9* dev = ren ? *(IDirect3DDevice9**)(ren + 0x2710) : nullptr;
+        if (!dev || dev == g_dev) return;
+        void** d3d = *(void***)(ren + 0x2714);
+        void* slot = d3d ? (*(void***)d3d)[16] : nullptr;
+        HMODULE m = nullptr;
+        char name[MAX_PATH] = "?";
+        if (slot && GetModuleHandleExA(6 /* from address, no reference */, (LPCSTR)slot, &m)) GetModuleFileNameA(m, name, MAX_PATH);
+        logf("the CreateDevice hook missed the game's device (IDirect3D9 vtable %p, slot 16 now in %s)", d3d ? *(void**)d3d : nullptr, name);
+        patchDevice(dev, "from the game's pointer");
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 static DWORD WINAPI d3dHookThread(void*) {
     HMODULE m = LoadLibraryA("d3d9.dll");
@@ -450,6 +480,9 @@ static int gameMode() {
     int st = levelState();
     return st == 7 || st == 8 ? MODE_INGAME : m;
 }
+// The game has stopped itself: a tip (game mode 5) or a message box (level state 8) is waiting for its key. Ending our
+// pause can't make it run then, so the Game row says paused and can't be switched.
+static bool gameHeld() { return rawGameMode() != MODE_INGAME || levelState() != 7; }
 
 // HUD: the profile's own display flags (DUSTCONF.XML), which live in the developer-option block [DustManager+0x2BC]
 // (one int per option) and are read every frame. Hidden = all four 0; the player's values are put back whenever
@@ -605,6 +638,12 @@ static int trackMode() {
     if (st != lastState) {   // 7 = in play; message boxes and the like are other values (logged to learn them)
         logf("level state %d -> %d (game mode %d, camera %s)", lastState, st, rawGameMode(), g_flying ? "on" : "off");
         lastState = st;
+    }
+    static int lastHeld = -1;
+    int held = mode == MODE_INGAME && gameHeld();
+    if (held != lastHeld) {
+        if (held || lastHeld == 1) logf("game %s (game mode %d, level state %d)", held ? "stopped by its own tip / message box: Game row off" : "no longer stopped by a tip / message box", rawGameMode(), st);
+        lastHeld = held;
     }
     if (mode == lastMode) return mode;
     if (g_flying) logf("game mode %d -> %d", lastMode, mode);
@@ -775,14 +814,16 @@ static void viewInfo(fc::ViewInfo& v) {
     v.heading = -g_yaw * 57.29578f;   // g_yaw grows to the left
     v.pitch = g_pitch * 57.29578f;
 }
-static bool isPaused() { return g_paused; }
-static void togglePause() { setPause(!g_paused, "panel"); }
+static bool isPaused() { return g_paused || gameHeld(); }
+static void togglePause() { if (!gameHeld()) setPause(!g_paused, "panel"); }
+static bool rowOff(int i) { return i == R_PAUSE && gameHeld(); }
 static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.game = L"From Dust";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
     d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.edited = rowEdited;
     d.view = viewInfo; d.paused = isPaused; d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
+    d.off = rowOff;
     if (g_pauseApply) d.togglePause = togglePause;
 }
 
@@ -815,7 +856,7 @@ static void cameraFrame(BYTE* m) {
     fc::Controls in = fc::controls(g_flying && inPlay, keys, fc::P.visible);   // in the pause menu the controller is the game's
     if (in.open) { if (g_flying) leaveFly("Open key"); else enterFly(m); }
     if (in.exit && g_flying) leaveFly("Exit key");
-    if (in.pause && g_flying) setPause(!g_paused, "Pause key");
+    if (in.pause && g_flying && !gameHeld()) setPause(!g_paused, "Pause key");
     if (g_flying && keys) {
         flyFrame(dt, rc, in);
         fc::panelPoll(in);
@@ -833,6 +874,7 @@ static void __fastcall hookHandOver(BYTE* m, void* edx, float dt) {
     g_gameThread = GetCurrentThreadId();
     g_mgrVt = *(void**)m;
     g_lastHandOver = GetTickCount();
+    checkDevice();
     __try {
         wrapViewCalls();
         cameraFrame(m);
@@ -850,6 +892,7 @@ static void __fastcall hookHandOver(BYTE* m, void* edx, float dt) {
 // froze the level, or a cutscene's camera is in charge), the game's per-frame keyboard / mouse read runs the camera
 // instead (same thread only), and reads F5 there, so the camera can be switched on then too.
 static void inputFrame() {
+    checkDevice();
     if (!g_mgr || GetCurrentThreadId() != g_gameThread) return;
     DWORD now = GetTickCount();
     if (now - g_lastHandOver < 100) return;
