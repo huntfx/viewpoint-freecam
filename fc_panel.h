@@ -24,7 +24,8 @@
 //                             mouse's, or the right stick's while a controller is used
 //   status() / statusMax      optional: the game's own lines in the Status block, below the common ones (loading, memory...)
 //   refresh()                 optional: called twice a second while shown, to gather status data
-// Keys and controller: panelPoll() once a frame with fc::controls()'s result.
+// Keys and controller: panelPoll() once a frame with fc::controls()'s result. A game whose window procedure gets the keys
+// (KeysFromMessages) also calls panelKeyDown() from there.
 #pragma once
 #include "fc_controls.h"
 #include "fc_settings.h"
@@ -45,7 +46,7 @@ constexpr COLORREF text = RGB(235, 235, 240), dim = RGB(130, 130, 140), status =
                    select = RGB(60, 70, 100);
 }
 
-// ---- the parts every panel shows the same way (also used by panels that paint themselves: Redout, Gravel) ----
+// ---- the parts every panel shows the same way (also used by a panel that paints itself: Fallen Order) ----
 constexpr int STATUS_COMMON = 2, HELP_LINES = 3;
 constexpr const wchar_t* PAUSE_ROW = L"Game";            // last row under Camera (or the first heading)
 inline const wchar_t* pauseText(bool paused) { return paused ? L"paused" : L"running"; }
@@ -288,6 +289,9 @@ inline void panelUpdate(HWND game, bool want) {
         int fh = cr.bottom / 48;
         if (fh < 13) fh = 13;
         if (fh > 32) fh = 32;
+        int oldFh = P.fontH;                             // a long panel is made to fit the window
+        for (P.fontH = fh; fh > 8 && panelHeight() + 2 * fh > cr.bottom; P.fontH = fh) fh--;
+        P.fontH = oldFh;
         if (!P.font || fh != P.fontH) {
             if (P.font) DeleteObject(P.font);
             if (P.bold) DeleteObject(P.bold);
@@ -363,12 +367,23 @@ inline void panelFrame() {
     }
 }
 
+// R / the controller's Reset: the selected row, or roll and zoom while the panel is hidden.
+inline void panelReset() {
+    if (P.visible) panelPress('R', 1);
+    else if (P.def.resetView) { P.def.resetView(); logf("roll and zoom reset"); }
+}
+
+// A key press from the game's window procedure while the camera is on (the Panel key is the caller's: panelToggle).
+inline void panelKeyDown(int vk, bool repeat) {
+    if (vk == 'R') { if (!repeat) panelReset(); }
+    else panelPress(vk, panelSteps(), repeat);
+}
+
 // Once a frame while the camera is on and the game has focus: show / hide, then the panel's keys and buttons.
 inline void panelPoll(const Controls& in) {
     if (in.panel) panelToggle();
     if (in.panelKey) panelPress(in.panelKey, in.steps, in.panelRepeat);
-    if (in.reset && P.visible) panelPress('R', 1);
-    else if (in.reset && P.def.resetView) { P.def.resetView(); logf("roll and zoom reset"); }
+    if (in.reset) panelReset();
     panelFrame();
 }
 
