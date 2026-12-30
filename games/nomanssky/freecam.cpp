@@ -20,13 +20,30 @@
 //  - World origin: the fly camera keeps a copy of manager+0x40 and shifts its position by (old - new) when it
 //    changes (floating origin). fly_update does the same with our position.
 //  - Mouse: the game's keyboard / mouse device (input manager + 0x5B0) keeps analog axes as floats at +0x1E8;
-//    the fly camera's look reads axes 0x0A / 0x0B.
+//    the fly camera's look reads axes 0x0A / 0x0B. They stop after Alt+Tab until the game has seen a click, so our look
+//    uses raw input, which we register ourselves (the game doesn't), and only falls back to them without it.
 //  - The game draws with Vulkan, so the Tab panel goes into its frames through fc_overlay_vk.h's layer (set up in
 //    DllMain, before the game makes its Vulkan instance).
 //  - FreeRotation (shared setting; this game's default 1, as before): 0 = level turning about the planet's up at the
 //    camera (normalize(camera - planet centre)) while the camera is inside a planet's atmosphere: the nearest planet in
 //    the game's planet table (PLANETS_PATTERN) with distance from its centre < radius * (1 + AtmosphereRatio). Elsewhere
 //    (space) turning stays free.
+//  - Pause: the game is paused while (not in multiplayer) and (menu pause, or another pause byte, or no window focus):
+//    four bytes the game checks all over (TIMESTEP_PATTERN). The camera sets the menu's byte, if the game's own "may
+//    pause" check allows it. While paused the game itself keeps calling the camera manager's update (0x14033F19D).
+//    It skips its whole simulation step though, and that step also loads the terrain. So while we hold the pause we set
+//    the game's leftover "one more step while paused" flag every frame (STEP_PATTERN), with the simulation clock slowed to
+//    almost nothing (not 0: the step divides by its time step). The pause bar is switched off (BAR_PATTERN).
+//    New terrain blocks, plants, buildings and asteroids fade in, and the old ones stay until that is done. Those fades
+//    run on the simulation clock too, so they would never end: move_clocks() puts them on the game's general clock, which
+//    keeps running while paused. Both clocks run at the same speed in normal play.
+//    Large asteroids are also sized by their distance to the player (1% when far away), so near a camera that has left the
+//    player they couldn't be seen: asteroids_by_camera() makes that the distance to the camera.
+//    The sky (stars, sun) turns with the time of day, which comes from the real clock and never pauses. Photo mode has the
+//    sky object keep its angle (SKY_PATTERN); the camera does the same while it holds the pause. So that the sky doesn't
+//    jump ahead by the length of the pause afterwards, it then reads a clock of ours that is behind by that much (SKY_READS).
+//  - Mouse buttons: the game takes them from window messages only (it uses the GLFW library, which reads just the
+//    movement from raw input), so wnd_proc holds them back while the camera is on.
 // Settings: %APPDATA%\viewpoint-freecam\settings.ini + NoMansSky.ini; log: %LOCALAPPDATA%\viewpoint-freecam\logs\NoMansSky.log
 // (common/viewpoint-freecam/fc_settings.h, fc_log.h).
 #include <windows.h>
@@ -35,6 +52,7 @@
 #include <math.h>
 #include "proxies/xinput9_1_0/stub_names.h"
 #include "freecam_common.h"   // common/viewpoint-freecam: log, settings files, key helpers
+#include "fc_rawmouse.h"      // raw mouse input of our own
 #include "fc_overlay_vk.h"    // the settings panel drawn into the game's Vulkan frames (a layer of this process)
 using fc::logf;
 
@@ -46,7 +64,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 43;
+static const int BUILD = 50;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -57,6 +75,59 @@ static const char STATE_PATTERN[] = "83 3D ?? ?? ?? ?? 05 66 44 0F 6F 2D";
 // [rax+HUDHidden] ; ret. HUDHidden = the user setting cGcUserSettingsData.HUDHidden (options menu HUD choice "hidden";
 // settings at app+0x307C68, field +0x6D68). The settings save clears it before writing, so it never reaches the save.
 static const char HUD_PATTERN[] = "80 78 4C 00 75 0F 48 8B 05 ?? ?? ?? ?? 0F B6 80 ?? ?? ?? ?? C3";
+// The function that hands the frame's time step on, 0 while paused (0x1402DE020): cmp byte ptr [multiplayer],0 ; ... ;
+// cmp byte ptr [menuPause],0 ; jne ; cmp byte ptr [otherPause],0 ; jne ; cmp byte ptr [focus],0 ; jne
+static const char TIMESTEP_PATTERN[] = "48 83 EC 38 80 3D ?? ?? ?? ?? 00 0F 29 74 24 20 0F 28 F1 75 ?? 80 3D ?? ?? ?? ?? 00 75 ?? "
+                                       "80 3D ?? ?? ?? ?? 00 75 ?? 80 3D ?? ?? ?? ?? 00 75";
+// "May the game be paused" (0x1402DDE60, no arguments): the menu asks it before it sets its pause byte.
+static const char MAYPAUSE_PATTERN[] = "40 53 48 83 EC 20 80 3D ?? ?? ?? ?? 00 74 1C 48 8B 05 ?? ?? ?? ?? 48 8B 88 ?? ?? ?? ?? "
+                                       "48 8B 01 FF 50 30 84 C0 74 04 B3 01";
+// Start of the simulation step, paused case (0x14033DBFF): cmp byte ptr [stepOnce],bpl ; jne ; mov byte ptr [stepOnce],bpl ;
+// lea rcx,[simulation clock] ; mov byte ptr [clock+0x31],1 ; call
+static const char STEP_PATTERN[] = "40 38 2D ?? ?? ?? ?? 75 ?? 40 88 2D ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ?? C6 05 ?? ?? ?? ?? 01 E8";
+static const int CLOCK_SCALE = 0x24, CLOCK_PAUSED = 0x31;   // clock: +0x18 frame time, +0x1C time, +0x24 speed
+// The moving bar at the bottom of the screen while paused (0x140342A22): ... ; cmp byte ptr [RenderHud],0 ; je ;
+// cmp byte ptr [multiplayer],0. This is the only code that reads the RenderHud debug option.
+static const char BAR_PATTERN[] = "80 78 4C 00 0F 85 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 F3 44 0F 10 15";
+// The clocks' start-up code (0x1402CB398): xor edx,edx ; lea rcx,[general clock] ; call ; mov dl,1 ; lea rcx,[third clock] ;
+// call ; lea rcx,[simulation clock] ; mov byte ptr [..],dil (the last part tells it from similar code elsewhere)
+static const char CLOCKS_PATTERN[] = "33 D2 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? B2 01 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ?? 40 88 3D";
+static const int CLOCK_TIME = 0x1C, CLOCK_PREV = 0x20;   // the time now and the frame before
+// Code to move from the simulation clock to the general clock. at = where the address of a clock's field stands in the instruction (4 bytes,
+// relative to the end of the instruction, which is right after them), field = which field.
+static const struct { const char* name; const char* pattern; int count; int at[2]; int field[2]; } MOVES[] = {
+    // terrain block fade (0x1402C9820), its two directions: movss xmm,[clock speed] ; mulss xmm,[clock frame time] ; ...
+    {"terrain fade 1", "F3 0F 10 05 ?? ?? ?? ?? F3 0F 59 05 ?? ?? ?? ?? F3 0F 58 41 08 0F 2F 41 0C F3 0F 11 41 08",
+     1, {4}, {CLOCK_SCALE}},
+    {"terrain fade 2", "F3 0F 10 0D ?? ?? ?? ?? F3 0F 59 0D ?? ?? ?? ?? 80 79 1C 00 F3 0F 58 49 08 F3 0F 10 51 0C",
+     1, {4}, {CLOCK_SCALE}},
+    // fade between two levels of detail of a model (0x14189F190): start time and time now
+    {"model fade", "F3 0F 10 05 ?? ?? ?? ?? 0F 28 CA F3 0F 58 CA F3 0F 11 81 00 03 00 00 F3 0F 11 89 FC 02 00 00 F3 0F 10 15 ?? ?? ?? ?? "
+                   "F3 0F 5C 91 00 03 00 00", 2, {4, 35}, {CLOCK_TIME, CLOCK_TIME}},
+    // asteroid fade: start time (0x141643F8D) and time now (0x14163558D)
+    {"asteroid fade start", "F3 0F 10 05 ?? ?? ?? ?? 49 8B C0 66 0F 6F 0D ?? ?? ?? ?? 4C 8D 44 24 20 4C 63 F2 48 8B", 1, {4}, {CLOCK_TIME}},
+    {"asteroid fade", "F3 0F 10 0D ?? ?? ?? ?? 41 0F 28 C2 F3 0F 5C 0E 41 0F 28 D9 F3 41 0F 59 CE F3 0F 5F C1", 1, {4}, {CLOCK_TIME}},
+    // Things drawn in large numbers (asteroids, probably plants and rocks too) are faded in, and between levels of detail, on the
+    // graphics card (shaders/computecull). It gets the time now and the time of the frame before from here (0x1419852F6) and
+    // uses only the difference, so on the slowed clock new ones stayed invisible.
+    {"fades on the graphics card", "F3 0F 10 0D ?? ?? ?? ?? F3 0F 10 05 ?? ?? ?? ?? 66 41 3B C3 74 0C 49 8B", 2, {4, 12}, {CLOCK_TIME, CLOCK_PREV}},
+};
+// Photo mode freezing the sky (0x1409922A6): mov rcx,[app] ; mov dword ptr [rcx+sky mode],2 (keep the angle; 0 = time of
+// day) ; mov rax,[universe time, seconds] ; mov [rcx+sky time],rax (0 = use the universe time) ; lea rcx,[rsp+40h]
+static const char SKY_PATTERN[] = "48 8B 0D ?? ?? ?? ?? C7 81 ?? ?? ?? ?? 02 00 00 00 48 8B 05 ?? ?? ?? ?? 48 89 81 ?? ?? ?? ?? 48 8D 4C 24 40";
+// Where the sky object reads the universe time (u64 seconds, then a float with the part of a second). at = the addresses in
+// those instructions, field = which part they read.
+static const struct { const char* name; const char* pattern; int count; int at[4]; int field[4]; } SKY_READS[] = {
+    // time of day (0x1413436E6): movsxd r9,[day length] ; ... ; (time + the save's offset) mod day length
+    {"sky angle", "4C 63 0D ?? ?? ?? ?? 45 85 C9 0F 8E ?? ?? ?? ?? F3 0F 10 05 ?? ?? ?? ?? 33 D2 F3 0F 10 0D ?? ?? ?? ?? 48 8B 83",
+     3, {0x14, 0x1E, 0x65}, {0, 4, 8}},
+    // while the menu's pause is on it notes the time, and afterwards moves its passing objects on by the time since (0x141346CC9)
+    {"sky catch-up", "0F 10 05 ?? ?? ?? ?? 0F 11 81 ?? ?? ?? ?? E9 ?? ?? ?? ?? 48 8B 81",
+     4, {3, 0x67, 0x6F, 0x78}, {0, 0, 4, 8}},
+};
+// Asteroid update (0x141634EAA): call [camera state] ; mov rcx,[app] ; movups xmm7,[rcx+player position] ; add rcx,camera
+// manager ; movaps [rsp+0D0h],xmm7 ; mov rax,[rcx] ; call [camera state again] ; ... movups xmm0,[rax+30h] ; movups xmm1,[rax+40h]
+static const char ASTEROID_PATTERN[] = "FF 50 48 48 8B 0D ?? ?? ?? ?? 0F 10 B9 ?? ?? ?? ?? 48 81 C1 ?? ?? ?? ?? 0F 29 BC 24 D0 00 00 00 48 8B 01 FF 50 48";
 // expected start of manager vtable +0xE8 (apply debug camera mode); the disp32 after it is the mode offset
 // The game's planet table: an object passed as `this` to a position query (lea rcx,[table] in two copies of the same
 // code, both the same address: exe+0x724A030 in the 2026-12-21 exe). From +0x10, 0x30-byte slots per planet of the
@@ -90,6 +161,16 @@ static volatile int* g_appState;
 static void** g_inputGlobal;
 static void** g_appGlobal;   // application object pointer (HUD_PATTERN)
 static int g_offHudHidden;   // app+0x30E9D0 in this build
+static volatile u8 *g_multiplayer, *g_menuPause, *g_otherPause, *g_hasFocus;   // TIMESTEP_PATTERN; all null = no pause
+static bool (*g_mayPause)();
+static volatile u8* g_stepOnce;        // STEP_PATTERN; null = nothing loads while paused
+static volatile float* g_clockScale;
+static volatile u64* g_universeTime;   // SKY_PATTERN; null = the sky keeps turning while paused
+static int g_offSkyMode, g_offSkyTime; // from the application object
+struct SkyClock { u64 sec; float part, unused; };   // laid out as the game's universe time
+static volatile SkyClock* g_skyClock;  // ours, near the exe; null = the sky jumps to the real time after a pause
+static u8* g_skyReads[2];              // SKY_READS found in the exe
+static volatile u8* g_pauseBar;        // BAR_PATTERN; null = the bar stays
 static int g_offMode;  // 0x3FB0 in this build
 static void** g_newVtable;
 static void** g_flyVtable;
@@ -150,6 +231,70 @@ static u8* find_planets(u8* t, size_t n) {
     return table;
 }
 
+// MOVES: only the addresses in those instructions change. Once, at startup.
+static void move_clocks(u8* t, size_t n, u8* simClock) {
+    u8* c = find_pattern(t, n, CLOCKS_PATTERN);
+    if (!c || c == (u8*)1 || rip_target(c + 0x1C, 3, 7) != simClock) {
+        logf("general clock not found (%p): terrain won't finish loading while paused", c);
+        return;
+    }
+    u8* general = rip_target(c + 2, 3, 7);
+    logf("general clock exe+0x%llx", (u64)(general - g_base));
+    for (auto& f : MOVES) {
+        u8* hit = find_pattern(t, n, f.pattern);
+        bool ok = hit && hit != (u8*)1;
+        for (int i = 0; ok && i < f.count; i++) ok = rip_target(hit, f.at[i], f.at[i] + 4) == simClock + f.field[i];
+        for (int i = 0; ok && i < f.count; i++) {
+            u8* at = hit + f.at[i];
+            int disp = (int)(general + f.field[i] - (at + 4));
+            DWORD old;
+            ok = VirtualProtect(at, 4, PAGE_EXECUTE_READWRITE, &old);
+            if (!ok) break;
+            memcpy(at, &disp, 4);
+            VirtualProtect(at, 4, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), at, 4);
+        }
+        logf("%s: %s", f.name, ok ? "on the general clock" : "NOT changed");
+    }
+}
+
+// The sky's time reads (SKY_READS): find them all, and memory for our clock that their 32-bit addresses can reach.
+static void find_sky_reads(u8* t, size_t n, size_t imageSize) {
+    for (int k = 0; k < 2; k++) {
+        auto& f = SKY_READS[k];
+        u8* hit = find_pattern(t, n, f.pattern);
+        bool ok = hit && hit != (u8*)1;
+        for (int i = 0; ok && i < f.count; i++) ok = rip_target(hit, f.at[i], f.at[i] + 4) == (u8*)g_universeTime + f.field[i];
+        if (!ok) { logf("%s not found (%p): the sky jumps after a pause", f.name, hit); return; }
+        g_skyReads[k] = hit;
+    }
+    u8* p = (u8*)(((u64)g_base + imageSize + 0xFFFF) & ~0xFFFFull);
+    for (; !g_skyClock && p < g_base + 0x7F000000; p += 0x10000)
+        g_skyClock = (volatile SkyClock*)VirtualAlloc(p, sizeof(SkyClock), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    logf("sky clock at %p", (void*)g_skyClock);
+}
+
+// Large asteroids: size by distance to the camera instead of the player. Once, at startup.
+static void asteroids_by_camera(u8* t, size_t n) {
+    u8* hit = find_pattern(t, n, ASTEROID_PATTERN);
+    bool ok = hit && hit != (u8*)1;
+    if (ok) {
+        // The first call already returned the camera state (rax), so the second one makes room.
+        u8 code[35] = {0x0F, 0x10, 0x78, 0x30,                             // movups xmm7,[rax+30h]
+                       0x0F, 0x58, 0x78, 0x40,                             // addps xmm7,[rax+40h] (absolute position)
+                       0x0F, 0x29, 0xBC, 0x24, 0xD0, 0x00, 0x00, 0x00};    // movaps [rsp+0D0h],xmm7
+        memset(code + 16, 0x90, sizeof code - 16);
+        DWORD old;
+        ok = VirtualProtect(hit + 3, sizeof code, PAGE_EXECUTE_READWRITE, &old);
+        if (ok) {
+            memcpy(hit + 3, code, sizeof code);
+            VirtualProtect(hit + 3, sizeof code, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), hit + 3, sizeof code);
+        }
+    }
+    logf("large asteroids: %s", ok ? "sized by distance to the camera" : "NOT changed, too small to see away from the player");
+}
+
 static bool find_code() {
     g_base = (u8*)GetModuleHandleW(nullptr);
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(g_base + ((IMAGE_DOS_HEADER*)g_base)->e_lfanew);
@@ -172,6 +317,44 @@ static bool find_code() {
         g_planets = find_planets(t, n);
         if (g_planets) logf("planet table exe+0x%llx", (u64)(g_planets - g_base));
         else logf("planet table not found: FreeRotation=0 stays free");
+        asteroids_by_camera(t, n);
+        u8* ts = find_pattern(t, n, TIMESTEP_PATTERN);
+        u8* mp = find_pattern(t, n, MAYPAUSE_PATTERN);
+        if (ts && ts != (u8*)1 && mp && mp != (u8*)1) {
+            g_multiplayer = rip_target(ts + 4, 2, 7);
+            g_menuPause = rip_target(ts + 0x15, 2, 7);
+            g_otherPause = rip_target(ts + 0x1E, 2, 7);
+            g_hasFocus = rip_target(ts + 0x27, 2, 7);
+            g_mayPause = (bool (*)())mp;
+            logf("pause bytes: menu exe+0x%llx, other +0x%llx, focus +0x%llx, multiplayer +0x%llx", (u64)(g_menuPause - g_base),
+                 (u64)(g_otherPause - g_base), (u64)(g_hasFocus - g_base), (u64)(g_multiplayer - g_base));
+            u8* st = find_pattern(t, n, STEP_PATTERN);
+            u8* bar = find_pattern(t, n, BAR_PATTERN);
+            if (st && st != (u8*)1) {
+                u8* clock = rip_target(st + 0x10, 3, 7);
+                if (rip_target(st + 0x17, 2, 7) == clock + CLOCK_PAUSED) {
+                    g_stepOnce = rip_target(st, 3, 7);
+                    g_clockScale = (volatile float*)(clock + CLOCK_SCALE);
+                    move_clocks(t, n, clock);
+                }
+            }
+            if (bar && bar != (u8*)1 && rip_target(bar + 0x17, 2, 7) == g_multiplayer) g_pauseBar = rip_target(bar + 0xA, 2, 7);
+            u8* sky = find_pattern(t, n, SKY_PATTERN);
+            if (sky && sky != (u8*)1 && (void**)rip_target(sky, 3, 7) == g_appGlobal) {
+                g_offSkyMode = *(int*)(sky + 9);
+                g_offSkyTime = *(int*)(sky + 0x1B);
+                g_universeTime = (volatile u64*)rip_target(sky + 0x11, 3, 7);
+                logf("sky: mode at app+0x%x, time at app+0x%x", g_offSkyMode, g_offSkyTime);
+                find_sky_reads(t, n, nt->OptionalHeader.SizeOfImage);
+            } else {
+                logf("sky code not found (%p): the stars keep turning while paused", sky);
+            }
+            logf("loading while paused: step flag exe+0x%llx, clock speed +0x%llx; pause bar +0x%llx (0 = not found)",
+                 g_stepOnce ? (u64)(g_stepOnce - g_base) : 0, g_clockScale ? (u64)((u8*)g_clockScale - g_base) : 0,
+                 g_pauseBar ? (u64)(g_pauseBar - g_base) : 0);
+        } else {
+            logf("pause code not found (%p, %p): the camera can't pause the game", ts, mp);
+        }
         if (!a || a == (u8*)1) return false;
         g_mgrGlobal = (void**)rip_target(a + 7, 3, 7);
         if (b && b != (u8*)1) g_appState = (volatile int*)rip_target(b, 2, 7);
@@ -233,7 +416,110 @@ static struct {
     volatile LONG mx, my; // mouse counts, same
     bool hudOurs;         // we set the game's HUDHidden setting (put back when the camera goes off)
     u8 hudOld;
+    bool pauseOurs;       // we changed the menu's pause byte (put back when the camera goes off)
+    u8 pauseOld, pauseSet;   // its value before, and the one we wrote last
+    bool holding;         // paused by us: clock slowed, bar off
+    float clockOld;
+    u8 barOld;
+    u64 skyTime;          // the time we stopped the sky at; 0 = not stopped by us
 } C;
+
+// ---- pause (game thread, except is_paused / g_canPause, which the panel reads) ----
+static volatile bool g_canPause;   // updated each frame while the camera is on
+static bool is_paused() { return g_menuPause && !*g_multiplayer && (*g_menuPause || *g_otherPause || !*g_hasFocus); }
+static bool may_pause() { return g_menuPause && !*g_multiplayer && g_mayPause(); }
+// While paused by us: let the simulation step run so terrain keeps loading, with its clock (almost) stopped.
+// A ship at 300 m/s then moves 0.3 mm a second, less per frame than its position can hold.
+static const float HOLD_SPEED = 0.000001f;
+// Our sky clock: the universe time less the time spent paused. Every frame on the game thread, camera on or off. The sky only
+// reads it from the first pause on. With other players it goes back to the real time, so the sky is the same for everyone.
+static void sky_clock() {
+    static double behind;
+    static bool used;
+    if (!g_skyClock) return;
+    double now = (double)*g_universeTime + *(volatile float*)(g_universeTime + 1);
+    if (*g_multiplayer) behind = 0;
+    else if (C.holding && used) { behind = now - ((double)g_skyClock->sec + g_skyClock->part); return; }
+    double t = now - behind;
+    g_skyClock->sec = (u64)t;
+    g_skyClock->part = (float)(t - (double)(u64)t);
+    if (!C.holding || used) return;
+    used = true;
+    for (int k = 0; k < 2; k++) {
+        auto& f = SKY_READS[k];
+        bool ok = true;
+        for (int i = 0; ok && i < f.count; i++) {
+            u8* at = g_skyReads[k] + f.at[i];
+            int disp = (int)((u8*)g_skyClock + f.field[i] - (at + 4));
+            DWORD old;
+            ok = VirtualProtect(at, 4, PAGE_EXECUTE_READWRITE, &old);
+            if (!ok) break;
+            memcpy(at, &disp, 4);
+            VirtualProtect(at, 4, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), at, 4);
+        }
+        logf("%s: %s", f.name, ok ? "on our clock" : "NOT changed");
+    }
+}
+static void sky_hold(bool want) {
+    u8* app = g_universeTime ? (u8*)*g_appGlobal : nullptr;
+    if (!app) return;
+    volatile int* mode = (volatile int*)(app + g_offSkyMode);
+    volatile u64* time = (volatile u64*)(app + g_offSkyTime);
+    if (want && *mode == 0) {
+        *time = C.skyTime = *g_universeTime;
+        *mode = 2;
+    } else if (!want && C.skyTime) {
+        if (*mode == 2 && *time == C.skyTime) { *mode = 0; *time = 0; }   // else photo mode has it now
+        C.skyTime = 0;
+    }
+    logf("sky mode %d", *mode);
+}
+static void pause_hold() {
+    bool want = C.pauseOurs && *g_menuPause && is_paused();
+    if (want != C.holding) {
+        C.holding = want;
+        if (g_clockScale) {
+            if (want) C.clockOld = *g_clockScale;
+            *g_clockScale = want ? C.clockOld * HOLD_SPEED : C.clockOld;
+            logf("simulation clock speed %g", *g_clockScale);
+        }
+        if (g_pauseBar) {
+            if (want) C.barOld = *g_pauseBar;
+            *g_pauseBar = want ? 0 : C.barOld;
+        }
+        sky_hold(want);
+        if (!want && g_skyClock) logf("sky goes on from %.1f s behind the real time", (double)*g_universeTime - (double)g_skyClock->sec);
+    }
+    if (g_stepOnce) *g_stepOnce = want;   // the game clears it after each step
+}
+static void set_pause(bool want) {
+    if (!g_menuPause) return;
+    if (want && !may_pause()) { logf("pause: not allowed by the game (multiplayer %d)", *g_multiplayer); return; }
+    if (!C.pauseOurs) { C.pauseOld = *g_menuPause; C.pauseOurs = true; }
+    *g_menuPause = C.pauseSet = want;
+    pause_hold();
+    logf("pause %s, game is %s", want ? "on" : "off", is_paused() ? "paused" : "running");
+}
+static void toggle_pause() { if (g_menuPause) set_pause(!*g_menuPause); }
+static void pause_restore() {
+    if (!C.pauseOurs) return;
+    C.pauseOurs = false;
+    pause_hold();
+    if (*g_menuPause != C.pauseSet) { logf("pause: changed by the game since, left as it is"); return; }
+    *g_menuPause = C.pauseOld;
+    logf("pause byte put back to %d, game is %s", C.pauseOld, is_paused() ? "paused" : "running");
+}
+static void pause_watch() {   // once per frame while the camera is on
+    g_canPause = may_pause();
+    pause_hold();
+    static bool last;
+    bool now = is_paused();
+    if (now != last) {
+        last = now;
+        logf("game %s (menu %d, other %d, focus %d)", now ? "paused" : "running", *g_menuPause, *g_otherPause, *g_hasFocus);
+    }
+}
 
 static float axis(int i) {
     u8* im = g_inputGlobal ? (u8*)*g_inputGlobal : nullptr;
@@ -256,13 +542,22 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         InterlockedAdd(&C.wheel, GET_WHEEL_DELTA_WPARAM(wp));
         return 0;
     }
-    if (msg == WM_INPUT && C.on) {   // the game asked for these; they still go on to it
+    if (msg == WM_INPUT && C.on) {   // ours (fc_rawmouse.h); the game ignores them
         RAWINPUT ri;
         UINT size = sizeof ri;
         if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) != (UINT)-1 &&
             ri.header.dwType == RIM_TYPEMOUSE && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
             InterlockedAdd(&C.mx, ri.data.mouse.lLastX);
             InterlockedAdd(&C.my, ri.data.mouse.lLastY);
+        }
+    }
+    if (msg == WM_SETCURSOR && C.on && LOWORD(lp) == HTCLIENT) { SetCursor(nullptr); return TRUE; }
+    // Mouse buttons don't reach the game, or a click back into the window would fire the weapon (button-up still passes).
+    if (C.on) {
+        switch (msg) {
+        case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
+        case WM_LBUTTONDBLCLK: case WM_RBUTTONDBLCLK: case WM_MBUTTONDBLCLK: return 0;
+        case WM_XBUTTONDOWN: case WM_XBUTTONDBLCLK: return TRUE;
         }
     }
     // Camera keys don't reach the game while the camera is on (key-up still passes, so nothing sticks).
@@ -295,6 +590,54 @@ static void hook_window() {
     char cls[64] = "";
     GetClassNameA(g_hwnd, cls, sizeof cls);
     logf("game window %p (class %s) subclassed for the mouse wheel: %s", g_hwnd, cls, g_origProc ? "ok" : "failed");
+}
+
+// ---- mouse while the camera is on ----
+// After Alt+Tab the game leaves the mouse free until it is clicked, and that click doesn't reach it (wnd_proc). So the
+// camera reads the mouse itself, and holds a free pointer in the middle of the window, where it can't leave for another
+// screen. While the game holds the pointer itself (its limits lie inside the window) it is left alone.
+// After Alt+Tab the game also sets its arrow again all the time, so while the camera is on its SetCursor calls hide it instead.
+static HCURSOR (WINAPI* g_setCursor)(HCURSOR);
+static HCURSOR WINAPI set_cursor(HCURSOR c) { return g_setCursor(C.on && game_focused() ? nullptr : c); }
+static void hook_cursor() {
+    fc::forEachImport(GetModuleHandleW(nullptr), [](const char*, const char* fn, void** slot) {
+        if ((ULONG_PTR)fn < 0x10000 || strcmp(fn, "SetCursor") != 0 || g_setCursor) return;
+        g_setCursor = (HCURSOR (WINAPI*)(HCURSOR))*slot;
+        if (!fc::replacePointer(slot, (void*)set_cursor)) g_setCursor = nullptr;
+    });
+    logf("mouse pointer: %s", g_setCursor ? "the game's SetCursor calls go through the camera" : "SetCursor import not found, it may show after Alt+Tab");
+}
+
+static void mouse_frame(bool on) {
+    static bool ours;
+    static RECT held;
+    RECT now, w;
+    if (on && g_hwnd) {
+        fc::rawMouseKeep(g_hwnd);
+        // Still visible from before the camera was on: wnd_proc hides it.
+        CURSORINFO ci = {sizeof ci};
+        if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor) {
+            PostMessageW(g_hwnd, WM_SETCURSOR, (WPARAM)g_hwnd, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+            static int shown;
+            if (shown < 10) { shown++; logf("mouse pointer was visible: hiding it"); }
+        }
+        if (!GetClipCursor(&now) || !GetWindowRect(g_hwnd, &w)) return;
+        if (ours && EqualRect(&now, &held)) return;
+        ours = false;
+        RECT both;
+        if (IntersectRect(&both, &now, &w) && EqualRect(&both, &now)) return;
+        LONG x = (w.left + w.right) / 2, y = (w.top + w.bottom) / 2;
+        SetRect(&held, x - 1, y - 1, x + 1, y + 1);
+        ours = ClipCursor(&held) != 0;
+        static int logged;
+        if (logged < 10) { logged++; logf("mouse pointer was free: held in the middle of the window"); }
+    } else {
+        fc::rawMouseRelease();
+        if (!ours) return;
+        ours = false;
+        if (GetClipCursor(&now) && EqualRect(&now, &held)) ClipCursor(nullptr);
+        PostMessageW(g_hwnd, WM_SETCURSOR, (WPARAM)g_hwnd, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+    }
 }
 
 // ---- our camera ----
@@ -560,9 +903,9 @@ static void fly_update(void* fly, float dt, u8* state) {
 // ---- settings panel (Tab while the camera is on; common/viewpoint-freecam/fc_panel.h) ----
 // No Man's Sky draws with Vulkan, so the shared code shows the panel as its own window over the game (windowed /
 // borderless only). Keys are polled; the window procedure keeps Tab and the arrows from the game.
-enum { R_SPEED, R_LOOK, R_FOV, R_ROLL, R_FREE, NROWS };
-static const wchar_t* kRowName[NROWS] = {L"Speed", fc::LOOK_ROW, L"Field of view", L"Roll", L"Free rotation"};
-static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
+enum { R_SPEED, R_LOOK, R_FOV, R_ROLL, R_FREE, R_PAUSE, NROWS };
+static const wchar_t* kRowName[NROWS] = {L"Speed", fc::LOOK_ROW, L"Field of view", L"Roll", L"Free rotation", fc::PAUSE_ROW};
+static const wchar_t* kRowCat[NROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
 // The view against a level one: about the planet's up inside an atmosphere, about the game's own up axis (y) in space.
 struct Level { V3 W, right, up; double roll, pitch; };   // right / up: the screen's without roll; degrees
 static Level level_view() {
@@ -642,13 +985,16 @@ static void viewInfo(fc::ViewInfo& v) {
     v.heading = atan2(dot(C.F, east), dot(C.F, north)) / kRad;
     v.pitch = l.pitch;
 }
+static bool rowOff(int i) { return i == R_PAUSE && !g_canPause; }   // multiplayer, or the game says no
 static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.game = L"No Man's Sky";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
     d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.edited = rowEdited;
     d.lookRow = R_LOOK;
-    d.view = viewInfo;   // no pause key yet: no Game row
+    d.view = viewInfo;
+    d.pauseRow = R_PAUSE;
+    d.off = rowOff;
 }
 
 // ---- per-frame, on the game thread (manager update) ----
@@ -691,6 +1037,7 @@ static void set_mode(u8* m, int want) {
 extern "C" void freecam_on_frame(void* mgr) {
     u8* m = (u8*)mgr;
     g_frames++;
+    sky_clock();
     int st = g_appState ? *g_appState : 0;
     if (st != g_lastState) {
         logf("app state %d -> %d", g_lastState, st);
@@ -703,12 +1050,18 @@ extern "C" void freecam_on_frame(void* mgr) {
         if (!mode && C.on) {
             C.on = false;
             hud_restore();
+            pause_restore();
             logf("camera off (the game left the mode)");
         }
     }
 
     bool focused = game_focused();
+    mouse_frame(C.on && focused);
     g_in = fc::controls(C.on, focused, fc::P.visible);
+    if (C.on && g_menuPause) {
+        if (g_in.pause) toggle_pause();
+        pause_watch();
+    }
     if (C.on && g_in.notches) { C.speed = fc::wheelSpeed(C.speed, (float)g_in.notches, fc::K.wheelStep); logf("speed %.2f m/s", C.speed); }
     {
         static LARGE_INTEGER last;
@@ -725,6 +1078,7 @@ extern "C" void freecam_on_frame(void* mgr) {
     if (C.on) {
         C.on = false;
         hud_restore();
+        pause_restore();
         set_mode(m, 0);
         log_cams(m, "camera off");
         return;
@@ -742,6 +1096,7 @@ extern "C" void freecam_on_frame(void* mgr) {
     set_mode(m, 1);
     log_cams(m, "camera on");
     hud_hide();
+    if (fc::K.pauseOnOpen && !is_paused()) set_pause(true);
 }
 
 // ---- setup thread ----
@@ -751,7 +1106,9 @@ static DWORD WINAPI worker(void*) {
     fc::pad::start();
     g_iniS = S;
     panelInit();
+    hook_cursor();
     if (!find_code()) { logf("giving up: code patterns not found (game updated?)"); return 0; }
+    if (g_menuPause) { fc::P.def.paused = is_paused; fc::P.def.togglePause = toggle_pause; }
     void* mgr = nullptr;
     for (int i = 0; i < 600 && !(mgr = *g_mgrGlobal); i++) Sleep(500);
     if (!mgr) { logf("camera manager not created after 5 min"); return 0; }

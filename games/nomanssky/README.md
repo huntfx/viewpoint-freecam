@@ -12,13 +12,13 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 | Mouse, arrow keys, Q / E | by default turn about the camera's own axes: six degrees of freedom, no fixed "up" (as in a spaceship). Space / Ctrl move towards the top / bottom of the screen. With `FreeRotation=0` (or the panel row Off): inside a planet's atmosphere, level turning about that planet's up where the camera is, so the horizon stays level all round the planet; Space / Ctrl along that up. Above the visible edge of the atmosphere (`AtmosphereRatio`), turning stays free. A view that is upside down when level turning starts (row switched Off, or flying into an atmosphere) is turned upright |
 | R (panel hidden) | resets the zoom; inside an atmosphere also turns the view upright |
 
-No **Pause** yet (key or panel row).
-
 ## Panel rows
 | Heading | Rows |
 |---|---|
-| Camera | Speed, Mouse / Controller sensitivity, Field of view, Roll, Free rotation |
+| Camera | Speed, Mouse / Controller sensitivity, Field of view, Roll, Free rotation, Game (paused / running) |
 | Status (read-only) | Position, Heading / pitch |
+
+Game can't be changed in multiplayer, where the game never pauses.
 
 Free rotation makes no difference in space, where turning is always free. Roll and pitch are measured against the planet's up inside its atmosphere, against the game's own up axis in space.
 
@@ -27,7 +27,7 @@ This game's own settings are described in `%APPDATA%\viewpoint-freecam\NoMansSky
 
 `FreeRotation` is on by default in this game.
 
-These shared settings have no effect here: `Pause`, `MouseLook`, `KeepOnLevelChange`, `PauseOnOpen`, `KeepLook`.
+These shared settings have no effect here: `MouseLook`, `KeepOnLevelChange`, `KeepLook`.
 
 `PanelInFrame` is only read when the game starts. While it's on, the panel is drawn by a Vulkan layer that only this game loads, and a small file describing the layer is written to `%LOCALAPPDATA%\viewpoint-freecam\vulkan\NoMansSky\`.
 
