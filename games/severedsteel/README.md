@@ -3,7 +3,7 @@
 Keys and settings not listed here follow [the conventions](../../conventions.md).
 
 ## Install
-- `dsound.dll`, in `ThankYouVeryCool\Binaries\Win64\`, next to `ThankYouVeryCool-Win64-Shipping.exe` (not next to `SeveredSteel.exe`).
+- `dsound.dll`, in `ThankYouVeryCool\Binaries\Win64\`, next to `ThankYouVeryCool-Win64-Shipping.exe` (not next to the smaller exe in the top folder).
 - Leave the `xinput1_3.dll` in that folder alone: it's the game's own.
 
 ## Keys
