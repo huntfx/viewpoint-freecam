@@ -584,9 +584,20 @@ inline void surfaceUpdate(HWND game, bool show, int x, int y, int w, int h, Surf
     POINT o = {x, y};
     ClientToScreen(game, &o);
     RECT at = {o.x, o.y, o.x + w, o.y + h};
-    if (memcmp(&at, &S.at, sizeof at) != 0 || !IsWindowVisible(S.wnd)) {
+    // A game that raises its own window (after Alt+Tab) can leave the panel behind it: looked at twice a second.
+    static DWORD looked;
+    bool behind = false;
+    if (GetTickCount() - looked > 500) {
+        looked = GetTickCount();
+        HWND h = game;
+        for (int i = 0; i < 2000 && h && h != S.wnd; i++) h = GetWindow(h, GW_HWNDPREV);
+        behind = h != S.wnd;
+        if (behind) logf("settings panel: was behind the game, raised");
+    }
+    if (behind || memcmp(&at, &S.at, sizeof at) != 0 || !IsWindowVisible(S.wnd)) {
         S.at = at;
-        SetWindowPos(S.wnd, HWND_TOP, at.left, at.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        bool top = (GetWindowLongW(game, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        SetWindowPos(S.wnd, top ? HWND_TOPMOST : HWND_TOP, at.left, at.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         InvalidateRect(S.wnd, nullptr, FALSE);
     }
 }

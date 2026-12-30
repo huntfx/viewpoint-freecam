@@ -21,6 +21,7 @@ Each game's page covers where to install it, anything that works differently the
 | [Gravel](games/gravel/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=Gravel-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Gravel%22) |
 | [No Man's Sky](games/nomanssky/README.md) | `xinput9_1_0.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=NoMansSky-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22No+Man%27s+Sky%22) |
 | [Redout / Redout 2](games/redout/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=Redout-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Redout+%2F+Redout+2%22) |
+| [Severed Steel](games/severedsteel/README.md) | `dsound.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=SeveredSteel-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Severed+Steel%22) |
 | [Star Wars Jedi: Fallen Order](games/jedifallenorder/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=JediFallenOrder-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Star+Wars+Jedi%3A+Fallen+Order%22) |
 | [Titan Quest Anniversary Edition](games/titanquest/README.md) | `dinput8.dll` (32-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=TitanQuest-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Titan+Quest%22) |
 
@@ -183,7 +184,7 @@ Vulkan games only. A Vulkan layer in the game's own process draws the panel into
 ## Adding a game
 1. **Pick the DLL to stand in for.**
    - The game's exe has to import it directly, not delay-loaded (check with `dumpbin /dependents`), and it can't be in Windows' `KnownDLLs`, which always load from System32.
-   - Prefer the input DLLs (`xinput*`, `dinput8`), so controller input can be taken over later. Avoid graphics DLLs (`dxgi`, `d3d*`) and `dwmapi`, which ReShade and UE4SS use.
+   - Prefer the input DLLs (`xinput*`, `dinput8`), so controller input can be taken over later. If the game ships its own copy of one, pick another small DLL instead (`dsound` in Severed Steel); controllers don't depend on it. Avoid graphics DLLs (`dxgi`, `d3d*`) and `dwmapi`, which ReShade and UE4SS use.
    - If `proxies/<dll>/` doesn't exist yet, run `gen_stubs.py`.
 2. **Make `games/<game>/`.** Copy `build.bat`, `install.ps1` and `README.md` from another game and change the names. `install.ps1` checks for the game's exe, then calls `Invoke-ProxyInstall` from `install-common.ps1`.
 3. **Include** `"freecam_common.h"` and `"proxies/<dll>/stub_names.h"`. Add `using fc::logf;` and `using fc::down;` if the code calls them unqualified.

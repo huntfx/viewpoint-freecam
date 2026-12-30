@@ -19,6 +19,7 @@ on:
           - "Gravel"
           - "No Man's Sky"
           - "Redout / Redout 2"
+          - "Severed Steel"
           - "Star Wars Jedi: Fallen Order"
           - "Titan Quest"
           - All games
@@ -59,6 +60,7 @@ jobs:
             Gravel|gravel|Gravel
             No Man's Sky|nomanssky|NoMansSky
             Redout / Redout 2|redout|Redout
+            Severed Steel|severedsteel|SeveredSteel
             Star Wars Jedi: Fallen Order|jedifallenorder|JediFallenOrder
             Titan Quest|titanquest|TitanQuest
         run: |

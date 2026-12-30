@@ -117,7 +117,7 @@ inline Controls controls(bool cameraOn, bool focused, bool panelShown, KeySource
     deviceFrame(p);
     c.open = pOpen;
     if (!cameraOn) return c;
-    c.exit = pExit; c.pause = pPause; c.panel = pPanel; c.reset = pReset;
+    c.exit = pExit; c.pause = pPause; c.panel = pPanel && !(K.panel == VK_TAB && down(VK_MENU)); c.reset = pReset;
     c.fast = down(VK_SHIFT) || held(K.padFast);
     c.slow = !c.fast && ((o.slowKey && down(o.slowKey)) || held(K.padSlow));
 
