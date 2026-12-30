@@ -13,6 +13,7 @@ on:
         # GitHub can't fill this in by itself: add new games here and to GAMES below.
         options:
           - "Alien: Isolation"
+          - "Cyberpunk 2077"
           - "Dying Light"
           - "From Dust"
           - "God of War"
@@ -54,6 +55,7 @@ jobs:
           # name in the list above | folder under games/ | short name for the tag and zip
           GAMES: |
             Alien: Isolation|alienisolation|AlienIsolation
+            Cyberpunk 2077|cyberpunk2077|Cyberpunk2077
             Dying Light|dyinglight|DyingLight
             From Dust|fromdust|FromDust
             God of War|godofwar|GodOfWar

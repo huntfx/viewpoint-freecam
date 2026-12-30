@@ -66,10 +66,11 @@ inline void releaseAll() {
     D = State();
 }
 
-// Reads one pointer; false if the memory can't be read.
+// Reads one pointer; false if the memory can't be read. Windows does the reading, so a bad address is never a fault: some
+// games (Cyberpunk 2077) have a vectored exception handler that ends the game at any fault, before a __except is asked.
 inline bool peek(const void* at, void** out) {
-    __try { *out = *(void* const*)at; return true; }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    SIZE_T n = 0;
+    return ReadProcessMemory(GetCurrentProcess(), at, out, sizeof *out, &n) && n == sizeof *out;
 }
 
 // The direct queue the swap chain presents on, with a reference, or null.

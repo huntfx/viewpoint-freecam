@@ -15,6 +15,7 @@ Each game's page covers where to install it, anything that works differently the
 | Game | DLL | Download |
 |---|---|---|
 | [Alien: Isolation](games/alienisolation/README.md) | `xinput1_3.dll` (32-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=AlienIsolation-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Alien%3A+Isolation%22) |
+| [Cyberpunk 2077](games/cyberpunk2077/README.md) | `xinput9_1_0.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=Cyberpunk2077-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Cyberpunk+2077%22) |
 | [Dying Light](games/dyinglight/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=DyingLight-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Dying+Light%22) |
 | [From Dust](games/fromdust/README.md) | `dinput8.dll` (32-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=FromDust-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22From+Dust%22) |
 | [God of War (2018)](games/godofwar/README.md) | `xinput1_4.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=GodOfWar-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22God+of+War%22) |
