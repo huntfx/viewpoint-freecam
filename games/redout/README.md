@@ -8,7 +8,6 @@ One DLL for both games. Keys and settings not listed here follow [the convention
 ## Keys
 | Key | Does |
 |---|---|
-| Mouse | with `MouseLook=always`, a right click pauses mouse look |
 | Print Screen | `HighResShot 1` (`[Commands] PrintScreen`) |
 
 ## Panel rows

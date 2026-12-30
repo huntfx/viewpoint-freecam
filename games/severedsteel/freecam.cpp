@@ -241,7 +241,7 @@ static struct {
     float speed, mouse;
     LARGE_INTEGER last;
     bool looking;
-    bool lookAlways, lookPaused;  // MouseLook=always (default): mouse look without a button; right click pauses it
+    bool lookAlways;  // MouseLook=always (default): mouse look without a button
     bool rearm;                   // level changed while on: switch on again once the new level's controller is stable
     void* rearmPc;
     int rearmFrames;
@@ -1193,7 +1193,6 @@ static void freecam_on(bool afterLevelChange = false) {
         char look[32];
         snprintf(look, sizeof look, "%s", fc::K.mouseLook);
         C.lookAlways = _stricmp(look, "hold") != 0;
-        C.lookPaused = false;
         C.retakes = 0;
         g_blocked = 0;
         hook_svt(pcm);
@@ -1318,7 +1317,7 @@ static void freecam_frame() {
             const float rad = 3.14159265f / 180.0f;
             float lookR = in.lookRight * dt, lookU = in.lookUp * dt, roll = in.roll * dt;   // degrees: right, up, clockwise
             C.fov += in.zoom * dt;
-            bool wantLook = C.lookAlways ? !C.lookPaused : key(VK_RBUTTON);
+            bool wantLook = C.lookAlways || key(VK_RBUTTON);
             if (wantLook && !C.looking) start_looking();
             if (!wantLook && C.looking) stop_looking();
             if (C.looking) {
@@ -1423,7 +1422,7 @@ static bool hook_peek() {
 
 // While the free camera is on, the game gets no key or button presses: this is a shooter, so nearly every key and mouse
 // button does something to the player. Releases still reach it, so nothing held when the camera opened stays stuck.
-// With mouse look paused (right click) the left button works in the game's menus. Returns true if swallowed.
+// With MouseLook=hold the left button reaches the game while the right one is up. Returns true if swallowed.
 static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) {
     static bool escHeld;   // Esc closed the camera: the game doesn't see its release or repeats either
     if (escHeld && (int)wp == fc::K.exit && (msg == WM_KEYDOWN || msg == WM_KEYUP)) {
@@ -1446,10 +1445,7 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
     }
     case WM_CHAR: case WM_SYSCHAR:
         return true;
-    case WM_RBUTTONDOWN:
-        if (C.lookAlways) C.lookPaused = !C.lookPaused;  // pause / resume mouse look (to use the cursor)
-        return true;
-    case WM_RBUTTONDBLCLK: return true;
+    case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: return true;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: case WM_XBUTTONDOWN: case WM_XBUTTONDBLCLK:
         return C.looking || msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN;
     case WM_MOUSEMOVE: return C.looking;
@@ -1464,7 +1460,7 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
             ri.header.dwType == RIM_TYPEMOUSE && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
             if (C.looking) { C.dx += ri.data.mouse.lLastX; C.dy += ri.data.mouse.lLastY; }
             *res = DefWindowProcW(h, msg, wp, lp);
-            return true;   // also with mouse look paused, or it would turn the player
+            return true;   // also while not looking (MouseLook=hold), or it would turn the player
         }
         return false;
     }
@@ -1531,7 +1527,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(GAME_ID);
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", SeveredSteel dsound.dll build 3 loaded (common code v%d)", FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", SeveredSteel dsound.dll build 4 loaded (common code v%d)", FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("dsound");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

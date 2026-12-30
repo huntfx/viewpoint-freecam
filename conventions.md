@@ -84,7 +84,7 @@ Follow the section above and these rules when adding a game. If the game can't f
 - The keys, buttons and speed factors are in `fc_controls.h`. Shift / Alt are ×4 / ×0.25 for flying and ×2 / ×0.25 for rolling, the same as Fast / Slow.
 - Mouse wheel: the speed is multiplied or divided by `WheelSpeedStep` (1.25) per notch (`fc::wheelSpeed`). The D-pad does one notch.
 - Zoom changes the field of view by 30° a second (`fc::zoom`). Roll is `RollSpeed` (45° a second).
-- `MouseSensitivity` is in degrees per mouse count, 0.1 in every game. `MouseLook` is `always`, or `hold` for only while the right button is held.
+- `MouseSensitivity` is in degrees per mouse count, 0.1 in every game. `MouseLook` is `always`, or `hold` for only while the right button is held. With `always`, the right button does nothing: it must never pause mouse look.
 - Panel steps come from `fc::panelSteps`, and held keys repeat. Alt works in the panel in every game, even where it doesn't slow the flying.
 - Always hide the HUD while the camera is on, and bring it back when it goes off. There's no key or setting for it.
 

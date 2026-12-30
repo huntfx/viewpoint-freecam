@@ -9,7 +9,6 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 ## Keys
 | Key | Does |
 |---|---|
-| Mouse | with `MouseLook=always`, a right click pauses mouse look, so the left button can click in the game's menus |
 | Print Screen | `HighResShot 1` (`[Commands] PrintScreen`) |
 
 The game gets no other keys or mouse buttons while the camera is on, so nothing you press moves the player or fires a weapon.

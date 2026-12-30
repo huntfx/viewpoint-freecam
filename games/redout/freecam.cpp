@@ -262,7 +262,7 @@ static struct {
     float speed, mouse;
     LARGE_INTEGER last;
     bool looking;
-    bool lookAlways, lookPaused;  // CamMouseLook=always (default): mouse look without a button; right click pauses it
+    bool lookAlways;  // MouseLook=always (default): mouse look without a button
     bool rearm;                   // level changed while on: switch on again once the new level's controller is stable
     void* rearmPc;
     int rearmFrames;
@@ -1427,7 +1427,6 @@ static void freecam_on(bool afterLevelChange = false) {
         char look[32];
         snprintf(look, sizeof look, "%s", fc::K.mouseLook);
         C.lookAlways = _stricmp(look, "hold") != 0;
-        C.lookPaused = false;
         C.retakes = 0;
         g_blocked = 0;
         hook_svt(pcm);
@@ -1583,7 +1582,7 @@ static void freecam_frame() {
             const float rad = 3.14159265f / 180.0f;
             float lookR = in.lookRight * dt, lookU = in.lookUp * dt, roll = in.roll * dt;   // degrees: right, up, clockwise
             C.fov += in.zoom * dt;
-            bool wantLook = C.lookAlways ? !C.lookPaused : key(VK_RBUTTON);
+            bool wantLook = C.lookAlways || key(VK_RBUTTON);
             if (wantLook && !C.looking) start_looking();
             if (!wantLook && C.looking) stop_looking();
             if (C.looking) {
@@ -1711,11 +1710,7 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
     }
     case WM_CHAR:
         return wp < 128 && strchr("wasdqezxrWASDQEZXR \t", (int)wp) && wp;
-    case WM_RBUTTONDOWN:
-        if (C.lookAlways) C.lookPaused = !C.lookPaused;  // pause / resume mouse look (to use the cursor)
-        return true;
-    case WM_RBUTTONUP: return true;
-    case WM_RBUTTONDBLCLK: return true;
+    case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK: return true;
     case WM_MOUSEMOVE: return C.looking;
     case WM_MOUSEWHEEL: {
         speed_notches((float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
@@ -1797,7 +1792,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 52 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 53 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
