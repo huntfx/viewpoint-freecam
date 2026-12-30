@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 40
+#define BUILD 41
 
 #include <d3d9.h>
 
@@ -431,6 +431,7 @@ static DWORD WINAPI d3dHookThread(void*) {
 // ---------------------------------------------------------------- camera state
 static Vec3 g_pos;
 static float g_yaw, g_pitch, g_roll;    // radians; yaw from +x towards +y, pitch up from the horizontal
+static float cappedRoll(float rad) { return (float)(fc::capRoll(rad * 180.0 / 3.14159265358979) * 3.14159265358979 / 180.0); }
 static bool g_fr;                       // FreeRotation: the view is g_frame (yaw / pitch / roll are filled in from it)
 static fc::Frame g_frame;
 static float g_speed;
@@ -676,8 +677,8 @@ static void flyFrame(float dt, const RECT& rc, const fc::Controls& in) {
     if (hold && !down(VK_RBUTTON)) dx = dy = 0;
     fc::Look mouse = fc::mouseLook(dx, dy);
     float right = mouse.right + in.lookRight * dt, up = mouse.up + in.lookUp * dt, roll = in.roll * dt;   // degrees
-    if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
-        if (g_fr) g_roll = (float)(fc::uprightRoll(g_roll * 180.0 / 3.14159265358979) * 3.14159265358979 / 180.0);
+    if (!fc::K.freeRotation) {   // level mode: roll within 90 degrees, also just after free rotation
+        g_roll = cappedRoll(g_roll);
         g_fr = false;
     }
     else if (!g_fr) { g_frame = levelFrame(); g_fr = true; }
@@ -688,11 +689,11 @@ static void flyFrame(float dt, const RECT& rc, const fc::Controls& in) {
     }
     g_yaw -= right * rad;
     g_pitch += up * rad;
-    g_roll += roll * rad;
     const float lim = 89.5f * rad;
     if (!g_fr) {
         if (g_pitch > lim) g_pitch = lim;
         if (g_pitch < -lim) g_pitch = -lim;
+        g_roll = cappedRoll(g_roll + roll * rad);
     }
     g_yaw = fmodf(g_yaw, 2 * 3.14159265f);
     if (in.zoom) S.fov = fc::zoom(S.fov > 0 ? S.fov : g_gameFocal / rad, in.zoom * dt);
@@ -792,7 +793,7 @@ static void rowChange(int i, int dir, float k) {   // k: steps (1, 5 or 0.2)
     }
     case R_ROLL:
         if (g_fr) { g_frame.look(0, 0, dir * k); levelFromFrame(); }
-        else g_roll += dir * k / 57.29578f;
+        else g_roll = cappedRoll(g_roll + dir * k / 57.29578f);
         break;
     case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; break;
     }

@@ -64,7 +64,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 53;
+static const int BUILD = 54;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -725,7 +725,7 @@ static V3 rotate_between(V3 v, V3 A, V3 B) {
     return v * c + cross(k, v) * s + k * (dot(k, v) * (1 - c));
 }
 // Level state from the current view (F / R / Up); within 1 degree of straight up / down, tipped back to 89 degrees.
-// A view past 90 degrees of roll comes back upright: turning keeps the roll, so it would stay upside down.
+// Roll past 90 degrees comes back to 90: turning keeps the roll, so the view would stay upside down.
 static void lvl_enter(V3 W) {
     V3 f = C.F;
     double fw = dot(f, W);
@@ -736,7 +736,7 @@ static void lvl_enter(V3 W) {
         C.roll = 0;
     } else {
         V3 un = lvl_up(f, W), rn = lvl_right(f, un);
-        C.roll = fc::uprightRoll(atan2(dot(C.Up, rn), dot(C.Up, un)) / kRad);
+        C.roll = fc::capRoll(atan2(dot(C.Up, rn), dot(C.Up, un)) / kRad);
     }
     C.fwdL = f;
 }
@@ -864,9 +864,7 @@ static void own_update(u8* m, u8* st) {
                 V3 nf = norm(f * cos(pitch * kRad) + lvl_up(f, W) * sin(pitch * kRad));
                 if (fabs(dot(nf, W)) < cos(1.0 * kRad)) f = nf;
             }
-            C.roll -= roll;   // E = + (up towards right)
-            if (C.roll > 180) C.roll -= 360;
-            if (C.roll < -180) C.roll += 360;
+            C.roll = fc::capRoll(C.roll - roll);   // E = + (up towards right)
             C.fwdL = f;
             V3 un = lvl_up(f, W), rn = lvl_right(f, un);
             double cr = cos(C.roll * kRad), sr = sin(C.roll * kRad);
@@ -918,6 +916,7 @@ static Level level_view() {
     return l;
 }
 static void add_roll(double deg) {   // + = up towards right (E); level mode builds the view from C.roll again
+    if (C.lvl && !fc::K.freeRotation) deg = fc::capRoll(C.roll + deg) - C.roll;
     turn(C.Up, C.R, deg);
     C.roll += deg;
 }

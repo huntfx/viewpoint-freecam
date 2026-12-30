@@ -157,7 +157,7 @@ Raw mouse input in a game whose engine also uses it (Unreal). Included separatel
 The maths for `FreeRotation`.
 - `fc::Frame`: view direction, screen right and screen up, turned about its own axes with `look`.
 - `fc::levelRoll`: fills a game's level-mode state back in from the frame.
-- `fc::uprightRoll`: for switching back upright.
+- `fc::capRoll`: keeps level mode's roll within 90° either way.
 - `fc::ueFrame`, `fc::ueRotator`: convert Unreal rotators.
 
 ### `fc_panel.h`

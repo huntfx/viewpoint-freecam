@@ -51,9 +51,9 @@ inline bool levelRoll(const Frame& fr, D3 w, D3 levelRight, double limitDeg, dou
     return true;
 }
 
-// Back to level mode (FreeRotation switched off): a view rolled past 90 degrees, as after going over the top, comes
-// back upright (roll 0, same view direction) instead of staying upside down in level mode.
-inline double uprightRoll(double rollDeg) { return fabs(rollDeg) > 90 ? 0 : rollDeg; }
+// Level mode's roll stops at 90 degrees either way. Use it on every change of the roll in level mode (keys and panel) and
+// on the roll taken over from free rotation, so a view that went over the top doesn't stay upside down.
+inline double capRoll(double rollDeg) { return fmax(-90.0, fmin(90.0, rollDeg)); }
 
 // Unreal Engine rotators (degrees; X forward, Y right, Z up): FRotationMatrix's axes, and back as FMatrix::Rotator
 // does it. The way back is exact everywhere (straight up / down included), so an Unreal camera can write the rotator

@@ -63,7 +63,7 @@ typedef unsigned int u32;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 13;
+static const int BUILD = 14;
 
 // ---- places in the game's code and data (offsets from the exe's base) ----
 // Functions F_, calls CALL_, pause checks GATE_ and so on are in the code, G_ in the data: values in places.h.
@@ -781,8 +781,8 @@ static void move(float dt, bool focused, const fc::Controls& in) {
     if (_stricmp(fc::K.mouseLook, "hold") == 0 && !down(VK_RBUTTON)) mx = my = 0;
     fc::Look mouse = fc::mouseLook((float)mx, (float)my);
     double right = mouse.right + in.lookRight * dt, up = mouse.up + in.lookUp * dt, roll = in.roll * dt;   // degrees
-    if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
-        if (C.fr) C.roll = fc::uprightRoll(C.roll);
+    if (!fc::K.freeRotation) {   // level mode: roll within 90 degrees, also just after free rotation
+        C.roll = fc::capRoll(C.roll);
         C.fr = false;
     }
     else if (!C.fr) { C.F = level_frame(); C.fr = true; }
@@ -792,7 +792,7 @@ static void move(float dt, bool focused, const fc::Controls& in) {
     } else {
         C.yaw = remainder(C.yaw + right, 360);
         C.pitch = fmax(-89.0, fmin(89.0, C.pitch + up));
-        C.roll = remainder(C.roll + roll, 360);
+        C.roll = fc::capRoll(C.roll + roll);
     }
     if (in.zoom) {
         C.fov = fc::zoom(C.fov, in.zoom * dt);
@@ -837,7 +837,7 @@ static void row_change(int r, int dir, float k) {   // k: steps (1, 5 or 0.2)
     switch (r) {
     case R_SPEED: C.speed *= powf(fc::K.wheelStep, dir * k); break;
     case R_FOV: C.fov = fc::zoom(C.fov, dir * k); C.fovSet = true; break;
-    case R_ROLL: if (C.fr) { C.F.look(0, 0, dir * k); level_from(C.F); } else C.roll = remainder(C.roll + dir * k, 360); break;
+    case R_ROLL: if (C.fr) { C.F.look(0, 0, dir * k); level_from(C.F); } else C.roll = fc::capRoll(C.roll + dir * k); break;
     case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; break;
     }
 }

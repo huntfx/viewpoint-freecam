@@ -37,7 +37,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 29;
+static const int BUILD = 30;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -317,8 +317,8 @@ static void move(float dt, bool focused, const fc::Controls& in) {
     if (!look) mx = my = 0;
     fc::Look mouse = fc::mouseLook((float)mx, (float)my);
     float right = mouse.right + in.lookRight * dt, up = mouse.up + in.lookUp * dt, roll = in.roll * dt;   // degrees
-    if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
-        if (C.fr) C.roll = fc::uprightRoll(C.roll);
+    if (!fc::K.freeRotation) {   // level mode: roll within 90 degrees, also just after free rotation
+        C.roll = fc::capRoll(C.roll);
         C.fr = false;
     }
     else if (!C.fr) { C.F = level_frame(); C.fr = true; }
@@ -333,9 +333,7 @@ static void move(float dt, bool focused, const fc::Controls& in) {
     if (C.pitch < -89) C.pitch = -89;
     if (C.yaw > 180) C.yaw -= 360;
     if (C.yaw < -180) C.yaw += 360;
-    C.roll += roll;   // E = clockwise
-    if (C.roll > 180) C.roll -= 360;
-    if (C.roll < -180) C.roll += 360;
+    if (!C.fr) C.roll = fc::capRoll(C.roll + roll);   // E = clockwise
     if (in.zoom) {
         C.fov = fc::zoom(C.fov, in.zoom * dt);
         C.fovSet = true;
@@ -364,7 +362,7 @@ static void row_change(int r, int dir, float k) {   // k: steps (1, 5 or 0.2)
     switch (r) {
     case R_SPEED: C.speed *= powf(fc::K.wheelStep, dir * k); break;
     case R_FOV: C.fov = fmaxf(1, fminf(179, (C.fovSet ? C.fov : C.fovGame) + dir * k)); C.fovSet = true; break;
-    case R_ROLL: if (C.fr) { C.F.look(0, 0, dir * k); level_from_frame(); } else C.roll += dir * k; break;
+    case R_ROLL: if (C.fr) { C.F.look(0, 0, dir * k); level_from_frame(); } else C.roll = fc::capRoll(C.roll + dir * k); break;
     case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; break;
     }
 }

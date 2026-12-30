@@ -577,6 +577,7 @@ static void row_set(int i, float v) {
     if (r.lo != NO_LO && v < r.lo) v = r.lo;
     if (r.hi != 0 && v > r.hi) v = r.hi;
     if (r.kind == K_FOV && v > 179) v = 179;  // the view maths (tan of half the angle) breaks at 180
+    if (r.kind == K_ROLL && !fc::K.freeRotation) v = (float)fc::capRoll(v);
     if (r.kind == K_ROLL) { while (v > 180) v -= 360; while (v < -180) v += 360; }
     switch (r.kind) {
     case K_SPEED: C.speed = v; return;
@@ -1457,8 +1458,8 @@ static void freecam_frame() {
         C.last = now;
         if (dt > 0.1f) dt = 0.1f;
 
-        if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
-            if (C.fr) C.roll = (float)fc::uprightRoll(C.roll);
+        if (!fc::K.freeRotation) {   // level mode: roll within 90 degrees, also just after free rotation
+            C.roll = (float)fc::capRoll(C.roll);
             C.fr = false;
         }
         if (GetForegroundWindow() == g_hwnd) {
@@ -1484,9 +1485,7 @@ static void freecam_frame() {
             } else {
                 C.yaw += lookR;
                 C.pitch += lookU;
-                C.roll += roll;
-                if (C.roll > 180) C.roll -= 360;
-                if (C.roll < -180) C.roll += 360;
+                C.roll = (float)fc::capRoll(C.roll + roll);
             }
             float step = C.speed * in.speed * dt;
             float f = in.fwd, r = in.right, u = in.up;
@@ -1681,7 +1680,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 9 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 10 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

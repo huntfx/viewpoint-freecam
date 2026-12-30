@@ -1048,6 +1048,7 @@ static void row_change(int i, int dir, float n) {
             float grid = r.step * fminf(n, 1);   // values stay on multiples of the step (of its fifth, for small steps)
             v = roundf((v + r.step * dir * n) / grid) * grid + 0.0f;   // + 0: no "-0.0"
         }
+        if (r.kind == K_ROLL) v = fc::K.freeRotation ? remainderf(v, 360) : (float)fc::capRoll(v);   // free: on round past 180
         if (v < r.lo) v = r.lo;
         if (v > r.hi) v = r.hi;
     }
@@ -1572,8 +1573,8 @@ static void freecam_frame() {
         C.last = now;
         if (dt > 0.1f) dt = 0.1f;
 
-        if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
-            if (C.fr) P.roll = (float)fc::uprightRoll(P.roll);
+        if (!fc::K.freeRotation) {   // level mode: roll within 90 degrees, also just after free rotation
+            P.roll = (float)fc::capRoll(P.roll);
             C.fr = false;
         }
         if (GetForegroundWindow() == g_hwnd) {
@@ -1599,9 +1600,7 @@ static void freecam_frame() {
             } else {
                 C.yaw += lookR;
                 C.pitch += lookU;
-                P.roll += roll;
-                if (P.roll > 180) P.roll -= 360;
-                if (P.roll < -180) P.roll += 360;
+                P.roll = (float)fc::capRoll(P.roll + roll);
             }
             float step = C.speed * in.speed * dt;
             float f = in.fwd, r = in.right, u = in.up;
@@ -1790,7 +1789,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 54 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 56 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

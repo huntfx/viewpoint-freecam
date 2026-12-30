@@ -43,7 +43,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 32;
+static const int BUILD = 33;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -454,8 +454,8 @@ static void move(float dt, bool focused, const fc::Controls& in) {
     double yaw = mouse.right + in.lookRight * dt;        // + = right
     double pitch = mouse.up + in.lookUp * dt;            // + = up
     double roll = in.roll * dt;
-    if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down (fc::uprightRoll)
-        if (C.fr) C.roll = fc::uprightRoll(C.roll);
+    if (!fc::K.freeRotation) {   // level mode: roll within 90 degrees, also just after free rotation
+        C.roll = fc::capRoll(C.roll);
         C.fr = false;
     }
     else if (!C.fr) { C.F = level_frame(); C.fr = true; }
@@ -477,9 +477,7 @@ static void move(float dt, bool focused, const fc::Controls& in) {
         V3 nf = norm(f * cos(pitch * kRad) + un * sin(pitch * kRad));
         if (fabs(dot(nf, C.W)) < cos(1.0 * kRad)) C.fwd = nf;
     }
-    C.roll += roll;
-    if (C.roll > 180) C.roll -= 360;
-    if (C.roll < -180) C.roll += 360;
+    if (!C.fr) C.roll = fc::capRoll(C.roll + roll);
     if (in.zoom) {
         C.fov = fc::zoom(C.fovSet ? C.fov : C.fovGame, in.zoom * dt);
         C.fovSet = true;
@@ -507,7 +505,7 @@ static void row_change(int r, int dir, float k) {   // k: steps (1, 5 or 0.2)
     switch (r) {
     case R_SPEED: C.speed *= powf(fc::K.wheelStep, dir * k); break;
     case R_FOV: C.fov = fmaxf(1, fminf(179, (C.fovSet ? C.fov : C.fovGame) + dir * k)); C.fovSet = true; break;
-    case R_ROLL: if (C.fr) { C.F.look(0, 0, dir * k); level_from_frame(); } else C.roll += dir * k; break;
+    case R_ROLL: if (C.fr) { C.F.look(0, 0, dir * k); level_from_frame(); } else C.roll = fc::capRoll(C.roll + dir * k); break;
     case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; break;
     }
 }

@@ -61,7 +61,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 8;
+static const int BUILD = 9;
 
 // ---- addresses ----
 enum Sym { HANDOFF, RECOMPUTE, FRUSTUM, TICK, TICK_TABLE, CAMERA_VT, TIME_VT, SLOW_VT, SLOW_SET, SLOW_UNSET,
@@ -562,8 +562,8 @@ static void move(float dt, bool focused, const fc::Controls& in) {
     if (_stricmp(fc::K.mouseLook, "hold") == 0 && !down(VK_RBUTTON)) mx = my = 0;
     fc::Look mouse = fc::mouseLook((float)mx, (float)my);
     float right = mouse.right + in.lookRight * dt, up = mouse.up + in.lookUp * dt, roll = in.roll * dt;   // degrees
-    if (!fc::K.freeRotation) {   // back to level mode: upright if it was upside down
-        if (C.fr) C.roll = fc::uprightRoll(C.roll);
+    if (!fc::K.freeRotation) {   // level mode: roll within 90 degrees, also just after free rotation
+        C.roll = fc::capRoll(C.roll);
         C.fr = false;
     } else if (!C.fr) { C.F = level_frame(); C.fr = true; }
     if (C.fr) {
@@ -572,7 +572,7 @@ static void move(float dt, bool focused, const fc::Controls& in) {
     } else {
         C.yaw = remainder(C.yaw + right, 360.0);
         C.pitch = fmax(-89.0, fmin(89.0, C.pitch + up));
-        C.roll = remainder(C.roll + roll, 360.0);
+        C.roll = fc::capRoll(C.roll + roll);
     }
     if (in.zoom) { C.fov = fc::zoom(C.fov, in.zoom * dt); fc::panelRedraw(); }
     double step = (double)C.speed * in.speed * dt;
@@ -1041,7 +1041,7 @@ static void row_change(int r, int dir, float k) {   // k: steps (1, 5 or 0.2)
     switch (r) {
     case R_SPEED: C.speed *= powf(fc::K.wheelStep, dir * k); break;
     case R_FOV: C.fov = fmaxf(1, fminf(179, C.fov + dir * k)); break;
-    case R_ROLL: if (C.fr) { C.F.look(0, 0, dir * k); level_from_frame(); } else C.roll = remainder(C.roll + dir * k, 360.0); break;
+    case R_ROLL: if (C.fr) { C.F.look(0, 0, dir * k); level_from_frame(); } else C.roll = fc::capRoll(C.roll + dir * k); break;
     case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; break;
     }
 }

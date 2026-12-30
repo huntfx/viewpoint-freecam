@@ -119,7 +119,7 @@ Some rows are the same in every game:
 - **Look sensitivity** (`fc::LOOK_ROW`) shows "Mouse sensitivity" in degrees per mouse count, or "Controller sensitivity" (`[Pad] LookSpeed`, degrees a second) while a controller is used. R resets the one shown to the files' value.
 - **Free rotation** (On / Off) is in every camera that supports `FreeRotation`. R resets it to the files' value.
   - Switching keeps the current view. Within 1° of straight up / down, level mode goes back to the last view it could follow.
-  - Switching to level mode with more than 90° of roll turns the view upright: roll 0, same direction (`fc::uprightRoll`). Level mode never stays upside down.
+  - In level mode, roll stops at 90° either way (`fc::capRoll`), for Q / E, the controller and the panel's Roll row. Switching to level mode with more roll than that brings it back to 90°, same direction. Free rotation has no limit.
 - **Game** (`paused` / `running`) is the last row under Camera. ← / → does the same as the Pause key, once per press. R does nothing to it. Leave it out if the camera can't pause the game.
 
 ### Colours
