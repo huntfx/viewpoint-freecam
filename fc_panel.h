@@ -49,6 +49,12 @@ constexpr COLORREF text = RGB(235, 235, 240), dim = RGB(130, 130, 140), status =
 // ---- the parts every panel shows the same way (also used by a panel that paints itself: Fallen Order) ----
 constexpr int STATUS_COMMON = 2, HELP_LINES = 3;
 constexpr const wchar_t* PAUSE_ROW = L"Game";            // last row under Camera (or the first heading)
+// How strong the depth of field is: the radius of the blur far behind the focus, in % of the picture's width. Moving the focus or
+// zooming doesn't change it (a real lens' blur would). Changed by x BLUR_STEP a press.
+constexpr const wchar_t* BLUR_ROW = L"Intensity";        // under Depth of field
+constexpr float BLUR_STEP = 1.1f, BLUR_START = 0.25f;    // BLUR_START: where the game has no depth of field of its own
+constexpr float BLUR_MAX = 1e9f;   // only keeps the numbers finite
+inline const wchar_t* blurFmt(float blur) { return blur < 100 ? L"%.2f%%" : L"%.0f%%"; }
 inline const wchar_t* pauseText(bool paused) { return paused ? L"paused" : L"running"; }
 // Position, Heading / pitch. Returns the number of lines.
 inline int commonStatus(PanelLine* o, const ViewInfo& v) {

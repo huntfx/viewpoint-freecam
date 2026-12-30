@@ -34,7 +34,7 @@
 //  - Input: the game reads keyboard and mouse as raw input. GetRawInputData and PeekMessageW are replaced in the exe's
 //    import table: while the camera is on, presses and mouse movement don't get through.
 //  - Depth of field: the hand-off copies the game's into the frame; ours is written over that copy, worked out from distance
-//    and aperture as photo mode does.
+//    and intensity (photo mode's f-number) as photo mode does.
 //  - Picture and effects: for every frame the game works out all its picture values (the areas' and weather's, blended) and
 //    keeps them in the frame. After that function (scene vtable slot 0x128) the rows that were changed are written there.
 //    Neither changes anything the game keeps, so there is nothing to put back.
@@ -61,14 +61,14 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 9;
+static const int BUILD = 13;
 
 // ---- addresses ----
 enum Sym { HANDOFF, RECOMPUTE, FRUSTUM, TICK, TICK_TABLE, CAMERA_VT, TIME_VT, SLOW_VT, SLOW_SET, SLOW_UNSET,
            STREAM_VT, STREAM_UPDATE, CAM_POS, CAM_TRANSFORM, PLAYER_VT, PLAYER_GET, CROWD_AREAS, CROWD_AREA, CROWD_FAR_1,
            CROWD_FAR_2, CROWD_FAR_3, CROWD_UPDATE, CROWD_REUSE_1, CROWD_REUSE_2, ENGINE, LISTENER, LISTENER_SEND, SOUND_PAUSE,
            SOUND_RESUME, CAM_ACTIVE, CAM_BLEND, CAM_FRUSTUM, DETAIL_VT, DETAIL_ATTACH, DETAIL_VIEW, ANIM_VIEW, FADE_VT, FADE_STEP,
-           PICTURE_VT, PICTURE,
+           PICTURE_VT, PICTURE, FOCUS_VALUES,
            L_WATERMARK, L_NOTES, L_MENU, L_VIDEO, L_HUD, L_PHOTO, L_LOADING, SYMS };
 struct Symbol { const char* name; const char* sha; u32 rva; };   // rva: in the exe with the time stamp below
 static Symbol g_sym[SYMS] = {
@@ -112,6 +112,7 @@ static Symbol g_sym[SYMS] = {
     {"model fade step", "24b8ed3a8d7e7a847a5325e882c47ede7d199fe3791025854ef2fcb16d3cd427", 0x33F24E0},
     {"scene vtable", "bbc5242ceba58ef31d758eecd43ddaa4c804af9af123dba599267ac7c5ff49cc", 0x4693BA0},
     {"picture values", "bff9400bb3ebe31f7ed6eceb916538597811fb47f8d162e8355e085077a9ac48", 0x1759E50},
+    {"depth of field values", "8b635a14d4ff57f221ff55a98873958caf70c92aa0c515c14dbe38e21b02138b", 0x357AC00},   // not needed to run
     {"watermark layer", "011f6a6d0ab2917a1669220d3f72cb39306de3d00305e09712a4b184cfca4291", 0x45045E8},
     {"notification layer", "6eee418086721393aeb5fd3bcc4d0662574ecd1d9d64db4f445e413bcd5fc7e2", 0x4516818},
     {"menu layer", "97aa4895e8cdf6cd9db3d56083c927a2e69ebad9735f3a985c7e58ade7987912", 0x452F890},
@@ -425,26 +426,55 @@ template <int... I> static bool hook_layers(std::integer_sequence<int, I...>) {
 
 // ---- depth of field, picture and effects ----
 // A row follows the game's value until it is changed; every opening of the camera starts there again.
-enum Pic { P_DOF, P_FOCUS, P_APERTURE, P_EXPOSURE, P_CONTRAST, P_SATURATION, P_BLOOM, P_VIGNETTE, P_FRINGE, P_GRAIN, PICS };
+enum Pic { P_DOF, P_FOCUS, P_BLUR, P_RANGE, P_EXPOSURE, P_CONTRAST, P_SATURATION, P_BLOOM, P_VIGNETTE, P_FRINGE, P_GRAIN, PICS };
 static struct { volatile float game, own; volatile bool set; } g_pic[PICS];
 static float pic(int i) { return g_pic[i].set ? g_pic[i].own : g_pic[i].game; }
-// Photo mode's own numbers (its records in the game's TweakDB).
-const float F_MIN = 1.2f, F_MAX = 16, F_START = 4, FOCUS_START = 8, FOCUS_BAND = 0.2f, FAR_START = 3, FAR_LENGTH = 10, FAR_LEAST = 0.2f;
+// Blur grows evenly from 0 at the sharp zone's ends to its full size at the "blur" distances. That size (radius in pixels) =
+// amount x a share of the picture's height: twice BLUR_SHARE sideways, four times upwards, both / sqrt 2. The share is one number
+// in the exe, changed here for the Intensity row; the amount alone isn't enough: 1 is only 0.45% of a 16:9 picture's width, and
+// above sqrt 2 the sharp picture shows through the blur (the shader mixes the two by (amount / sqrt 2) ^ 1/16).
+const float BLUR_SHARE = 0.004f, AMOUNT_FULL = 1.41421356f;
+// Where the game has no depth of field of its own: photo mode's distance, sharp from the camera to twice that.
+const float FOCUS_START = 8, FOCUS_BAND = 1;
+const float BLUR_MOST = 100;                       // % of the picture's width
 const float VIGNETTE_POWER = 2.5f, VIGNETTE_RADIUS = 3.33f;
+static float* g_share;                             // the exe's BLUR_SHARE; null = not found
+static float g_aspect = 16 / 9.f;                  // width / height
+static bool g_ownFocus;                            // this frame's depth of field is ours
+static float blur_width(float amount, float share) { return 100 * amount * 2 * share / g_aspect; }   // % of the width, mean of both directions
+static void set_share(float v) {
+    DWORD old;
+    if (!g_share || *g_share == v || !VirtualProtect(g_share, 4, PAGE_READWRITE, &old)) return;
+    *g_share = v;
+    VirtualProtect(g_share, 4, old, &old);
+}
+// The function's one `mulss xmm, [rip + ..]` with that number.
+static void find_share() {
+    IMAGE_NT_HEADERS* nt = exe_headers();
+    const u8 *f = (u8*)sym(FOCUS_VALUES), *end = g_base + nt->OptionalHeader.SizeOfImage - 4;
+    for (const u8* p = f; g_sym[FOCUS_VALUES].rva && p < f + 0x3F0; p++) {
+        if (p[0] != 0xF3 || p[1] != 0x0F || p[2] != 0x59 || (p[3] & 0xC7) != 0x05) continue;
+        const u8* at = p + 8 + *(const int*)(p + 4);
+        if (at > g_base && at < end && *(const float*)at == BLUR_SHARE) { g_share = (float*)at; break; }
+    }
+    if (g_share) logf("blur size at exe+0x%llx", (u64)((u8*)g_share - g_base));
+    else logf("blur size not found: the blur can't get larger than %.2f%% of the picture's width", blur_width(AMOUNT_FULL, BLUR_SHARE));
+}
 static void reset_picture() {
     for (auto& p : g_pic) p.set = false;
     g_pic[P_FOCUS].game = FOCUS_START;
-    g_pic[P_APERTURE].game = F_START;
+    g_pic[P_BLUR].game = fc::BLUR_START;
+    g_pic[P_RANGE].game = FOCUS_BAND * 100;
 }
-// Photo mode's formula: sharp within a fifth of the distance, blurred fully f-number metres further; less blur the smaller the
-// aperture and the further away the focus.
-static FocusValues focus_values(float dist, float f) {
+// Sharp within `band` of the distance; full blur a whole distance behind that and half of one in front, where a real lens' blur
+// that starts growing as fast would be as large.
+static FocusValues focus_values(float dist, float band, float amount) {
     FocusValues v;
-    v.amount = (1 - (f - F_MIN) / (F_MAX - F_MIN)) * fmaxf(FAR_LEAST, 1 - fmaxf(0, fminf(FAR_LENGTH, dist - FAR_START)) / FAR_LENGTH);
-    v.farFocus = dist * (1 + FOCUS_BAND);
-    v.farBlur = v.farFocus + f;
-    v.nearFocus = dist * (1 - FOCUS_BAND);
-    v.nearBlur = v.nearFocus - f;
+    v.amount = amount;
+    v.farFocus = dist * (1 + band);
+    v.farBlur = v.farFocus + dist;
+    v.nearFocus = dist * (1 - band);                // 0 or less: nothing in front is blurred
+    v.nearBlur = v.nearFocus - dist / 2;
     v.useNear = v.useFar = 1;
     return v;
 }
@@ -452,13 +482,19 @@ static void write_focus(u8* view) {
     FocusValues& v = *(FocusValues*)(view + VIEW_FOCUS);
     bool on = v.amount > 0 && (v.useNear || v.useFar);
     g_pic[P_DOF].game = on;
-    bool usable = on && v.useFar && v.farFocus > 0;   // the game's own, as distance and aperture
-    g_pic[P_FOCUS].game = usable ? v.farFocus / (1 + FOCUS_BAND) : FOCUS_START;
-    g_pic[P_APERTURE].game = usable ? fmaxf(F_MIN, fminf(F_MAX, v.farBlur - v.farFocus)) : F_START;
+    bool usable = on && v.useFar && v.farFocus > 0;   // the game's own, as distance, intensity and range
+    float band = usable && v.useNear && v.nearFocus > 0 && v.nearFocus <= v.farFocus ?
+                 (v.farFocus - v.nearFocus) / (v.farFocus + v.nearFocus) : FOCUS_BAND;
+    g_pic[P_FOCUS].game = usable ? v.farFocus / (1 + band) : FOCUS_START;
+    g_pic[P_BLUR].game = usable ? blur_width(v.amount, BLUR_SHARE) : fc::BLUR_START;
+    g_pic[P_RANGE].game = band * 100;
     if (!pic(P_DOF)) v.amount = 0;
-    else if (!on || g_pic[P_FOCUS].set || g_pic[P_APERTURE].set) {
-        FocusValues o = focus_values(pic(P_FOCUS), pic(P_APERTURE));
+    else if (!on || g_pic[P_FOCUS].set || g_pic[P_BLUR].set || g_pic[P_RANGE].set) {
+        float full = pic(P_BLUR) / blur_width(AMOUNT_FULL, BLUR_SHARE);   // 1 = the largest without changing the share
+        FocusValues o = focus_values(pic(P_FOCUS), pic(P_RANGE) / 100, AMOUNT_FULL * (g_share ? 1 : fminf(1, full)));
         memcpy(&v, &o, offsetof(FocusValues, useFar) + 1);
+        set_share(BLUR_SHARE * full);
+        g_ownFocus = true;
     }
 }
 static void write_picture(u8* frame) {
@@ -689,6 +725,10 @@ static void frame(u8* cs) {
     }
     if (!guarded("pause", apply_pause, cs)) C.wantPause = g_pauseSet = false;
 }
+static float view_aspect(u8* cs) {
+    float a = ((RenderView*)(cs + CS_VIEW))->aspect;
+    return a > 0.1f && a < 20 ? a : 16 / 9.f;
+}
 static u64 handoff_hook(u8* cs, void* ctx) {
     static bool broken;
     if (!broken && !guarded("camera frame", frame, cs)) {
@@ -700,7 +740,11 @@ static u64 handoff_hook(u8* cs, void* ctx) {
     u64 r = g_handoffOrig(cs, ctx);
     static bool noFocus;   // ctx: two pointers, the frame and its camera
     if (!noFocus && !broken && C.on && cs == C.cs && *(int*)(cs + CS_COUNT) && ctx && ((u8**)ctx)[1] &&
-        !guarded("depth of field", write_focus, ((u8**)ctx)[1])) noFocus = true;
+        (g_aspect = view_aspect(cs), g_ownFocus = false, !guarded("depth of field", write_focus, ((u8**)ctx)[1]))) noFocus = true;
+    if (cs == C.cs || !C.on) {
+        if (!C.on || noFocus || broken) g_ownFocus = false;
+        if (!g_ownFocus) set_share(BLUR_SHARE);   // the game's own depth of field
+    }
     return r;
 }
 
@@ -1003,30 +1047,32 @@ static void hook_input() {
 // ---- settings panel (Tab) ----
 enum { R_SPEED, R_LOOK, R_FOV, R_ROLL, R_FREE, R_PAUSE, R_PICTURE, ROWS = R_PICTURE + PICS };   // from R_PICTURE on: enum Pic
 static const wchar_t* const kRowName[ROWS] = {L"Speed", fc::LOOK_ROW, L"Field of view", L"Roll", L"Free rotation", fc::PAUSE_ROW,
-    L"Depth of field", L"Focal distance", L"Aperture", L"Exposure", L"Contrast", L"Saturation", L"Bloom", L"Vignette",
+    L"Depth of field", L"Focal distance", fc::BLUR_ROW, L"Focus range", L"Exposure", L"Contrast", L"Saturation", L"Bloom", L"Vignette",
     L"Chromatic aberration", L"Grain"};
 static const wchar_t* const kRowCat[ROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera", L"Camera",
-    L"Depth of field", L"Depth of field", L"Depth of field", L"Picture", L"Picture", L"Picture", L"Effects", L"Effects", L"Effects",
-    L"Effects"};
+    L"Depth of field", L"Depth of field", L"Depth of field", L"Depth of field", L"Picture", L"Picture", L"Picture",
+    L"Effects", L"Effects", L"Effects", L"Effects"};
 static void pic_change(int i, int dir, float k) {
     float v = pic(i);
     switch (i) {
     case P_DOF: v = !v; break;
     case P_FOCUS: v = fmaxf(0.01f, v * powf(1.1f, dir * k)); break;
-    case P_APERTURE: v = fmaxf(F_MIN, fminf(F_MAX, v * powf(1.2599f, dir * k))); break;   // photo mode's formula ends there
+    case P_BLUR: v = fmaxf(0.01f, fminf(BLUR_MOST, v * powf(fc::BLUR_STEP, dir * k))); break;
+    case P_RANGE: v = fmaxf(0.01f, fminf(1e6f, v * powf(1.1f, dir * k))); break;   // only keeps the numbers finite
     case P_EXPOSURE: v += 0.1f * dir * k; break;
     case P_CONTRAST: case P_SATURATION: v = fmaxf(0, fminf(2, v + 0.05f * dir * k)); break;   // the renderer's limits
     default: v = fmaxf(0, v + 0.05f * dir * k);
     }
     g_pic[i].own = v;
     g_pic[i].set = true;
-    if ((i == P_FOCUS || i == P_APERTURE) && !pic(P_DOF)) { g_pic[P_DOF].own = 1; g_pic[P_DOF].set = true; }
+    if ((i == P_FOCUS || i == P_BLUR || i == P_RANGE) && !pic(P_DOF)) { g_pic[P_DOF].own = 1; g_pic[P_DOF].set = true; }
 }
 static void row_text(int r, wchar_t* v, int n) {
     if (r >= R_PICTURE) {
         int i = r - R_PICTURE;
         if (i == P_DOF) swprintf(v, n, L"%ls", pic(i) ? L"On" : L"Off");
-        else swprintf(v, n, i == P_FOCUS ? L"%.1f m" : i == P_APERTURE ? L"f/%.3g" : i == P_EXPOSURE ? L"%+.2f" : L"%.2f", pic(i));
+        else if (i == P_RANGE) swprintf(v, n, pic(i) < 10 ? L"\u00B1%.2f%%" : L"\u00B1%.0f%%", pic(i));
+        else swprintf(v, n, i == P_FOCUS ? L"%.1f m" : i == P_BLUR ? fc::blurFmt(pic(i)) : i == P_EXPOSURE ? L"%+.2f" : L"%.2f", pic(i));
         return;
     }
     switch (r) {
@@ -1117,7 +1163,7 @@ static bool scan_addresses(const char* p, size_t size, DWORD stamp) {
         }
         q += 64;
     }
-    for (int i = 0; i < SYMS; i++) if (!found[i]) { logf("address file: %s not listed", g_sym[i].name); return false; }
+    for (int i = 0; i < SYMS; i++) if (!found[i] && i != FOCUS_VALUES) { logf("address file: %s not listed", g_sym[i].name); return false; }
     for (int i = 0; i < SYMS; i++) g_sym[i].rva = found[i];
     return true;
 }
@@ -1176,6 +1222,7 @@ static DWORD WINAPI worker(void*) {
     fc::pad::start();
     panel_setup();
     if (!find_addresses()) { logf("not hooking: this version of the game is laid out differently"); return 0; }
+    find_share();
     void** hand = (void**)((u8*)sym(CAMERA_VT) + SLOT_HANDOFF);
     void** tick = (void**)sym(TICK_TABLE);
     void** stream = (void**)((u8*)sym(STREAM_VT) + SLOT_STREAM);

@@ -17,7 +17,7 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 | Heading | Rows |
 |---|---|
 | Camera | Speed, Mouse / Controller sensitivity, Field of view, Roll, Free rotation, Game (paused / running) |
-| Depth of field | On / off, Focal distance, Aperture |
+| Depth of field | On / off, Focal distance, Intensity |
 | Picture | Exposure, Contrast, Saturation, Temperature, Tint |
 | Effects | Bloom, Vignette, Chromatic aberration, Grain |
 | Status (read-only) | Position, Heading / pitch, Areas loaded |

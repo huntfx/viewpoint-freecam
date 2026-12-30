@@ -120,6 +120,10 @@ Some rows are the same in every game:
 - **Free rotation** (On / Off) is in every camera that supports `FreeRotation`. R resets it to the files' value.
   - Switching keeps the current view. Within 1° of straight up / down, level mode goes back to the last view it could follow.
   - In level mode, roll stops at 90° either way (`fc::capRoll`), for Q / E, the controller and the panel's Roll row. Switching to level mode with more roll than that brings it back to 90°, same direction. Free rotation has no limit.
+- **Intensity** (`fc::BLUR_ROW`) is how strong the depth of field is, after Focal distance: the radius of the blur far behind the focus, in % of the picture's width. A press multiplies or divides it by 1.1.
+  - It starts at the game's own blur, or at 0.25% if the game has none.
+  - Moving the focus or zooming doesn't change it, and it must not change the brightness.
+- **Focus range** comes after Intensity, in games whose depth of field has a sharp zone. ±20% means sharp from 20% closer than the focal distance to 20% further away.
 - **Game** (`paused` / `running`) is the last row under Camera. ← / → does the same as the Pause key, once per press. R does nothing to it. Leave it out if the camera can't pause the game.
 
 ### Colours

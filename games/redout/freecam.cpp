@@ -25,6 +25,7 @@
 #include "freecam_common.h"   // common/viewpoint-freecam: log, settings files
 #include "fc_pad_unreal.h"
 #include "fc_rawmouse.h"
+#include "fc_unreal_dof.h"
 using fc::logf;
 
 typedef unsigned char u8;
@@ -600,7 +601,7 @@ const int OFF_POV_PP = 0x40;
 const int OFF_PP_SENSORWIDTH = 0x480, OFF_PP_MINFSTOP = 0x30C;  // DepthOfFieldSensorWidth (bit 0x16/0x80), MinFstop
 const int PP_BITS = 0x20;  // bOverride_ bits: bytes 0..0x1F (0x20: one other bit, 0x21.. BloomMethod, AutoExposureMethod)
 
-enum RowKind { K_SPEED, K_FOV, K_ROLL, K_FREE, K_LOOK, K_PAUSE, K_DOF, K_PP, K_VEC, K_APERTURE, K_SENSOR, K_AF, K_KL, K_KLI, K_MB, K_MBS };
+enum RowKind { K_SPEED, K_FOV, K_ROLL, K_FREE, K_LOOK, K_PAUSE, K_DOF, K_PP, K_VEC, K_BLUR, K_AF, K_KL, K_KLI, K_MB, K_MBS };
 struct Row {
     const wchar_t* cat;
     const wchar_t* name;
@@ -613,7 +614,6 @@ struct Row {
     const wchar_t* fmt;
     bool mul;
 };
-static const float APERTURES[] = {0.5f, 0.7f, 0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.4f, 1.6f, 1.8f, 2.0f, 2.2f, 2.5f, 2.8f, 4.0f, 5.6f, 8.0f, 11.0f, 16.0f, 22.0f, 32.0f, 45.0f, 64.0f};
 static constexpr Row ROWS[] = {
     {L"Camera", L"Speed", K_SPEED, 0, 0, 0, 1, 100000000, 1.25f, 3000, L"%.1f m/s", true},   // cm/s, shown in m/s
     {L"Camera", fc::LOOK_ROW, K_LOOK, 0, 0, 0, 0, 0, 0, 0, nullptr},
@@ -625,10 +625,8 @@ static constexpr Row ROWS[] = {
     // build 7: autofocus = focal distance follows the camera's distance to the ship (not in photo mode)
     {L"Depth of field", L"Focus on ship", K_AF, 0, 0, 0, 0, 1, 1, 0, nullptr},
     {L"Depth of field", L"Focal distance", K_PP, 0x484, 0x16, 0x08, 1, 10000000, 1.1f, 500, L"%.0f", true},
-    {L"Depth of field", L"Aperture", K_APERTURE, 0x308, 0x16, 0x10, 0.5f, 64, 1, 4, L"f/%.3g"},
-    // build 9: sensor width (mm). Same field of view + bigger sensor = longer lens = shallower depth of field.
-    // Default 24.576 (engine) while the panel's depth of field is on; 36 = full frame, 70 = IMAX-like.
-    {L"Depth of field", L"Sensor width", K_SENSOR, 0x480, 0x16, 0x80, 0.1f, 100000, 1.1f, 24.576f, L"%.1f mm", true},
+    // One row for f-number and sensor width (fc_panel.h, BLUR_ROW). Offset, bit and default are the f-number's.
+    {L"Depth of field", fc::BLUR_ROW, K_BLUR, 0x308, 0x16, 0x10, 0.01f, fc::BLUR_MAX, fc::BLUR_STEP, fc::BLUR_FSTOP, L"%.2f", true},
     // Exposure: 1, from r.DefaultFeature.AutoExposure.Bias (neither game's config changes it).
     {L"Picture", L"Exposure", K_PP, 0x314, 0x0A, 0x80, -15, 15, 0.1f, 1, L"%+.2f"},
     {L"Picture", L"Brightness", K_VEC, 0x60, 0x00, 0x40, 0, 20, 0.05f, 1, L"%.2f"},
@@ -648,11 +646,11 @@ static constexpr Row ROWS[] = {
     {L"Motion blur", L"Motion blur", K_MB, 0, 0, 0, 0, 1, 1, 0, nullptr},
     {L"Motion blur", L"Shutter speed", K_MBS, 0, 0, 0, 0, 100, 0.05f, 1, L"%.2f"},
 };
-const int R_LOOK = 1, R_PAUSE = 5, R_DOF = 6, R_AF = 7, R_FD = 8, R_AP = 9, R_SW = 10, R_CA = 19, R_CAO = 20, R_KL = 22, R_KLI = 23, R_MB = 24, R_MBS = 25;
+const int R_LOOK = 1, R_PAUSE = 5, R_DOF = 6, R_AF = 7, R_FD = 8, R_BLUR = 9, R_CA = 18, R_CAO = 19, R_KL = 21, R_KLI = 22, R_MB = 23, R_MBS = 24;
 static bool g_paused;   // the game is paused (looked up once a frame)
 const int NROWS = sizeof ROWS / sizeof ROWS[0];
-static_assert(ROWS[R_LOOK].kind == K_LOOK && ROWS[R_PAUSE].kind == K_PAUSE && ROWS[R_FD].off == 0x484 && ROWS[R_FD].kind == K_PP && ROWS[R_DOF].kind == K_DOF && ROWS[R_AF].kind == K_AF && ROWS[R_AP].kind == K_APERTURE &&
-              ROWS[R_SW].kind == K_SENSOR && ROWS[R_CA].off == 0x214 && ROWS[R_CAO].off == 0x218 && ROWS[R_KL].kind == K_KL && ROWS[R_KLI].kind == K_KLI && ROWS[R_MB].kind == K_MB &&
+static_assert(ROWS[R_LOOK].kind == K_LOOK && ROWS[R_PAUSE].kind == K_PAUSE && ROWS[R_FD].off == 0x484 && ROWS[R_FD].kind == K_PP && ROWS[R_DOF].kind == K_DOF && ROWS[R_AF].kind == K_AF && ROWS[R_BLUR].kind == K_BLUR &&
+              ROWS[R_CA].off == 0x214 && ROWS[R_CAO].off == 0x218 && ROWS[R_KL].kind == K_KL && ROWS[R_KLI].kind == K_KLI && ROWS[R_MB].kind == K_MB &&
               ROWS[R_MBS].kind == K_MBS, "row indices");
 
 static struct {
@@ -660,7 +658,8 @@ static struct {
     float val[NROWS];
     u8 snapBits[PP_BITS];  // previous camera's override bits and the managed fields, at switch-on
     float snapF[NROWS][4];
-    float snapMinFstop;    // not a row, but lowered with the aperture
+    float snapMinFstop;    // not rows, but written with the intensity
+    float snapSensor;
     Blendable snapBlend[16];
     int snapBlendN;
     float roll;
@@ -688,6 +687,7 @@ typedef bool (*PPVEncompasses_t)(void* self, const float* point, float sphereRad
 static struct {
     float val[NROWS][4];
     bool touched[NROWS];  // some volume at this spot overrides the field
+    float sensor;         // the volumes' DepthOfFieldSensorWidth (0 = not read)
     int volumes, used;
 } SC;
 
@@ -698,6 +698,7 @@ static void scene_update_raw() {
         float d = (ROWS[i].kind == K_DOF || i == R_FD) ? 0.0f : ROWS[i].def;  // engine focal distance default 0 = off
         val[i][0] = val[i][1] = val[i][2] = d; val[i][3] = 1;
     }
+    float sensor = fc::BLUR_SENSOR;
     int used = 0, num = 0;
     if (g_offPPVolumes && C.world) {
         void** data = *(void***)((u8*)C.world + g_offPPVolumes);
@@ -719,6 +720,7 @@ static void scene_update_raw() {
             }
             if (w <= 0) continue;
             used++;
+            if (pr.settings[0x16] & 0x80) sensor += (*(const float*)(pr.settings + OFF_PP_SENSORWIDTH) - sensor) * w;
             for (int i = 0; i < NROWS; i++) {
                 const Row& r = ROWS[i];
                 if (!is_pp_row(i) || !(pr.settings[r.bitByte] & r.bitMask)) continue;
@@ -730,6 +732,7 @@ static void scene_update_raw() {
     }
     memcpy(SC.val, val, sizeof val);
     memcpy(SC.touched, touched, sizeof touched);
+    SC.sensor = sensor;
     if (num != SC.volumes || used != SC.used) logf("scene post-process: %d volume(s) in the world, %d apply here", num, used);
     SC.volumes = num; SC.used = used;
 }
@@ -741,18 +744,30 @@ static void scene_update() {
     __try { scene_update_raw(); }
     __except (EXCEPTION_EXECUTE_HANDLER) {
         memset(SC.touched, 0, sizeof SC.touched);
+        SC.sensor = 0;
         if (fails++ < 5) logf("exception 0x%08lx reading the scene's post-process volumes", GetExceptionCode());
     }
     for (int i = 0; i < NROWS; i++)
         if ((SC.touched[i] ? SC.val[i][0] : -1e30f) != before[i]) { fc::panelRedraw(); break; }
 }
 
-static bool is_pp_row(int i) { RowKind k = ROWS[i].kind; return k == K_DOF || k == K_PP || k == K_VEC || k == K_APERTURE || k == K_SENSOR; }
+static bool is_pp_row(int i) { RowKind k = ROWS[i].kind; return k == K_DOF || k == K_PP || k == K_VEC || k == K_BLUR; }
 static bool is_fx_row(int i) { return ROWS[i].kind >= K_KL; }
 // Rows left out of the panel: photo mode's effects where they can't work at all (Redout 1 has no photo mode,
 // or the exe's functions don't match). In Redout 2 outside races they stay, but can't be used (row_off).
 static bool row_shown(int i) { return !(is_fx_row(i) && !FX.ok); }
 static bool snap_bit(int i) { return (P.snapBits[ROWS[i].bitByte] & ROWS[i].bitMask) != 0; }
+
+// The game's own lens, found the same way as base_value.
+static float base_value(int i);
+static float game_fstop() {
+    if (C.keepPP && snap_bit(R_BLUR)) return P.snapF[R_BLUR][0];
+    return SC.touched[R_BLUR] ? SC.val[R_BLUR][0] : fc::BLUR_FSTOP;
+}
+static float game_sensor() {
+    if (C.keepPP && (P.snapBits[0x16] & 0x80)) return P.snapSensor;
+    return SC.sensor > 0 ? SC.sensor : fc::BLUR_SENSOR;
+}
 
 // Value shown / used when the row hasn't been changed here: the inherited one if inheriting and the previous
 // camera overrode it, else the engine default.
@@ -763,7 +778,8 @@ static float base_value(int i) {
     if (r.kind == K_ROLL) return P.roll;
     if (r.kind == K_FREE) return fc::K.freeRotation ? 1.0f : 0.0f;
     if (is_fx_row(i)) return r.def;
-    if (r.kind == K_SENSOR && P.set[R_DOF] && P.val[R_DOF] != 0) return r.def;  // our depth of field: engine default
+    if (r.kind == K_BLUR)   // the game's own focus and field of view: the shown value doesn't follow the other rows
+        return base_value(R_DOF) != 0 ? fc::blurOf(game_fstop(), base_value(R_FD), C.startFov, game_sensor()) : fc::BLUR_START;
     if (r.kind == K_DOF) return ((C.keepPP && snap_bit(i) && P.snapF[i][0] > 0) || (SC.touched[i] && SC.val[i][0] > 0)) ? 1.0f : 0.0f;
     if (C.keepPP && snap_bit(i)) return P.snapF[i][0];
     if (SC.touched[i] && !(i == R_FD && SC.val[i][0] <= 0)) return SC.val[i][0];  // the level's volumes (build 13)
@@ -815,6 +831,7 @@ static void pp_snapshot(u8* pp, void* pc) {
     for (int i = 0; i < NROWS; i++)
         if (is_pp_row(i)) memcpy(P.snapF[i], pp + ROWS[i].off, ROWS[i].kind == K_VEC ? 16 : 4);
     P.snapMinFstop = *(float*)(pp + OFF_PP_MINFSTOP);
+    P.snapSensor = *(float*)(pp + OFF_PP_SENSORWIDTH);
     // previous camera's blendables (photo-mode filter / kinetic lines ...): their weights are put back with
     // inherit on and set to 0 with inherit off (only matters once the view's post-process weight is 1)
     BlendArray* a = (BlendArray*)(pp + OFF_PP_BLENDABLES);
@@ -833,12 +850,26 @@ static bool any_set() {
     return false;
 }
 
+// Any row changed that the lens depends on: from then on the blur is the Intensity row's, whatever the focus.
+static bool blur_ours() { return row_value(R_DOF) != 0 && (P.set[R_DOF] || P.set[R_FD] || P.set[R_BLUR] || af_on()); }
+// The Intensity row's lens: its f-number on the engine's default sensor.
+static void write_blur(u8* pp) {
+    float f = fc::blurFstop(row_value(R_BLUR), row_value(R_FD), C.fov), &minF = *(float*)(pp + OFF_PP_MINFSTOP);
+    *(float*)(pp + ROWS[R_BLUR].off) = f;
+    pp[ROWS[R_BLUR].bitByte] |= ROWS[R_BLUR].bitMask;
+    // DepthOfFieldMinFstop (engine default 1.2) is the widest the lens opens: lowered along, so f isn't cut off
+    if (f < minF || !(pp[0x16] & 0x20)) { minF = fminf(f, 1.2f); pp[0x16] |= 0x20; }
+    *(float*)(pp + OFF_PP_SENSORWIDTH) = fc::BLUR_SENSOR;
+    pp[0x16] |= 0x80;
+}
+
 // Rebuild the managed part of a view's post-process from the snapshot + the rows changed here.
 static void pp_apply(u8* pov) {
     u8* pp = pov + OFF_POV_PP;
     for (int i = 0; i < NROWS; i++)
         if (is_pp_row(i)) memcpy(pp + ROWS[i].off, P.snapF[i], ROWS[i].kind == K_VEC ? 16 : 4);
     *(float*)(pp + OFF_PP_MINFSTOP) = P.snapMinFstop;
+    *(float*)(pp + OFF_PP_SENSORWIDTH) = P.snapSensor;
     if (C.keepPP) memcpy(pp, P.snapBits, PP_BITS);
     else memset(pp, 0, PP_BITS);
     for (int i = 0; i < NROWS; i++) {
@@ -848,21 +879,11 @@ static void pp_apply(u8* pov) {
         if (r.kind == K_DOF) {
             if (v == 0) *(float*)(pp + r.off) = 0;  // focal distance 0 = depth of field off
             else {
-                int fd = R_FD, ap = R_AP;           // on: focal distance (or autofocus) and aperture rows' values
+                int fd = R_FD;                      // on: the focal distance row's value (or autofocus)
                 *(float*)(pp + ROWS[fd].off) = row_value(fd);
-                *(float*)(pp + ROWS[ap].off) = row_value(ap);
-                pp[ROWS[ap].bitByte] |= ROWS[ap].bitMask;
-                // the engine's DepthOfFieldMinFstop (default 1.2) is the widest the lens opens: lowered with the
-                // aperture so f-numbers below it aren't cut off (build 12)
-                if (row_value(ap) < *(float*)(pp + OFF_PP_MINFSTOP) || !(pp[0x16] & 0x20)) {
-                    *(float*)(pp + OFF_PP_MINFSTOP) = row_value(ap) < 1.2f ? row_value(ap) : 1.2f;
-                    pp[0x16] |= 0x20;
-                }
-                // the engine's default sensor width: an inherited one (pre-race intro camera) can make the
-                // sharp zone paper-thin with the free camera's own field of view (build 8; inferred)
-                *(float*)(pp + OFF_PP_SENSORWIDTH) = row_value(R_SW);
-                pp[0x16] |= 0x80;
             }
+        } else if (r.kind == K_BLUR) {
+            continue;                               // write_blur, below
         } else if (r.kind == K_VEC) {
             float* f = (float*)(pp + r.off);
             f[0] = f[1] = f[2] = v; f[3] = 1;
@@ -871,7 +892,8 @@ static void pp_apply(u8* pov) {
         }
         pp[r.bitByte] |= r.bitMask;
     }
-    // A switched-off depth of field must stay off even when its distance / aperture rows were changed after.
+    if (blur_ours()) write_blur(pp);
+    // A switched-off depth of field must stay off even when its distance / intensity rows were changed after.
     if (P.set[R_DOF] && P.val[R_DOF] == 0) *(float*)(pp + ROWS[R_DOF].off) = 0;
     // autofocus last, so it wins over an inherited depth of field and a hand-set focal distance (build 10 fix:
     // with the game's depth of field already on, the auto distance was shown but never written)
@@ -985,8 +1007,8 @@ static void af_update(void* pc) {
         static ULONGLONG lastLog;
         if (af_on() && GetTickCount64() - lastLog > 2000) {
             lastLog = GetTickCount64();
-            logf("autofocus: distance %.0f, camera (%.0f %.0f %.0f) fov %.1f, ship root (%.0f %.0f %.0f), aperture f/%.1f", d,
-                 C.x, C.y, C.z, C.fov, t[0], t[1], t[2], row_value(R_AP));
+            logf("autofocus: distance %.0f, camera (%.0f %.0f %.0f) fov %.1f, ship root (%.0f %.0f %.0f), blur intensity %.2f", d,
+                 C.x, C.y, C.z, C.fov, t[0], t[1], t[2], row_value(R_BLUR));
         }
     }
     if (AF.avail != was) fc::panelRedraw();
@@ -1026,6 +1048,7 @@ static void write_view(void* pcm) {
         v->fov = C.fov;
         pp_apply((u8*)v);
     }
+    fc::blurLimitRaise(blur_ours());
 }
 
 // Left / right on the selected row (dir -1 / +1), n steps (1, 5 or 0.2).
@@ -1034,14 +1057,6 @@ static void row_change(int i, int dir, float n) {
     float v = row_value(i);
     switch (r.kind) {
     case K_DOF: case K_AF: case K_KL: case K_MB: case K_FREE: v = v ? 0.0f : 1.0f; break;
-    case K_APERTURE: {
-        if (n < 1) { v = fmaxf(r.lo, fminf(r.hi, v * powf(1.26f, dir * n))); break; }   // between the listed ones (1.26 = 2/3 stop)
-        int k = 0, cnt = (int)(sizeof APERTURES / sizeof APERTURES[0]);
-        for (int j = 0; j < cnt; j++) if (fabsf(APERTURES[j] - v) < fabsf(APERTURES[k] - v)) k = j;
-        k += dir * (n > 1 ? 3 : 1);
-        v = APERTURES[k < 0 ? 0 : k >= cnt ? cnt - 1 : k];
-        break;
-    }
     default:
         if (r.mul) v *= powf(r.kind == K_SPEED ? fc::K.wheelStep : r.step, (float)(dir * n));
         else {
@@ -1057,8 +1072,8 @@ static void row_change(int i, int dir, float n) {
     else if (r.kind == K_ROLL) P.roll = v;
     else if (r.kind == K_FREE) { fc::K.freeRotation = v != 0; logf("free rotation %s", v != 0 ? "on" : "off"); }
     else { P.val[i] = v; P.set[i] = true; }
-    // changing the distance or aperture of a depth of field that's off switches it on (as in photo mode)
-    if ((i == R_FD || i == R_AP || i == R_SW) && row_value(R_DOF) == 0) { P.val[R_DOF] = 1; P.set[R_DOF] = true; }
+    // changing the distance or intensity of a depth of field that's off switches it on (as in photo mode)
+    if ((i == R_FD || i == R_BLUR) && row_value(R_DOF) == 0) { P.val[R_DOF] = 1; P.set[R_DOF] = true; }
     // autofocus on switches depth of field on; a manual focal distance (starting from the auto one) ends it
     if (i == R_AF && v != 0 && row_value(R_DOF) == 0) { P.val[R_DOF] = 1; P.set[R_DOF] = true; }
     if (i == R_FD && P.set[R_AF]) P.val[R_AF] = 0;
@@ -1080,7 +1095,7 @@ static void row_text(int i, wchar_t* v, int n) {
     float x = row_value(i);
     RowKind k = ROWS[i].kind;
     if (k == K_DOF || k == K_AF || k == K_KL || k == K_MB || k == K_FREE) wcscpy_s(v, n, x ? L"On" : L"Off");
-    else swprintf(v, n, ROWS[i].fmt, k == K_SPEED ? x / 100 : x);
+    else swprintf(v, n, k == K_BLUR ? fc::blurFmt(x) : ROWS[i].fmt, k == K_SPEED ? x / 100 : x);
     if (i == R_FD && af_on()) wcscat_s(v, n, L"  (auto)");
 }
 static void panel_view(fc::ViewInfo& v) {
@@ -1343,6 +1358,7 @@ static void ship_hud_forget() {   // its level is gone
 static void freecam_off(const char* why) {
     if (!C.on) return;
     C.on = false;
+    fc::blurLimitRaise(false);
     ignore_camera_cuts(false);
     stop_looking();
     __try {
@@ -1635,6 +1651,7 @@ static void freecam_frame() {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         logf("exception 0x%08lx in the free camera's frame update; switching it off", GetExceptionCode());
         C.on = false;
+        fc::blurLimitRaise(false);
         ignore_camera_cuts(false);
         stop_looking();
         fc::panelUpdate(g_hwnd, false);
@@ -1764,6 +1781,7 @@ static DWORD WINAPI worker(void*) {
     fc::pad::start();
     if (!find_engine()) return 0;
     bool found = find_freecam_code();
+    fc::blurLimitFind();
     panel_init();
     if (found) hook_peek();
     for (;;) {
@@ -1789,7 +1807,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 56 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 60 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

@@ -14,7 +14,7 @@ One DLL for both games. Keys and settings not listed here follow [the convention
 | Heading | Rows |
 |---|---|
 | Camera | Speed, Mouse / Controller sensitivity, Field of view, Roll, Free rotation, Game (paused / running) |
-| Depth of field | On / off, Focus on ship, Focal distance, Aperture, Sensor width |
+| Depth of field | On / off, Focus on ship, Focal distance, Intensity |
 | Picture | Exposure, Brightness, Contrast, Highlights, Shadows, Temperature, Tint |
 | Effects | Vignette, Chromatic aberration, Aberration offset, Grain, Kinetic lines and Kinetic intensity (Redout 2) |
 | Motion blur | Motion blur, Shutter speed (Redout 2) |

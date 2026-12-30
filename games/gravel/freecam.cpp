@@ -28,6 +28,7 @@
 #include "freecam_common.h"   // common/viewpoint-freecam: log, settings files
 #include "fc_pad_unreal.h"
 #include "fc_rawmouse.h"
+#include "fc_unreal_dof.h"
 using fc::logf;
 
 typedef unsigned char u8;
@@ -355,7 +356,7 @@ static void run_cmd(const wchar_t* cmd);
 // FMinimalViewInfo.PostProcessSettings (+0x40) every frame, and detail settings (console variables, tile streaming).
 // FPostProcessSettings in 4.17 (read from the exe's property data):
 // override bits are uint32 bitfields at +0..+0x13; fields from +0x14; size 0x500.
-enum RowKind { K_SPEED, K_LOOK, K_FOV, K_ROLL, K_FREE, K_PAUSE, K_DOF, K_PP, K_VEC };
+enum RowKind { K_SPEED, K_LOOK, K_FOV, K_ROLL, K_FREE, K_PAUSE, K_DOF, K_PP, K_VEC, K_BLUR };
 enum CvarConv { CV_SAME, CV_RECIP, CV_NEG };  // console value = shown value, 1 / shown value, -shown value
 struct Row {
     const wchar_t* cat;
@@ -384,7 +385,8 @@ static constexpr Row ROWS[] = {
     // method CircleDOF (2) with focal distance + f-stop, as the engine's camera actors do in 4.17
     {L"Depth of field", L"Depth of field", K_DOF, 0x428, 0x10, 0x80, 0, 1, false, 0, nullptr, 1, L"r.DepthOfFieldQuality"},
     {L"Depth of field", L"Focal distance", K_PP, 0x438, 0x0F, 0x08, 1, 1.1f, true, 1000, L"%.1f m", 0.01f},
-    {L"Depth of field", L"Aperture", K_PP, 0x430, 0x0F, 0x10, 0.01f, 1.2599f, true, 4, L"f/%.3g", 1},
+    // offset, bit and default are the f-number's (fc_panel.h, BLUR_ROW)
+    {L"Depth of field", fc::BLUR_ROW, K_BLUR, 0x430, 0x0F, 0x10, 0.01f, fc::BLUR_STEP, true, fc::BLUR_FSTOP, L"%.2f", 1, nullptr, CV_SAME, fc::BLUR_MAX},
     {L"Picture", L"Exposure", K_PP, 0x314, 0x09, 0x80, NO_LO, 0.1f, false, 0, L"%+.2f", 1},
     {L"Picture", L"Contrast", K_VEC, 0x30, 0x00, 0x08, 0, 0.05f, false, 1, L"%.2f", 1},
     {L"Picture", L"Saturation", K_VEC, 0x20, 0x00, 0x04, 0, 0.05f, false, 1, L"%.2f", 1},
@@ -396,12 +398,12 @@ static constexpr Row ROWS[] = {
     {L"Effects", L"Grain", K_PP, 0x3D0, 0x0B, 0x02, 0, 0.05f, false, 0, L"%.2f", 1},
 };
 const int NROWS = sizeof ROWS / sizeof ROWS[0];
-const int R_SPEED = 0, R_LOOK = 1, R_FOV = 2, R_ROLL = 3, R_FREE = 4, R_PAUSE = 5, R_DOF = 6, R_FD = 7, R_AP = 8;
+const int R_SPEED = 0, R_LOOK = 1, R_FOV = 2, R_ROLL = 3, R_FREE = 4, R_PAUSE = 5, R_DOF = 6, R_FD = 7, R_BLUR = 8;
 static bool g_paused;   // the game is paused (looked up once a frame)
 static_assert(ROWS[R_SPEED].kind == K_SPEED && ROWS[R_FOV].kind == K_FOV && ROWS[R_ROLL].kind == K_ROLL &&
               ROWS[R_FREE].kind == K_FREE &&
               ROWS[R_LOOK].kind == K_LOOK && ROWS[R_PAUSE].kind == K_PAUSE && ROWS[R_DOF].kind == K_DOF &&
-              ROWS[R_FD].off == 0x438 && ROWS[R_AP].off == 0x430, "row indices");
+              ROWS[R_FD].off == 0x438 && ROWS[R_BLUR].off == 0x430, "row indices");
 
 static struct {
     bool set[NROWS];      // changed here (post-process / console rows; cleared when the player opens the camera, kept across a level change)
@@ -422,7 +424,7 @@ static struct {
 struct Blendable { float w; u32 pad; void* obj; };
 struct BlendArray { Blendable* data; int num, max; };
 
-static bool is_pp_row(int i) { RowKind k = ROWS[i].kind; return k == K_DOF || k == K_PP || k == K_VEC; }
+static bool is_pp_row(int i) { RowKind k = ROWS[i].kind; return k == K_DOF || k == K_PP || k == K_VEC || k == K_BLUR; }
 static int pp_size(int i) { return ROWS[i].kind == K_VEC ? 16 : (ROWS[i].kind == K_DOF ? 1 : 4); }
 static bool stream_on() { return P.streamIni; }
 static bool fades_hidden() { return P.fadeIni; }
@@ -547,7 +549,7 @@ static bool snap_bit(int i) { return (P.snapBits[ROWS[i].bitByte] & ROWS[i].bitM
 static bool inherited(int i) { return C.keepPP && P.snapW > 0 && snap_bit(i); }
 
 // The game's value for a post-process row (not changed here).
-static float game_value(int i) {
+static float game_field(int i) {
     if (inherited(i)) return ROWS[i].kind == K_DOF ? (float)*(u8*)P.snapF[i] : P.snapF[i][0];
     if (SC.touched[i]) return SC.val[i][0];
     return ROWS[i].kind == K_DOF ? -1.0f : ROWS[i].def;  // K_DOF: -1 = method not set by the game
@@ -555,10 +557,14 @@ static float game_value(int i) {
 // Whether the game draws a depth of field: some part of the game's look sets the method or the focus.
 // (Not the renderer's exact rule, which also depends on the method's own sizes; the engine default is none.)
 static bool game_dof() {
-    static const int dofRows[] = {R_DOF, R_FD, R_AP};
+    static const int dofRows[] = {R_DOF, R_FD, R_BLUR};
     for (int i : dofRows)
         if (inherited(i) || SC.touched[i]) return true;
     return false;
+}
+static float game_value(int i) {
+    if (ROWS[i].kind != K_BLUR) return game_field(i);
+    return game_dof() ? fc::blurOf(game_field(i), game_field(R_FD), C.startFov) : fc::BLUR_START;
 }
 
 // Shown value <-> console value (both conversions are their own inverse).
@@ -613,6 +619,8 @@ static float row_value(int i) {
     default: return P.set[i] ? P.val[i] : game_value(i);
     }
 }
+// Any row changed that the lens depends on: from then on the blur is the Intensity row's, whatever the focus.
+static bool blur_ours() { return row_value(R_DOF) != 0 && (P.set[R_DOF] || P.set[R_FD] || P.set[R_BLUR]); }
 
 // The value isn't the starting one (what R gives): drawn white, else grey.
 static bool row_edited(int i) {
@@ -642,9 +650,9 @@ static void row_set(int i, float v) {
     }
     P.val[i] = v;
     P.set[i] = true;
-    // changing the focal distance or aperture: depth of field on (the game's, or the panel's own if the game has none)
-    if ((i == R_FD || i == R_AP) && P.set[R_DOF] && P.val[R_DOF] == 0) P.set[R_DOF] = false;
-    if ((i == R_FD || i == R_AP) && !P.set[R_DOF] && !game_dof()) { P.val[R_DOF] = 1; P.set[R_DOF] = true; }
+    // changing the focal distance or intensity: depth of field on (the game's, or the panel's own if the game has none)
+    if ((i == R_FD || i == R_BLUR) && P.set[R_DOF] && P.val[R_DOF] == 0) P.set[R_DOF] = false;
+    if ((i == R_FD || i == R_BLUR) && !P.set[R_DOF] && !game_dof()) { P.val[R_DOF] = 1; P.set[R_DOF] = true; }
     dof_quality_apply();
 }
 
@@ -737,17 +745,19 @@ static void pp_apply(u8* pov) {
             if (P.val[i] == 0) continue;  // off: r.DepthOfFieldQuality 0 (dof_quality_apply)
             pp[r.off] = 2;                // the panel's own: EDepthOfFieldMethod::DOFM_CircleDOF
             pp[r.bitByte] |= r.bitMask;
-            static const int fdAp[] = {R_FD, R_AP};
-            for (int j : fdAp) {  // with focal distance and aperture, set or the game's / default
-                *(float*)(pp + ROWS[j].off) = row_value(j);
-                pp[ROWS[j].bitByte] |= ROWS[j].bitMask;
-            }
+            *(float*)(pp + ROWS[R_FD].off) = row_value(R_FD);   // set, or the game's / default
+            pp[ROWS[R_FD].bitByte] |= ROWS[R_FD].bitMask;
             continue;
         }
+        if (r.kind == K_BLUR) continue;   // below
         float* f = (float*)(pp + r.off);
         if (r.kind == K_VEC) f[0] = f[1] = f[2] = f[3] = P.val[i];
         else *f = P.val[i];
         pp[r.bitByte] |= r.bitMask;
+    }
+    if (blur_ours()) {
+        *(float*)(pp + ROWS[R_BLUR].off) = fc::blurFstop(row_value(R_BLUR), row_value(R_FD), C.fov);
+        pp[ROWS[R_BLUR].bitByte] |= ROWS[R_BLUR].bitMask;
     }
 }
 
@@ -755,7 +765,7 @@ static void pp_apply(u8* pov) {
 static void row_text(int i, wchar_t* v, int n) {
     float x = row_value(i);
     if (ROWS[i].kind == K_DOF || ROWS[i].kind == K_FREE) wcscpy_s(v, n, x != 0 ? L"On" : L"Off");
-    else swprintf(v, n, ROWS[i].fmt, x * ROWS[i].show);
+    else swprintf(v, n, ROWS[i].kind == K_BLUR ? fc::blurFmt(x) : ROWS[i].fmt, x * ROWS[i].show);
 }
 static void panel_view(fc::ViewInfo& v) {
     v.x = C.x / 100; v.y = C.y / 100; v.z = C.z / 100;   // cm -> m
@@ -1577,7 +1587,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 40 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 44 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

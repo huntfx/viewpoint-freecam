@@ -17,7 +17,7 @@ The game gets no other keys or mouse buttons while the camera is on, so nothing 
 | Heading | Rows |
 |---|---|
 | Camera | Speed, Mouse / Controller sensitivity, Field of view, Roll, Free rotation, Game (paused / running) |
-| Depth of field | On / off, Focus on player, Focal distance, Aperture, Sensor width |
+| Depth of field | On / off, Focus on player, Focal distance, Intensity |
 | Picture | Exposure, Brightness, Contrast, Highlights, Shadows, Temperature, Tint |
 | Effects | Vignette, Chromatic aberration, Aberration offset, Grain, Stunt lines, Stunt intensity (the lines the game shows during stunts; 1 = the game's own strength) |
 | Status (read-only) | Position, Heading / pitch |
