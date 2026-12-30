@@ -63,7 +63,7 @@ typedef unsigned int u32;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 12;
+static const int BUILD = 13;
 
 // ---- places in the game's code and data (offsets from the exe's base) ----
 // Functions F_, calls CALL_, pause checks GATE_ and so on are in the code, G_ in the data: values in places.h.
@@ -774,8 +774,8 @@ static void move(float dt, bool focused, const fc::Controls& in) {
     LONG mx = InterlockedExchange(&C.mx, 0), my = InterlockedExchange(&C.my, 0);
     LONG wheel = InterlockedExchange(&C.wheel, 0);
     if (!focused) return;
-    if (wheel || in.notches) {
-        C.speed = fc::wheelSpeed(C.speed, (float)wheel / WHEEL_DELTA + in.notches, fc::K.wheelStep);
+    if (wheel) {
+        C.speed = fc::wheelSpeed(C.speed, (float)wheel / WHEEL_DELTA, fc::K.wheelStep);
         fc::panelRedraw();
     }
     if (_stricmp(fc::K.mouseLook, "hold") == 0 && !down(VK_RBUTTON)) mx = my = 0;
@@ -843,7 +843,6 @@ static void row_change(int r, int dir, float k) {   // k: steps (1, 5 or 0.2)
 }
 static void reset_fov() { C.fov = C.fovGame; C.fovSet = false; }
 static void reset_roll() { C.roll = 0; C.fr = false; }   // free: the frame is built again with no roll
-static void reset_view() { reset_roll(); reset_fov(); }
 static void row_reset(int r) {
     switch (r) {
     case R_SPEED: C.speed = S.speed; break;
@@ -875,7 +874,6 @@ static void panel_setup() {
     d.text = row_text;
     d.change = row_change;
     d.reset = row_reset;
-    d.resetView = reset_view;
     d.edited = row_edited;
     d.view = view_info;
     d.lookRow = R_LOOK;
@@ -903,7 +901,7 @@ static void camera_frame(void* mgr) {
         else if (C.lostSince && now - C.lostSince > 1000) turn_off(mgr, "the game has no camera: level change?");
     }
 
-    fc::Controls in = fc::controls(C.on, focused, fc::P.visible);
+    fc::Controls in = fc::controls(C.on, focused);
     if (C.on && (in.open || in.exit)) turn_off(mgr, in.open ? "open key" : "exit key");
     else if (!C.on && in.open) {
         if (src && cam && !rooms_loaded()) logf("F5 ignored: no level loaded (main menu?)");

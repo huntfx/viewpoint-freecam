@@ -43,7 +43,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 31;
+static const int BUILD = 32;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -442,8 +442,8 @@ static float frame_dt() {
 static void move(float dt, bool focused, const fc::Controls& in) {
     LONG mx = InterlockedExchange(&C.mx, 0), my = InterlockedExchange(&C.my, 0);
     LONG wheel = InterlockedExchange(&C.wheel, 0);
-    if (wheel || in.notches) {
-        C.speed = fc::wheelSpeed(C.speed, (float)wheel / WHEEL_DELTA + in.notches, fc::K.wheelStep);
+    if (wheel) {
+        C.speed = fc::wheelSpeed(C.speed, (float)wheel / WHEEL_DELTA, fc::K.wheelStep);
         logf("speed %.2f m/s", C.speed);
         fc::panelRedraw();
     }
@@ -516,7 +516,6 @@ static void reset_fov() {
     if (C.fovSet) C.fovRestore = true;
     C.fovSet = false;
 }
-static void reset_view() { C.roll = 0; C.fr = false; reset_fov(); }
 static void row_reset(int r) {
     switch (r) {
     case R_SPEED: C.speed = S.speed; break;
@@ -555,7 +554,6 @@ static void panel_setup() {
     d.text = row_text;
     d.change = row_change;
     d.reset = row_reset;
-    d.resetView = reset_view;
     d.edited = row_edited;
     d.off = row_off;
     d.view = view_info;
@@ -686,7 +684,7 @@ static void mgr_post_update(void* mgr) {
     void* cam = level ? E.getActiveCamera(level) : nullptr;
     if (cam && !*(void**)((u8*)cam + 8)) cam = nullptr;   // no engine object behind it
     bool focused = game_focused();
-    fc::Controls in = fc::controls(C.on, focused, fc::P.visible);
+    fc::Controls in = fc::controls(C.on, focused);
     before_update(level, cam, focused, in);
     g_origPostUpdate(mgr);
     if (C.on || C.needInit) {   // the game's update may have changed the drawn camera

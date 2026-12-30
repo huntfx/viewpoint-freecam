@@ -37,7 +37,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 28;
+static const int BUILD = 29;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -307,8 +307,8 @@ static float frame_dt() {
 static void move(float dt, bool focused, const fc::Controls& in) {
     LONG mx = InterlockedExchange(&C.mx, 0), my = InterlockedExchange(&C.my, 0);
     LONG wheel = InterlockedExchange(&C.wheel, 0);
-    if (wheel || in.notches) {
-        C.speed = fc::wheelSpeed(C.speed, (float)wheel / WHEEL_DELTA + in.notches, fc::K.wheelStep);
+    if (wheel) {
+        C.speed = fc::wheelSpeed(C.speed, (float)wheel / WHEEL_DELTA, fc::K.wheelStep);
         logf("speed %.2f m/s", C.speed);
         fc::panelRedraw();
     }
@@ -373,7 +373,6 @@ static void reset_fov() {
     if (C.fovSet) C.fovRestore = true;
     C.fovSet = false;
 }
-static void reset_view() { C.roll = 0; C.fr = false; reset_fov(); }
 static void row_reset(int r) {
     switch (r) {
     case R_SPEED: C.speed = S.speed; break;
@@ -405,7 +404,6 @@ static void panel_setup() {
     d.text = row_text;
     d.change = row_change;
     d.reset = row_reset;
-    d.resetView = reset_view;
     d.edited = row_edited;
     d.view = view_info;
     d.lookRow = R_LOOK;
@@ -476,7 +474,7 @@ static void before_controller() {
     }
     if (C.on && !C.needInit && state == 0) turn_off("the game left photo mode");
 
-    g_in = fc::controls(C.on, focused, fc::P.visible);
+    g_in = fc::controls(C.on, focused);
     if (!g_in.open && !g_in.exit) return;
     if (C.on) { turn_off(g_in.open ? "F5" : "Esc"); return; }
     if (!g_in.open) return;

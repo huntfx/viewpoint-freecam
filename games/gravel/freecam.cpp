@@ -775,7 +775,6 @@ static void panel_init() {
     d.game = L"Gravel";
     d.rows = NROWS; d.rowName = names; d.rowCat = cats;
     d.text = row_text; d.change = row_change; d.reset = row_reset; d.edited = row_edited;
-    d.resetView = [] { C.roll = 0; C.fov = C.startFov; };
     d.view = panel_view; d.status = panel_status;
     d.paused = [] { return g_paused; }; d.togglePause = toggle_pause;
     d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
@@ -1271,12 +1270,11 @@ static void speed_notches(float notches) {
 }
 // Controller buttons (key presses come from the window's messages); returns the frame's controls.
 static fc::Controls read_controls() {
-    fc::Controls in = fc::controls(C.on, GetForegroundWindow() == g_hwnd, fc::P.visible, fc::KeysFromMessages);
+    fc::Controls in = fc::controls(C.on, GetForegroundWindow() == g_hwnd, fc::KeysFromMessages);
     if (in.open) open_pressed("controller");
     else if (in.exit) freecam_off("controller");
     if (!C.on) return in;
     if (in.pause) toggle_pause();
-    if (in.notches) speed_notches((float)in.notches);
     fc::panelPoll(in);
     return in;
 }
@@ -1580,7 +1578,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 38 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 39 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

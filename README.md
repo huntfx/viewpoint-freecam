@@ -200,7 +200,7 @@ Vulkan games only. A Vulkan layer in the game's own process draws the panel into
    - Use `fc::K` for the shared keys and settings. Only add to `kShared` if a setting means the same in at least two games.
 6. **Controls:**
    - Call `fc::pad::hookImports()` in `DllMain`, and `fc::pad::start()` once the settings are loaded.
-   - Once a frame, call `fc::Controls in = fc::controls(cameraOn, gameFocused, fc::P.visible)` and use only what it returns.
+   - Once a frame, call `fc::Controls in = fc::controls(cameraOn, gameFocused)` and use only what it returns.
    - Add the mouse separately, as each game reads it its own way. `fc::mouseLook` turns the counts into degrees and notes that the mouse is being used.
    - If the game needs something different, set `fc::g_controlOptions` first.
 7. **Panel:**

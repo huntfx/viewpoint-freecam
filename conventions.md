@@ -19,15 +19,13 @@ Keys in **bold** can be changed under `[Keys]` in `%APPDATA%\viewpoint-freecam\s
 | Shift / Alt (hold) | Fly 4× faster / slower, roll 2× faster / 4× slower |
 | Mouse wheel | Change the flying speed |
 | Mouse | Look around |
-| Arrow keys | Look around, while the panel is hidden |
 | Z / X | Zoom in / out |
 | Q / E | Roll, if the game's camera can |
-| R | Reset roll and zoom, while the panel is hidden |
 | Tab (**Panel**) | Show / hide the settings panel |
 | Not set (**Pause**) | Pause / unpause the game, if the camera can, for example `Pause=F6`. The panel's Game row does the same |
 | Print Screen | Screenshot, if the game's engine has a command for it |
 
-While the panel is shown:
+These change the panel's rows. They work the same while it's hidden, so you can change something with the panel out of the picture:
 
 | Key | Action |
 |---|---|
@@ -53,9 +51,8 @@ Buttons in **bold** can be changed under `[Pad]` in the same files. PlayStation 
 | Back (**Panel**) | Show / hide the settings panel |
 | Start (**Pause**) | Pause / unpause the game |
 | B (**Exit**) | Return to the game |
-| Y (**Reset**) | Reset roll and zoom, or the selected row while the panel is shown |
-| D-pad up / down | Change the flying speed |
-| D-pad, panel shown | Select a row / change it. Fast and Slow change the step size |
+| D-pad | ↑ / ↓ select a row of the panel, ← / → change it. Fast and Slow change the step size. Works while the panel is hidden too |
+| Y (**Reset**) | Reset the selected row, panel shown or hidden |
 | Not set (**Open**) | Camera on / off, for example `Open=LS+RS` to click both sticks |
 
 Panel, Pause and Exit only work while the camera is on. Open isn't set because the game also sees the buttons used for it, so pick some it doesn't use.
@@ -82,9 +79,10 @@ Follow the section above and these rules when adding a game. If the game can't f
 
 ## Controls
 - The keys, buttons and speed factors are in `fc_controls.h`. Shift / Alt are ×4 / ×0.25 for flying and ×2 / ×0.25 for rolling, the same as Fast / Slow.
-- Mouse wheel: the speed is multiplied or divided by `WheelSpeedStep` (1.25) per notch (`fc::wheelSpeed`). The D-pad does one notch.
+- Mouse wheel: the speed is multiplied or divided by `WheelSpeedStep` (1.25) per notch (`fc::wheelSpeed`).
 - Zoom changes the field of view by 30° a second (`fc::zoom`). Roll is `RollSpeed` (45° a second).
 - `MouseSensitivity` is in degrees per mouse count, 0.1 in every game. `MouseLook` is `always`, or `hold` for only while the right button is held. With `always`, the right button does nothing: it must never pause mouse look.
+- The panel's keys and buttons do the same whether it's shown or hidden, so they can't be used for anything else.
 - Panel steps come from `fc::panelSteps`, and held keys repeat. Alt works in the panel in every game, even where it doesn't slow the flying.
 - Always hide the HUD while the camera is on, and bring it back when it goes off. There's no key or setting for it.
 

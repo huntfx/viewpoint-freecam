@@ -1639,7 +1639,6 @@ static void rowChange(int i, int dir, float k) {   // k: steps (1, 5 or 0.2)
     case R_CAVEL: g_caveLightOn = !g_caveLightOn; break;
     }
 }
-static void resetView() { S.fov = g_iniS.fov; }   // no roll in this game
 static void rowReset(int i) {
     const auto& d = g_iniS;
     switch (i) {
@@ -1706,7 +1705,7 @@ static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.game = L"Titan Quest";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
-    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.edited = rowEdited; d.off = rowOff;
+    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.edited = rowEdited; d.off = rowOff;
     d.view = viewInfo; d.paused = gamePaused; d.togglePause = togglePause; d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
     d.statusMax = 4; d.status = panelStatus; d.refresh = countAreas;
 }
@@ -1720,7 +1719,7 @@ static void __fastcall hookUpdate(void* cam, void* edx) {
 
         RECT rc;
         bool focused = gameFocused(&rc);
-        fc::Controls in = fc::controls(g_flying != 0, focused, fc::P.visible);
+        fc::Controls in = fc::controls(g_flying != 0, focused);
         if (in.open) {
             if (g_flying) { leaveFly(cam); InterlockedExchange(&g_flying, 0); }
             else {
@@ -1745,8 +1744,8 @@ static void __fastcall hookUpdate(void* cam, void* edx) {
         if (g_flying && focused) {
             wrapWindow(GetForegroundWindow());
             LONG w = InterlockedExchange(&g_wheel, 0);
-            if (w || in.notches) {
-                g_speed = fc::wheelSpeed(g_speed, (float)w / WHEEL_DELTA + in.notches, fc::K.wheelStep);
+            if (w) {
+                g_speed = fc::wheelSpeed(g_speed, (float)w / WHEEL_DELTA, fc::K.wheelStep);
                 logf("speed %.3g", g_speed);
             }
             g_anchor = {(rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2};
@@ -1893,7 +1892,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 94 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 95 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         applySettings();
         fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game

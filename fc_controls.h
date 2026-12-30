@@ -2,10 +2,10 @@
 // 64-bit.
 //
 // Every camera calls fc::controls() once a frame and uses only the result, so a key, a button and the rules around
-// them (faster / slower, what the panel takes over) are written once, here. Only reading the mouse stays with each game:
+// them (faster / slower, what works the panel) are written once, here. Only reading the mouse stays with each game:
 // each gets its movement from somewhere else; what it does with it is mouseLook().
 //
-//   fc::Controls in = fc::controls(cameraOn, gameFocused, panelShown);
+//   fc::Controls in = fc::controls(cameraOn, gameFocused);
 //   if (in.open) ...                              // buttons just pressed
 //   fc::Look mouse = fc::mouseLook(dx, dy);       // counts since the last frame, + = right / down
 //   yaw += in.lookRight * dt + mouse.right;       // rates: times the frame time
@@ -19,14 +19,13 @@ namespace fc {
 struct Controls {
     float fwd = 0, right = 0, up = 0;         // -1..1
     float speed = 1;                          // factor on the flying speed (Fast / Slow held)
-    float lookRight = 0, lookUp = 0;          // degrees a second (arrow keys, right stick)
+    float lookRight = 0, lookUp = 0;          // degrees a second (right stick)
     float roll = 0;                           // degrees a second, + = E, clockwise; Fast / Slow counted in
     float zoom = 0;                           // degrees of field of view a second, + = wider
-    int notches = 0;                          // speed steps this frame, as wheel notches (D-pad)
     bool fast = false, slow = false;          // held
     bool open = false, exit = false, pause = false, panel = false;   // just pressed
-    bool reset = false;                       // just pressed: the panel's row, or roll and zoom
-    int panelKey = 0;                         // panel shown: VK_UP / DOWN / LEFT / RIGHT pressed or repeating
+    bool reset = false;                       // just pressed: the panel's selected row
+    int panelKey = 0;                         // VK_UP / DOWN / LEFT / RIGHT pressed or repeating (panel shown or hidden)
     bool panelRepeat = false;                 // panelKey comes from holding it down
     float steps = 1;                          // how many steps panelKey changes a row by (panelSteps)
 };
@@ -34,7 +33,6 @@ struct Controls {
 // Where a game differs; set before the first frame.
 struct ControlOptions {
     int slowKey = VK_MENU;                    // 0 = no slow key (the game needs Alt)
-    float arrowYaw = 90, arrowPitch = 60;     // arrow keys, degrees a second
 };
 inline ControlOptions g_controlOptions;
 
@@ -87,7 +85,7 @@ inline float panelSteps() { return panelSteps(down(VK_SHIFT), down(VK_MENU)); } 
 // that is also where it hides them from the game; here they come from the controller only. Held keys are always read.
 enum KeySource { KeysPolled, KeysFromMessages };
 
-inline Controls controls(bool cameraOn, bool focused, bool panelShown, KeySource keys = KeysPolled) {
+inline Controls controls(bool cameraOn, bool focused, KeySource keys = KeysPolled) {
     struct Action {   // a key or a controller button
         Press key, button;
         bool operator()(int vk, bool buttonDown) { bool k = key.edge(vk && down(vk)), b = button.edge(buttonDown); return k || b; }
@@ -108,7 +106,7 @@ inline Controls controls(bool cameraOn, bool focused, bool panelShown, KeySource
     bool pOpen = open(polled ? K.open : 0, held(K.padOpen)), pExit = exit(polled ? K.exit : 0, held(K.padExit)),
          pPause = pause(polled ? K.pause : 0, held(K.padPause)), pPanel = panel(polled ? K.panel : 0, held(K.padPanel)),
          pReset = reset(polled ? 'R' : 0, held(K.padReset));
-    bool ad = polled && cameraOn && focused && panelShown;
+    bool ad = polled && cameraOn && focused;
     int keyDir = arrows(ad ? dirOf(down(VK_UP), down(VK_DOWN), down(VK_LEFT), down(VK_RIGHT)) : 0);
     int padDir = dpad(cameraOn && focused ? dirOf(held(PAD_UP), held(PAD_DOWN), held(PAD_LEFT), held(PAD_RIGHT)) : 0);
 
@@ -133,16 +131,9 @@ inline Controls controls(bool cameraOn, bool focused, bool panelShown, KeySource
     c.roll = clamp1(keyPair('E', 'Q') + amount(K.padRollRight) - amount(K.padRollLeft)) * K.rollSpeed *
              (c.fast ? kRollFast : c.slow ? kRollSlow : 1.0f);
     c.zoom = clamp1(keyPair('X', 'Z') + amount(K.padZoomOut) - amount(K.padZoomIn)) * kZoomDegPerSec;
-    if (panelShown) {
-        c.panelKey = padDir ? padDir : keyDir;
-        c.steps = panelSteps(c.fast, c.slow || down(VK_MENU));
-        c.panelRepeat = padDir ? !dpad.first : keyDir && !arrows.first;
-    }
-    else {
-        c.lookRight += keyPair(VK_RIGHT, VK_LEFT) * o.arrowYaw;
-        c.lookUp += keyPair(VK_UP, VK_DOWN) * o.arrowPitch;
-        c.notches = (padDir == VK_UP) - (padDir == VK_DOWN);
-    }
+    c.panelKey = padDir ? padDir : keyDir;
+    c.steps = panelSteps(c.fast, c.slow || down(VK_MENU));
+    c.panelRepeat = padDir ? !dpad.first : keyDir && !arrows.first;
     return c;
 }
 

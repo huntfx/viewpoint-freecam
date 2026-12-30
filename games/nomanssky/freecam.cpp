@@ -64,7 +64,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 50;
+static const int BUILD = 53;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -957,17 +957,6 @@ static void resetFov() {
     if (C.fovSet) { C.fovSet = false; C.fovRestore = true; }
     C.fov = C.gameFov;   // the next zoom starts from here
 }
-static void resetView() {   // upright about the planet's up, inside an atmosphere; in space there is no "level" to go back to
-    V3 W;
-    if (planet_up(C.pos, &W) >= 0) {
-        lvl_enter(W);
-        C.roll = 0;
-        C.F = C.fwdL;
-        C.Up = lvl_up(C.F, W);
-        C.R = lvl_right(C.F, C.Up);
-    }
-    resetFov();
-}
 static void rowReset(int i) {
     switch (i) {
     case R_SPEED: C.speed = g_iniS.speed; break;
@@ -990,7 +979,7 @@ static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.game = L"No Man's Sky";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
-    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.edited = rowEdited;
+    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.edited = rowEdited;
     d.lookRow = R_LOOK;
     d.view = viewInfo;
     d.pauseRow = R_PAUSE;
@@ -1057,12 +1046,11 @@ extern "C" void freecam_on_frame(void* mgr) {
 
     bool focused = game_focused();
     mouse_frame(C.on && focused);
-    g_in = fc::controls(C.on, focused, fc::P.visible);
+    g_in = fc::controls(C.on, focused);
     if (C.on && g_menuPause) {
         if (g_in.pause) toggle_pause();
         pause_watch();
     }
-    if (C.on && g_in.notches) { C.speed = fc::wheelSpeed(C.speed, (float)g_in.notches, fc::K.wheelStep); logf("speed %.2f m/s", C.speed); }
     {
         static LARGE_INTEGER last;
         LARGE_INTEGER now, freq;

@@ -14,7 +14,6 @@
 //   off(row)                  optional: row that can't do anything right now (e.g. a race-only effect outside a race):
 //                             name and value both grey, skipped by the selection, never changed or reset. Also asked
 //                             about pauseRow
-//   resetView()               R while the panel is hidden: roll and zoom back to normal
 //   shown(row)                optional: row left out (e.g. not available in this game / level)
 //   view(ViewInfo&)           the camera's position and direction, for the Status block under the rows
 //   pauseRow, paused(), togglePause()   the "Game" row (paused / running), if the camera can pause: the index of a row
@@ -23,7 +22,8 @@
 //   lookRow                   the look sensitivity row: the index of a row named LOOK_ROW. Shown and changed here: the
 //                             mouse's, or the right stick's while a controller is used
 //   status() / statusMax      optional: the game's own lines in the Status block, below the common ones (loading, memory...)
-//   refresh()                 optional: called twice a second while shown, to gather status data
+//   refresh()                 optional: called twice a second, to gather what status() and off() need
+// The keys and buttons work the same while the panel is hidden, so a row can be changed with the panel out of the picture.
 // Keys and controller: panelPoll() once a frame with fc::controls()'s result. A game whose window procedure gets the keys
 // (KeysFromMessages) also calls panelKeyDown() from there.
 #pragma once
@@ -144,7 +144,6 @@ struct PanelDef {
     void (*text)(int row, wchar_t* v, int n) = nullptr;
     void (*change)(int row, int dir, float steps) = nullptr;
     void (*reset)(int row) = nullptr;
-    void (*resetView)() = nullptr;
     bool (*edited)(int row) = nullptr;
     bool (*shown)(int row) = nullptr;
     bool (*off)(int row) = nullptr;
@@ -320,7 +319,7 @@ inline void panelSettle() {
 // repeat: the key is being held down (the pause row only takes the press itself, and R leaves it alone).
 inline bool panelPress(int vk, float steps, bool repeat = false) {
     const PanelDef& d = P.def;
-    if (!P.visible || d.rows <= 0) return false;
+    if (d.rows <= 0) return false;
     if (!panelRowUsable(P.sel) && (vk == VK_LEFT || vk == VK_RIGHT || vk == 'R')) {
         panelSettle();                                 // the press was meant for the row that just went, not the new one
         return true;
@@ -355,35 +354,29 @@ inline bool panelPress(int vk, float steps, bool repeat = false) {
 // The twice-a-second refresh, and at once when the game is paused / resumed (panelPoll calls it).
 inline void panelFrame() {
     DWORD now = GetTickCount();
-    if (P.visible) { panelDevice(); panelSettle(); }
-    if (P.visible && P.def.paused) {
+    panelDevice();
+    panelSettle();
+    if (P.def.paused) {
         bool p = P.def.paused();
         if (p != P.wasPaused) { P.wasPaused = p; panelRedraw(); }
     }
-    if (P.visible && now - P.lastRefresh >= 500) {
+    if (now - P.lastRefresh >= 500) {
         P.lastRefresh = now;
         if (P.def.refresh) P.def.refresh();
         panelRedraw();
     }
 }
 
-// R / the controller's Reset: the selected row, or roll and zoom while the panel is hidden.
-inline void panelReset() {
-    if (P.visible) panelPress('R', 1);
-    else if (P.def.resetView) { P.def.resetView(); logf("roll and zoom reset"); }
-}
-
 // A key press from the game's window procedure while the camera is on (the Panel key is the caller's: panelToggle).
 inline void panelKeyDown(int vk, bool repeat) {
-    if (vk == 'R') { if (!repeat) panelReset(); }
-    else panelPress(vk, panelSteps(), repeat);
+    if (vk != 'R' || !repeat) panelPress(vk, panelSteps(), repeat);
 }
 
 // Once a frame while the camera is on and the game has focus: show / hide, then the panel's keys and buttons.
 inline void panelPoll(const Controls& in) {
     if (in.panel) panelToggle();
     if (in.panelKey) panelPress(in.panelKey, in.steps, in.panelRepeat);
-    if (in.reset) panelReset();
+    if (in.reset) panelPress('R', 1);
     panelFrame();
 }
 

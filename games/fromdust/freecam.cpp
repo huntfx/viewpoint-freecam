@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 39
+#define BUILD 40
 
 #include <d3d9.h>
 
@@ -61,7 +61,6 @@ using fc::down;
 static struct {
     float speed = 40.0f;          // starting speed, world units a second (a map is about 768 across)
     float fov = 0;               // degrees; 0 = the game's own
-    float arrowSpeed = 90.0f;     // arrow-key look, degrees a second
     int blockKeys = 1;
     int blockMouse = 1;
 } S;
@@ -69,7 +68,6 @@ static struct {
 static fc::Setting kSettings[] = {
     SET("Camera", "Speed", fc::ST_FLOAT, speed, "Flying speed at the start, in world units a second (a map is about 768 units across). The mouse\nwheel changes it."),
     SET("Camera", "FieldOfView", fc::ST_FLOAT, fov, "Field of view in degrees while flying. 0 = the game's own. Z / X zoom in / out."),
-    SET("Camera", "ArrowLookSpeed", fc::ST_FLOAT, arrowSpeed, "Arrow-key look (panel hidden): degrees a second."),
     SET("Camera", "BlockGameKeys", fc::ST_INT, blockKeys, "1 = while flying, key presses don't reach the game."),
     SET("Camera", "BlockGameMouse", fc::ST_INT, blockMouse, "1 = while flying, mouse movement and clicks don't reach the game (the cursor stays where it was)."),
 };
@@ -589,7 +587,6 @@ static void wrapWindow(HWND w) {
 static void applySettings() {
     g_iniS = S;
     g_speed = S.speed;
-    fc::g_controlOptions.arrowYaw = fc::g_controlOptions.arrowPitch = S.arrowSpeed;
 }
 static void enterFly(BYTE* m) {
     fc::reloadSettings();
@@ -699,10 +696,10 @@ static void flyFrame(float dt, const RECT& rc, const fc::Controls& in) {
     }
     g_yaw = fmodf(g_yaw, 2 * 3.14159265f);
     if (in.zoom) S.fov = fc::zoom(S.fov > 0 ? S.fov : g_gameFocal / rad, in.zoom * dt);
-    // speed: wheel, D-pad
+    // speed: wheel
     LONG w = InterlockedExchange(&g_wheel, 0);
-    if (w || in.notches) {
-        g_speed = fc::wheelSpeed(g_speed, (float)w / WHEEL_DELTA + in.notches, fc::K.wheelStep);
+    if (w) {
+        g_speed = fc::wheelSpeed(g_speed, (float)w / WHEEL_DELTA, fc::K.wheelStep);
         fc::panelRedraw();
     }
     // move
@@ -800,7 +797,6 @@ static void rowChange(int i, int dir, float k) {   // k: steps (1, 5 or 0.2)
     case R_FREE: fc::K.freeRotation = !fc::K.freeRotation; break;
     }
 }
-static void resetView() { g_roll = 0; g_fr = false; S.fov = g_iniS.fov; }
 static void rowReset(int i) {
     switch (i) {
     case R_SPEED: g_speed = g_iniS.speed; break;
@@ -821,7 +817,7 @@ static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.game = L"From Dust";
     d.rows = NROWS; d.rowName = kRowName; d.rowCat = kRowCat;
-    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.resetView = resetView; d.edited = rowEdited;
+    d.text = rowText; d.change = rowChange; d.reset = rowReset; d.edited = rowEdited;
     d.view = viewInfo; d.paused = isPaused; d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
     d.off = rowOff;
     if (g_pauseApply) d.togglePause = togglePause;
@@ -853,7 +849,7 @@ static void cameraFrame(BYTE* m) {
     bool focused = gameFocused(&rc);
     if (focused) wrapWindow(GetForegroundWindow());
     bool keys = focused && inPlay;
-    fc::Controls in = fc::controls(g_flying && inPlay, keys, fc::P.visible);   // in the pause menu the controller is the game's
+    fc::Controls in = fc::controls(g_flying && inPlay, keys);   // in the pause menu the controller is the game's
     if (in.open) { if (g_flying) leaveFly("Open key"); else enterFly(m); }
     if (in.exit && g_flying) leaveFly("Exit key");
     if (in.pause && g_flying && !gameHeld()) setPause(!g_paused, "Pause key");

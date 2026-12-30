@@ -1405,13 +1405,9 @@ static void open_pressed(const char* what) {
     else freecam_on();
 }
 static void panel_toggle() { P.visible = !P.visible; panel_update(); }
-// Panel keys: arrows and R; `steps` = fc::panelSteps(). R with the panel hidden resets roll and zoom.
+// Panel keys: arrows and R; `steps` = fc::panelSteps(). The same with the panel hidden.
 static void panel_key(WPARAM wp, float steps, bool repeat = false) {
     if (repeat && ROWS[P.sel].kind == K_PAUSE && (wp == VK_LEFT || wp == VK_RIGHT)) return;   // held: one change only
-    if (!P.visible) {
-        if (wp == 'R') { C.roll = 0; C.fov = C.startFov; }
-        return;
-    }
     if (wp == VK_UP) P.sel = (P.sel + NROWS - 1) % NROWS;
     else if (wp == VK_DOWN) P.sel = (P.sel + 1) % NROWS;
     else if (wp == VK_LEFT) row_change(-1, steps);
@@ -1428,7 +1424,7 @@ static void speed_notches(float notches) {
 }
 // Controller buttons (key presses come from the window's messages); returns the frame's controls.
 static fc::Controls read_controls() {
-    fc::Controls in = fc::controls(C.on, GetForegroundWindow() == g_hwnd, P.visible, fc::KeysFromMessages);
+    fc::Controls in = fc::controls(C.on, GetForegroundWindow() == g_hwnd, fc::KeysFromMessages);
     if (in.open) open_pressed("controller");
     else if (in.exit) freecam_off("controller");
     if (!C.on) return in;
@@ -1436,7 +1432,6 @@ static fc::Controls read_controls() {
     if (in.pause) toggle_pause();
     if (in.panelKey) panel_key(in.panelKey, in.steps, in.panelRepeat);
     if (in.reset) panel_key('R', 1);
-    if (in.notches) speed_notches((float)in.notches);
     return in;
 }
 
@@ -1686,7 +1681,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 8 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 9 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

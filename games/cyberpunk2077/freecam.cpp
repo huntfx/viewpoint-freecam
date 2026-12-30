@@ -61,7 +61,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 7;
+static const int BUILD = 8;
 
 // ---- addresses ----
 enum Sym { HANDOFF, RECOMPUTE, FRUSTUM, TICK, TICK_TABLE, CAMERA_VT, TIME_VT, SLOW_VT, SLOW_SET, SLOW_UNSET,
@@ -554,8 +554,8 @@ static float frame_dt() {
 }
 static void move(float dt, bool focused, const fc::Controls& in) {
     LONG mx = InterlockedExchange(&g_mx, 0), my = InterlockedExchange(&g_my, 0), wheel = InterlockedExchange(&g_wheel, 0);
-    if (wheel || in.notches) {
-        C.speed = fc::wheelSpeed(C.speed, (float)wheel / WHEEL_DELTA + in.notches, fc::K.wheelStep);
+    if (wheel) {
+        C.speed = fc::wheelSpeed(C.speed, (float)wheel / WHEEL_DELTA, fc::K.wheelStep);
         fc::panelRedraw();
     }
     if (!focused) return;
@@ -669,7 +669,7 @@ static void frame(u8* cs) {
     }
     bool focused = game_focused();
     lock();
-    fc::Controls in = fc::controls(C.on, focused, fc::P.visible);
+    fc::Controls in = fc::controls(C.on, focused);
     const char* screen = C.on ? screen_up() : nullptr;
     if (screen) turn_off(screen, cs);
     else if (C.on && (in.open || in.exit)) turn_off(in.open ? "Open key" : "Exit key", cs);
@@ -1054,7 +1054,6 @@ static void row_reset(int r) {
     case R_FREE: fc::readSharedNow(&fc::K.freeRotation); break;
     }
 }
-static void reset_view() { row_reset(R_ROLL); row_reset(R_FOV); }
 static bool row_edited(int r) {
     if (r >= R_PICTURE) return g_pic[r - R_PICTURE].set && fc::differs(g_pic[r - R_PICTURE].own, g_pic[r - R_PICTURE].game);
     switch (r) {
@@ -1079,7 +1078,6 @@ static void panel_setup() {
     d.text = row_text;
     d.change = row_change;
     d.reset = row_reset;
-    d.resetView = reset_view;
     d.edited = row_edited;
     d.view = view_info;
     d.lookRow = R_LOOK;
