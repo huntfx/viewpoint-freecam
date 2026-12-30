@@ -25,7 +25,7 @@
 //    DllMain, before the game makes its Vulkan instance).
 //  - FreeRotation (shared setting; this game's default 1, as before): 0 = level turning about the planet's up at the
 //    camera (normalize(camera - planet centre)) while the camera is inside a planet's atmosphere: the nearest planet in
-//    the game's planet table (PLANETS_PATTERN) with distance from its centre < radius + AtmosphereHeight. Elsewhere
+//    the game's planet table (PLANETS_PATTERN) with distance from its centre < radius * (1 + AtmosphereRatio). Elsewhere
 //    (space) turning stays free.
 // Settings: %APPDATA%\viewpoint-freecam\settings.ini + NoMansSky.ini; log: %LOCALAPPDATA%\viewpoint-freecam\logs\NoMansSky.log
 // (common/viewpoint-freecam/fc_settings.h, fc_log.h).
@@ -46,7 +46,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 41;
+static const int BUILD = 43;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -62,9 +62,10 @@ static const char HUD_PATTERN[] = "80 78 4C 00 75 0F 48 8B 05 ?? ?? ?? ?? 0F B6 
 // code, both the same address: exe+0x724A030 in the 2026-12-21 exe). From +0x10, 0x30-byte slots per planet of the
 // current system: centre (3 floats, the same coordinates as the camera's absolute position), +0x10 radius. Unused
 // slots have radius 0. Live reads 2026-12-24: 6 planets; the one the player stood on had radius 130,048 with the
-// player 130,050..130,280 from its centre; the other five read 98,304 (real or a placeholder until loaded: unchecked).
+// player 130,050..130,280 from its centre. +0x340: the slots in use (ints), +0x380: how many (as the game's
+// own lookup, 0x142D1B1F0, goes through them). Other slots can keep the planets of the system before (seen 2026-12-30: 4 in use, slots 4 and 5 left over).
 static const char PLANETS_PATTERN[] = "4C 8D 44 24 20 41 B9 03 00 00 00 48 8D 54 24 40 48 8D 0D ?? ?? ?? ?? 0F 10 88 C0 03 00 00";
-const int PLANET_SLOTS = 16, PLANET_STRIDE = 0x30;
+const int PLANET_SLOTS = 16, PLANET_STRIDE = 0x30, PLANET_ORDER = 0x340, PLANET_COUNT = 0x380;
 static const u8 APPLY_START[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x44, 0x8B, 0x81};
 // at apply+0x99: mov rcx,[inputManager]
 static const int APPLY_INPUT_AT = 0x99;
@@ -98,14 +99,15 @@ static FlyUpdateFn g_origFlyUpdate;
 // ---- settings (NoMansSky.ini) ----
 static struct {
     float speed = 50.0f;   // metres a second
-    float atmosphere = 1276.0f;   // height above a planet's radius where level turning stops (game: AtmosphereEndHeight)
+    // Height where level turning stops, as a part of the planet's radius. 0.08 = the edge of the atmosphere as seen: the
+    // game draws that shell at radius * 1.08 on every planet (0x1416ACFBF: mulss radius, 1.08).
+    float atmosphere = 0.08f;
 } S;
 static fc::Setting kSettings[] = {
     {"Camera", "Speed", fc::ST_FLOAT, &S.speed, 0, "Flying speed at the start, in metres per second. The mouse wheel changes it."},
-    {"Camera", "AtmosphereHeight", fc::ST_FLOAT, &S.atmosphere, 0,
-     "With FreeRotation=0: turning stays level (about the planet's up) up to this height above a planet's surface\n"
-     "radius, and is free above it (space). 1276 = the game's own top of the atmosphere on normal planets\n"
-     "(AtmosphereEndHeight; gas giants: 2476)."},
+    {"Camera", "AtmosphereRatio", fc::ST_FLOAT, &S.atmosphere, 0,
+     "With FreeRotation=0: turning stays level (about the planet's up) up to this height above a planet's surface,\n"
+     "as a part of the planet's radius, and is free above it (space). 0.08 = the visible edge of the atmosphere."},
 };
 static const int kSettingCount = sizeof kSettings / sizeof *kSettings;
 static decltype(S) g_iniS;   // as read from the ini (the panel's R puts these back)
@@ -311,9 +313,17 @@ static void tidy() {
 
 // ---- FreeRotation=0: level turning about the planet's up ----
 // The planet whose atmosphere the camera is in: the one in the game's planet table with the lowest height above its
-// radius, if that is below AtmosphereHeight (50 units more to leave the planet it is already on, so the edge doesn't
+// radius, if that is below AtmosphereRatio * radius (4% more to leave the planet it is already on, so the edge doesn't
 // flicker). W = the up at the camera there. Returns the planet's slot, or -1 (space, no table, unreadable).
 // g_nearH / g_nearR / g_nearI: height above the radius, radius and slot of the nearest planet (for the log).
+static int planet_count() {   // slots in use; call inside __try
+    int n = *(const int*)(g_planets + PLANET_COUNT);
+    return n < 0 ? 0 : n > PLANET_SLOTS ? PLANET_SLOTS : n;
+}
+static int planet_slot(int k) {   // the k-th slot in use, -1 = not a slot
+    int i = ((const int*)(g_planets + PLANET_ORDER))[k];
+    return i >= 0 && i < PLANET_SLOTS ? i : -1;
+}
 static double g_nearH, g_nearR;
 static int g_nearI = -1;
 static int planet_up(V3 camPos, V3* W) {
@@ -323,7 +333,9 @@ static int planet_up(V3 camPos, V3* W) {
         int best = -1;
         double bestH = 0;
         V3 bestD = {0, 0, 0};
-        for (int i = 0; i < PLANET_SLOTS; i++) {
+        for (int k = 0, n = planet_count(); k < n; k++) {
+            int i = planet_slot(k);
+            if (i < 0) continue;
             const float* e = (const float*)(g_planets + 0x10 + i * PLANET_STRIDE);
             double r = e[4];
             if (!(r > 1000 && r < 1e7)) continue;
@@ -332,7 +344,7 @@ static int planet_up(V3 camPos, V3* W) {
             V3 d = camPos - c;
             double h = sqrt(dot(d, d)) - r;
             if (g_nearI < 0 || h < g_nearH) { g_nearI = i; g_nearH = h; g_nearR = r; }
-            if (h < S.atmosphere + (i == C.planet ? 50 : 0) && (best < 0 || h < bestH)) { best = i; bestH = h; bestD = d; }
+            if (h < r * S.atmosphere * (i == C.planet ? 1.04 : 1.0) && (best < 0 || h < bestH)) { best = i; bestH = h; bestD = d; }
         }
         if (best < 0 || dot(bestD, bestD) < 1) return -1;
         *W = norm(bestD);
@@ -344,7 +356,11 @@ static int planet_up(V3 camPos, V3* W) {
 static void log_planets() {
     if (!g_planets) { logf("planet table: not found"); return; }
     __try {
-        for (int i = 0; i < PLANET_SLOTS; i++) {
+        int n = planet_count();
+        logf("planet table: %d in use", n);
+        for (int k = 0; k < n; k++) {
+            int i = planet_slot(k);
+            if (i < 0) continue;
             const float* e = (const float*)(g_planets + 0x10 + i * PLANET_STRIDE);
             if (!(e[4] > 0)) continue;
             V3 d = C.pos - V3{e[0], e[1], e[2]};
