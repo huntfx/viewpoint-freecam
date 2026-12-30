@@ -56,13 +56,14 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 5;
+static const int BUILD = 6;
 
 // ---- addresses ----
 enum Sym { HANDOFF, RECOMPUTE, FRUSTUM, TICK, TICK_TABLE, CAMERA_VT, TIME_VT, SLOW_VT, SLOW_SET, SLOW_UNSET,
            STREAM_VT, STREAM_UPDATE, CAM_POS, CAM_TRANSFORM, PLAYER_VT, PLAYER_GET, CROWD_AREAS, CROWD_AREA, CROWD_FAR_1,
            CROWD_FAR_2, CROWD_FAR_3, CROWD_UPDATE, CROWD_REUSE_1, CROWD_REUSE_2, ENGINE, LISTENER, LISTENER_SEND, SOUND_PAUSE,
-           SOUND_RESUME, L_WATERMARK, L_NOTES, L_MENU, L_VIDEO, L_HUD, L_PHOTO, L_LOADING, SYMS };
+           SOUND_RESUME, CAM_ACTIVE, CAM_BLEND, CAM_FRUSTUM, DETAIL_VT, DETAIL_ATTACH, DETAIL_VIEW, ANIM_VIEW, FADE_VT, FADE_STEP,
+           L_WATERMARK, L_NOTES, L_MENU, L_VIDEO, L_HUD, L_PHOTO, L_LOADING, SYMS };
 struct Symbol { const char* name; const char* sha; u32 rva; };   // rva: in the exe with the time stamp below
 static Symbol g_sym[SYMS] = {
     {"camera hand-off", "37dd06b07413fc176aa3b36ff7ef9b4e8fe98b9801c8c3303b1cd5ef733a13a1", 0x23E4290},
@@ -94,6 +95,15 @@ static Symbol g_sym[SYMS] = {
     {"listener send", "d217b4471105c05a92bace5dbd51f10d999eec5e77ecdf3cba40eef2273feb85", 0x38C17F0},
     {"sound pause", "32f3b8f963d0206ea8c4772136a005149e465b915f32898ebe82d4faf116e344", 0x9FB080},
     {"sound resume", "0b7bcd691a0f1427026f850c892b5119e83958bebb61018bcba29555bbdc1e51", 0x9FB000},
+    {"active camera", "5b2e492710795d0678a0edfc4eb61a3bbaa2b113ed572500817934928cd2a3cd", 0x23E4E70},
+    {"blended camera transform", "b365196463aced9b9109128694d8410e5941efb05ca5581bc1a5b946754e15ae", 0x23E58F0},
+    {"camera view volume", "0dffdae3260b2ad370e320e3cd2f771d152a4a10e5f1e2c56dd3bd8a0cb02fb3", 0x23E5AE0},
+    {"model detail vtable", "81cba84d60b6d22933b0d32197769c164ebad2710d97753a17452d76e78e0776", 0x4694E70},
+    {"model detail start", "1a67bc99ca47121e38a3840f4543fc204ff4897c93cbab1ee6ed502187390d89", 0x1762EA0},
+    {"model detail viewpoint", "002012ce04e9c737af9322fedf84fed5e4cd2c1057a572fb0b5c65891cec3819", 0x1764110},
+    {"animation detail viewpoint", "0603851caa1fba52413ae5fec2f097a9ccab0dc5fa9a96342751a15b464780fd", 0x1899B20},
+    {"model fade vtable", "527c1e53f3227f45ba1821308f6a72b1e4778413d9fce8f42b9b8dfc333eb482", 0x49A7118},
+    {"model fade step", "24b8ed3a8d7e7a847a5325e882c47ede7d199fe3791025854ef2fcb16d3cd427", 0x33F24E0},
     {"watermark layer", "011f6a6d0ab2917a1669220d3f72cb39306de3d00305e09712a4b184cfca4291", 0x45045E8},
     {"notification layer", "6eee418086721393aeb5fd3bcc4d0662574ecd1d9d64db4f445e413bcd5fc7e2", 0x4516818},
     {"menu layer", "97aa4895e8cdf6cd9db3d56083c927a2e69ebad9735f3a985c7e58ade7987912", 0x452F890},
@@ -119,6 +129,9 @@ struct RenderView {          // camera system +0x60
 static_assert(offsetof(RenderView, fov) == 0x20 && offsetof(RenderView, zoom) == 0x2C, "RenderView layout");
 const int CS_GAME = 0x40, CS_VIEW = 0x60, CS_VIEWPROJ = 0x230, CS_FRUSTUM = 0x440, CS_COUNT = 0x54;
 const int SLOT_HANDOFF = 0x1D0, SLOT_CAM_POS = 0x218, SLOT_CAM_TRANSFORM = 0x238, SLOT_PLAYER = 0x1E0, SLOT_STREAM = 0x10;
+const int SLOT_CAM_ACTIVE = 0x210, SLOT_CAM_BLEND = 0x240, SLOT_CAM_FRUSTUM = 0x258, SLOT_DETAIL_ATTACH = 0x178, SLOT_FADE = 0x08;
+const int DT_CAMERA = 0x78, DT_POS = 0x124, DT_FOV = 0x130;   // model detail: camera system; float[3] and degrees, used when no camera is active
+const int SC_CLOCK = 0x18, SC_PART = 0x1C, SC_FADE = 0x267BB8;   // renderer's scene: fade clock (256ths of a fade), its fraction, seconds a fade takes
 const int LAYER_PLACE = 0x140, LAYER_SHOWN = 0xB0;   // UI layer: vtable slot (0 = screen, 1 = world), u8 it is visible
 const int TS_GAME = 0x40, TS_SLOW = 0xD0;          // time system: its game, the slow-down list
 const int GAME_KIND = 0xC0;                        // u8: 2 and 3 = the script function leaves time alone
@@ -194,6 +207,7 @@ static struct {
     bool fr;                   // FreeRotation: the view is the frame below (yaw / pitch / roll are filled in from it)
     fc::Frame F;
     float speed, fov, fovGame;
+    alignas(16) float viewProj[16];   // the drawn view's, for functions that ask between two frames
     RenderView game;           // the game's own view, as last written by its tick
     LARGE_INTEGER last;
     volatile bool wantPause;
@@ -277,6 +291,7 @@ static void write_view(u8* cs) {
     v->fov = C.fov;
     v->zoom = 1;
     refresh(cs);
+    memcpy(C.viewProj, cs + CS_VIEWPROJ, sizeof C.viewProj);
 }
 static void write_game_view(u8* cs) {
     memcpy(cs + CS_VIEW, &C.game, sizeof C.game);
@@ -692,6 +707,98 @@ static void** player_hook(void* self, void** out) {
     return g_playerOrig(self, out);
 }
 
+// ---- hooks: how detailed models are ----
+// The game picks each model's version by its distance from the active camera, which stays with the player. Without an
+// active camera it uses a place kept in the object that does this, so it gets that answer and our place.
+typedef void** (*CamActiveFn)(u8* cs, void** out);           // out: a counted pointer (object, counter)
+typedef u64 (*CamFrustumFn)(u8* cs, void* out);
+typedef u64 (*DetailAttachFn)(u8* self, void* game);
+typedef u64 (*FadeFn)(void* self, u8* frame);
+static CamActiveFn g_camActiveOrig;
+static CamTransformFn g_camBlendOrig;
+static CamFrustumFn g_camFrustumOrig;
+static DetailAttachFn g_detailAttachOrig;
+static FadeFn g_fadeOrig;
+static u8* volatile g_detail;   // the newest world's
+static u64 detail_attach_hook(u8* self, void* game) {
+    g_detail = self;
+    return g_detailAttachOrig(self, game);
+}
+static void** cam_active_hook(u8* cs, void** out) {
+    if (flying() && cs == C.cs) {
+        u32 fn = function_of(_ReturnAddress());
+        u8* d = g_detail;
+        if (fn && fn == g_sym[DETAIL_VIEW].rva && d && *(u8**)(d + DT_CAMERA) == cs) {
+            camera_transform((float*)(d + DT_POS), nullptr);
+            *(float*)(d + DT_FOV) = C.fov;
+            out[0] = out[1] = nullptr;
+            static volatile LONG said;
+            said_once(&said, "models as detailed as the camera's distance asks for");
+            return out;
+        }
+    }
+    return g_camActiveOrig(cs, out);
+}
+// Animation has its own idea of distance and of what is in view.
+static bool animation_asks(u8* cs, void* ret) {
+    if (!flying() || cs != C.cs) return false;
+    u32 fn = function_of(ret);
+    return fn && fn == g_sym[ANIM_VIEW].rva;
+}
+static u64 cam_blend_hook(u8* cs, float* a, float* b) {
+    u64 r = g_camBlendOrig(cs, a, b);
+    if (!animation_asks(cs, _ReturnAddress())) return r;
+    camera_transform(a, a + 4);
+    camera_transform(b, b + 4);
+    static volatile LONG said;
+    said_once(&said, "animated as seen from the camera");
+    return r;
+}
+static u64 cam_frustum_hook(u8* cs, void* out) {
+    u64 r = g_camFrustumOrig(cs, out);
+    if (!animation_asks(cs, _ReturnAddress())) return r;
+    alignas(16) float m[16];
+    AcquireSRWLockShared(&g_lock);
+    memcpy(m, C.viewProj, sizeof m);
+    ReleaseSRWLockShared(&g_lock);
+    ((FrustumFn)sym(FRUSTUM))(out, m);
+    return r;
+}
+// A changed model fades in on the game's clock, but the old one is removed on the real one: while paused the new one would
+// never appear. So the fade clock gets the real time then (the game's step adds next to nothing to it).
+static void run_fades(u8* frame) {
+    if (!(frame[0x30] & 2)) return;
+    void** view = *(void***)frame;
+    u8* scene = *(u8**)(((u8* (*)(void*))(*(void***)view)[4])(view) + 0xFB0);
+    if (!scene) return;
+    static struct { u8* scene; LONGLONG at; } seen[4];
+    static int next;
+    int i = 0;
+    while (i < 4 && seen[i].scene != scene) i++;
+    if (i == 4) { i = next++ & 3; seen[i] = {scene, 0}; }
+    LARGE_INTEGER now, hz;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&hz);
+    double dt = seen[i].at ? (double)(now.QuadPart - seen[i].at) / hz.QuadPart : 0;
+    seen[i].at = now.QuadPart;
+    if (!flying() || !(g_pauseSet || g_held)) return;
+    u32& clock = *(u32*)(scene + SC_CLOCK);
+    float& part = *(float*)(scene + SC_PART);
+    if (clock >= 0xFFFFF000) return;   // the game stops it here too
+    float step = part + (float)(dt < 0.1 ? dt : 0.1) * 255.0f / fmaxf(*(float*)(scene + SC_FADE), 0.001f);
+    u32 whole = (u32)step, to = clock + whole;
+    if ((clock ^ to) & 0xFFFFFF00) to &= 0xFFFFFF00;   // as the game: a new fade starts at its beginning
+    clock = to;
+    part = step - whole;
+    static volatile LONG said;
+    said_once(&said, "models fade in while paused");
+}
+static u64 fade_hook(void* self, u8* frame) {
+    static bool broken;
+    if (!broken && !guarded("model fades", run_fades, frame)) broken = true;
+    return g_fadeOrig(self, frame);
+}
+
 // ---- hooks: input ----
 static HWND g_hwnd;
 static volatile bool g_keyHeld[256];   // pressed while the game wasn't to know: hidden until let go
@@ -914,7 +1021,9 @@ static bool find_addresses() {
     struct { Sym table; int slot; Sym fn; } const checks[] = {
         {CAMERA_VT, SLOT_HANDOFF, HANDOFF}, {TICK_TABLE, 0, TICK}, {SLOW_VT, SLOW_SLOT_SET, SLOW_SET},
         {SLOW_VT, SLOW_SLOT_UNSET, SLOW_UNSET}, {STREAM_VT, SLOT_STREAM, STREAM_UPDATE},
-        {CAMERA_VT, SLOT_CAM_POS, CAM_POS}, {CAMERA_VT, SLOT_CAM_TRANSFORM, CAM_TRANSFORM}, {PLAYER_VT, SLOT_PLAYER, PLAYER_GET}};
+        {CAMERA_VT, SLOT_CAM_POS, CAM_POS}, {CAMERA_VT, SLOT_CAM_TRANSFORM, CAM_TRANSFORM}, {PLAYER_VT, SLOT_PLAYER, PLAYER_GET},
+        {CAMERA_VT, SLOT_CAM_ACTIVE, CAM_ACTIVE}, {CAMERA_VT, SLOT_CAM_BLEND, CAM_BLEND}, {CAMERA_VT, SLOT_CAM_FRUSTUM, CAM_FRUSTUM},
+        {DETAIL_VT, SLOT_DETAIL_ATTACH, DETAIL_ATTACH}, {FADE_VT, SLOT_FADE, FADE_STEP}};
     bool ok = true;
     for (auto& c : checks) {
         void* is = *(void**)((u8*)sym(c.table) + c.slot);
@@ -943,6 +1052,16 @@ static DWORD WINAPI worker(void*) {
     void** camPos = (void**)((u8*)sym(CAMERA_VT) + SLOT_CAM_POS);
     void** camTransform = (void**)((u8*)sym(CAMERA_VT) + SLOT_CAM_TRANSFORM);
     void** player = (void**)((u8*)sym(PLAYER_VT) + SLOT_PLAYER);
+    void** camActive = (void**)((u8*)sym(CAMERA_VT) + SLOT_CAM_ACTIVE);
+    void** camBlend = (void**)((u8*)sym(CAMERA_VT) + SLOT_CAM_BLEND);
+    void** camFrustum = (void**)((u8*)sym(CAMERA_VT) + SLOT_CAM_FRUSTUM);
+    void** detail = (void**)((u8*)sym(DETAIL_VT) + SLOT_DETAIL_ATTACH);
+    void** fade = (void**)((u8*)sym(FADE_VT) + SLOT_FADE);
+    g_camActiveOrig = (CamActiveFn)*camActive;
+    g_camBlendOrig = (CamTransformFn)*camBlend;
+    g_camFrustumOrig = (CamFrustumFn)*camFrustum;
+    g_detailAttachOrig = (DetailAttachFn)*detail;
+    g_fadeOrig = (FadeFn)*fade;
     g_camPosOrig = (CamPosFn)*camPos;
     g_camTransformOrig = (CamTransformFn)*camTransform;
     g_playerOrig = (PlayerFn)*player;
@@ -952,6 +1071,9 @@ static DWORD WINAPI worker(void*) {
     bool ok = fc::replacePointer(hand, (void*)&handoff_hook) && fc::replacePointer(tick, (void*)&tick_hook) &&
               fc::replacePointer(stream, (void*)&stream_hook) && fc::replacePointer(camPos, (void*)&cam_pos_hook) &&
               fc::replacePointer(camTransform, (void*)&cam_transform_hook) && fc::replacePointer(player, (void*)&player_hook) &&
+              fc::replacePointer(camActive, (void*)&cam_active_hook) && fc::replacePointer(camBlend, (void*)&cam_blend_hook) &&
+              fc::replacePointer(camFrustum, (void*)&cam_frustum_hook) && fc::replacePointer(detail, (void*)&detail_attach_hook) &&
+              fc::replacePointer(fade, (void*)&fade_hook) &&
               hook_layers(std::make_integer_sequence<int, LAYERS>());
     logf("camera hooks: %s", ok ? "ok" : "failed");
     void** listener = ok ? find_listener_slot() : nullptr;
