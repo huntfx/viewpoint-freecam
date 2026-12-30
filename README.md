@@ -163,6 +163,14 @@ The maths for `FreeRotation`.
 ### `fc_panel.h`
 The settings panel, painted with GDI and shown by `fc_overlay.h`. Handles rows, headings, colours, hidden rows, rows that can't be changed right now, the Status lines (`PanelDef::view`, plus the game's own) and the help lines. `fc::controls` works it (`panelPoll`), and `fc::K.panel` is the key that shows or hides it.
 
+### Unreal Engine games
+Code the Unreal cameras share. It uses names each game defines itself (offsets, camera state, panel rows), so these files are included in the middle of `freecam.cpp`, and each lists at its top what has to come before it.
+- `fc_unreal.h`: finding engine code, and the way to the player's controller. Include it after the offsets.
+- `fc_unreal_417.h`: Unreal 4.17 to 4.21 (Gravel, Fallen Order). Include it after the panel's rows and state.
+- `fc_unreal_426.h`: Unreal 4.26 and 4.27 (Redout, Severed Steel), in the same place.
+- `fc_unreal_camera.h`: mouse look, opening and closing. Included by the last two.
+- `fc_unreal_dof.h`: the depth of field's Intensity row.
+
 ### `fc_overlay.h`
 Puts the panel on screen. It's drawn into the game's frame from a `Present` hook in a Direct3D 11 or 12 game, which works in exclusive fullscreen, or by `fc_overlay_vk.h` in a Vulkan game. With other renderers, or `PanelInFrame=0`, it's a click-through window over the game.
 - `fc::surfaceUpdate`: call once a frame. `fc::surfaceRedraw`: call on a change.

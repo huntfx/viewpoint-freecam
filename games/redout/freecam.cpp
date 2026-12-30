@@ -24,7 +24,6 @@
 #include "proxies/xinput1_3/stub_names.h"
 #include "freecam_common.h"   // common/viewpoint-freecam: log, settings files
 #include "fc_pad_unreal.h"
-#include "fc_rawmouse.h"
 #include "fc_unreal_dof.h"
 using fc::logf;
 
@@ -34,14 +33,7 @@ typedef unsigned int u32;
 
 extern "C" void* g_real[];
 
-
 // ---- engine access ----
-struct FString { const wchar_t* data; int num; int max; };
-typedef void (*ExecuteConsoleCommandFn)(void* worldContext, const FString* cmd, void* pc);
-
-static ExecuteConsoleCommandFn g_exec;
-static void** g_gengine;  // address of the GEngine global
-
 const int OFF_ENGINE_GAMEVIEWPORT = 0x780;
 const int OFF_VIEWPORT_GAMEINSTANCE = 0x80;
 const int OFF_GAMEINSTANCE_LOCALPLAYERS = 0x38;
@@ -49,82 +41,16 @@ const int OFF_PLAYER_PLAYERCONTROLLER = 0x30;
 const int OFF_LOCALPLAYER_VIEWPORTCLIENT = 0x70;
 const int OFF_VIEWPORT_WORLD = 0x78;
 
+#include "fc_unreal.h"
+
 // ExecuteConsoleCommand's start; bytes 0x1b.. are `mov rcx, [rip+disp32]` loading GEngine.
 // Found in Redout 2 (0x1434DCBE0) and Redout 1 (0x142DF7190).
 static const char EXEC_PATTERN[] =
     "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B FA 49 8B D8 48 8B D1 45 33 C0 "
     "48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B F0 48 85 DB 75 ?? 48 85 C0 74 ?? 48 8B C8 E8";
 
-static u8* find_pattern(u8* start, size_t size, const char* pat) {
-    int bytes[128], n = 0;
-    for (const char* p = pat; *p;) {
-        while (*p == ' ') p++;
-        if (!*p) break;
-        if (p[0] == '?') { bytes[n++] = -1; p += 2; }
-        else { bytes[n++] = (int)strtoul(p, nullptr, 16); p += 2; }
-    }
-    u8* hit = nullptr;
-    for (size_t i = 0; i + n <= size; i++) {
-        int k = 0;
-        while (k < n && (bytes[k] < 0 || start[i + k] == bytes[k])) k++;
-        if (k == n) {
-            if (hit) return (u8*)1;  // not unique
-            hit = start + i;
-        }
-    }
-    return hit;
-}
-
-static bool find_engine() {
-    u8* base = (u8*)GetModuleHandleW(nullptr);
-    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
-    IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, s++) {
-        if (memcmp(s->Name, ".text", 5) != 0) continue;
-        u8* hit = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, EXEC_PATTERN);
-        if (hit == (u8*)1) { logf("pattern not unique"); return false; }
-        if (!hit) { logf("pattern not found"); return false; }
-        g_exec = (ExecuteConsoleCommandFn)hit;
-        u8* mov = hit + 0x1b;
-        g_gengine = (void**)(mov + 7 + *(int*)(mov + 3));
-        logf("ExecuteConsoleCommand at exe+0x%llx, GEngine global at exe+0x%llx",
-             (u64)(hit - base), (u64)((u8*)g_gengine - base));
-        return true;
-    }
-    logf("no .text section");
-    return false;
-}
-
-static void* rd(void* obj, int off) { return *(void**)((u8*)obj + off); }
-
-// Returns the local player's current controller, or null (logs why).
-static void* local_controller(void** viewportOut, bool quiet = false) {
-    void* engine = *g_gengine;
-    if (!engine) { if (!quiet) logf("GEngine not set yet"); return nullptr; }
-    void* vp = rd(engine, OFF_ENGINE_GAMEVIEWPORT);
-    if (!vp) { if (!quiet) logf("no GameViewport"); return nullptr; }
-    void* gi = rd(vp, OFF_VIEWPORT_GAMEINSTANCE);
-    if (!gi) { if (!quiet) logf("no GameInstance"); return nullptr; }
-    void** players = (void**)rd(gi, OFF_GAMEINSTANCE_LOCALPLAYERS);
-    int count = *(int*)((u8*)gi + OFF_GAMEINSTANCE_LOCALPLAYERS + 8);
-    if (!players || count < 1) { if (!quiet) logf("no local players (%d)", count); return nullptr; }
-    void* lp = players[0];
-    if (rd(lp, OFF_LOCALPLAYER_VIEWPORTCLIENT) != vp) {
-        if (!quiet) logf("sanity check failed: LocalPlayer.ViewportClient %p != GameViewport %p (offsets wrong?)",
-             rd(lp, OFF_LOCALPLAYER_VIEWPORTCLIENT), vp);
-        return nullptr;
-    }
-    *viewportOut = vp;
-    return rd(lp, OFF_PLAYER_PLAYERCONTROLLER);
-}
-
 const int OFF_PC_MYHUD = 0x2B0;         // APlayerController.MyHUD (reflection)
 const int OFF_CONTROLLER_PAWN = 0x250;  // AController.Pawn (reflection)
-
-static void run(void* vp, void* pc, const wchar_t* cmd) {
-    FString s = {cmd, (int)wcslen(cmd) + 1, (int)wcslen(cmd) + 1};
-    g_exec(vp, &s, pc);
-}
 
 // Pause key / panel row: the engine's Pause exec on the local controller (AGameModeBase allows pausing in standalone).
 static void toggle_pause() {
@@ -166,26 +92,7 @@ static void load_settings() {   // called once
     fc::loadSettings(game_id(), strcmp(game_id(), "Redout2") == 0 ? "Redout 2" : "Redout", kSettings, kSettingCount);
 }
 
-// Keys the window hook takes from the game (PrintScreen: handled apart).
-static bool is_action_key(WPARAM wp) { return (int)wp == fc::K.open || (int)wp == fc::K.pause; }
-
-static void screenshot() {
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp);
-        wchar_t w[256];
-        MultiByteToWideChar(CP_UTF8, 0, RS.prt, -1, w, 256);
-        if (!pc || !w[0]) return;
-        logf("PrintScreen: %s", RS.prt);
-        run(vp, pc, w);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logf("exception 0x%08lx while taking a screenshot", GetExceptionCode());
-    }
-}
-
 // ---- window hook ----
-static HWND g_hwnd;
-static WNDPROC g_orig;
 
 // ---- free camera (F5, since 2026-12-21) ----
 // The game's own controller stays in charge (the engine's own debug camera swaps it, which crashed the game,
@@ -229,22 +136,9 @@ static int g_offPPVolumes;  // UWorld.PostProcessVolumes (TArray of interface po
 // running behind ours while the world isn't paused and can set the bit; `and cl,1` is made `and cl,0` while flying.
 static const char CUT_PATTERN[] = "8B 88 ?? ?? ?? ?? C1 E9 0A 80 E1 01 88 8F";
 static u8* g_cutMask;   // the instruction's 1
-static void ignore_camera_cuts(bool ignore) {
-    DWORD old;
-    if (!g_cutMask || !VirtualProtect(g_cutMask, 1, PAGE_EXECUTE_READWRITE, &old)) return;
-    *g_cutMask = ignore ? 0 : 1;
-    VirtualProtect(g_cutMask, 1, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), g_cutMask, 1);
-}
 
-typedef void (*SetViewTargetFn)(void* pc, void* target, float blendTime, int blendFunc, float blendExp, bool lockOutgoing);
 static u64* g_nameFixed;        // static FName, filled the first time the engine reaches that code
 static int g_slotSetViewTarget;  // byte offset in the controller's vtable
-static DWORD g_gameThread;
-typedef bool (*IsGamePausedFn)(void* worldContext);
-typedef bool (*SetGamePausedFn)(void* worldContext, bool paused);
-static IsGamePausedFn g_isPaused;
-static SetGamePausedFn g_setPaused;
 const int OFF_HUD_FLAGS = 0x228;  // AHUD.bShowHUD = bit 0x02 of this byte (reflection SetBitFunc: or byte [rcx+0x228],2)
 const u8 HUD_SHOW_BIT = 0x02;
 
@@ -277,53 +171,9 @@ static struct {
     int retakes;
 } C;
 
-static u8* g_imageLo;
 // Redout 2 (exe name Redout2-*.exe)? Redout 1 has the same engine and the same core camera code, but no
 // photo mode and none of Redout 2's game classes, so the Redout 2-only parts (fixed exe addresses) stay off.
 static bool g_r2;
-static u8* g_imageHi;
-
-// UFunction exec thunk by name: UE's native-function table pairs a pointer to the ASCII name with the
-// thunk. Each name has two such entries; the other one is a short getter starting `sub rsp,28h; mov rax,[rip+..]`.
-static u8* find_thunk(const char* name) {
-    u8* base = g_imageLo;
-    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
-    IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
-    int nsec = nt->FileHeader.NumberOfSections;
-    size_t n = strlen(name) + 1;  // with the terminating zero
-    for (int i = 0; i < nsec; i++) {  // only the sections: gaps between them may be unreadable
-        u8* lo = base + s[i].VirtualAddress;
-        u8* hi = lo + s[i].Misc.VirtualSize;
-        for (u8* p = lo + 1; p + n < hi; p++) {
-            if (p[0] != (u8)name[0] || p[-1] != 0 || memcmp(p, name, n) != 0) continue;
-            for (int j = 0; j < nsec; j++) {
-                u8* qlo = base + s[j].VirtualAddress;
-                u8* qhi = qlo + s[j].Misc.VirtualSize;
-                for (u8* q = qlo; q + 16 <= qhi; q += 8) {
-                    if (*(u8**)q != p) continue;
-                    u8* thunk = *(u8**)(q + 8);
-                    if (thunk < base || thunk >= g_imageHi) continue;
-                    if (memcmp(thunk, "\x48\x83\xEC\x28\x48\x8B\x05", 7) == 0) continue;  // the getter
-                    return thunk;
-                }
-            }
-        }
-    }
-    logf("free camera: %s not found in the native-function table", name);
-    return nullptr;
-}
-
-// Target of the last `call rel32` (E8) before the function's `ret; int3`.
-static u8* last_call(u8* fn) {
-    if (!fn) return nullptr;
-    u8* target = nullptr;
-    for (int k = 0; k < 0x200 && !(fn[k] == 0xC3 && fn[k + 1] == 0xCC); k++)
-        if (fn[k] == 0xE8) {
-            u8* t = fn + k + 5 + *(int*)(fn + k + 1);
-            if (t >= g_imageLo && t < g_imageHi) target = t;
-        }
-    return target;
-}
 
 static bool find_freecam_code() {
     u8* base = (u8*)GetModuleHandleW(nullptr);
@@ -374,107 +224,18 @@ static bool find_freecam_code() {
     return ok;
 }
 
-// The game's own view-target changes are blocked while the camera is on (2026-12-21: before a race the
-// intro camera was set again every frame, so taking the view back each frame lost). Every route
-// (Blueprint SetViewTargetWithBlend, C++ APlayerController::SetViewTarget, sequencer camera cuts) ends in
-// the virtual APlayerCameraManager::SetViewTarget(NewTarget, TransitionParams*): vtable slot 0x768 in both
-// games (APlayerController::SetViewTarget calls [vtable+0x768] on its PlayerCameraManager; Redout 2
-// 0x1436D12E1, Redout 1 0x142FEC9F1; engine body Redout 2 0x14369E1D0). That slot is patched in the
-// camera manager's vtable; the hook remembers what the game wanted (given back at switch-off).
-const int SLOT_PCM_SETVIEWTARGET = 0x768;
-typedef void (*PcmSetViewTargetFn)(void* pcm, void* target, void* params);
-static struct { void** vt; PcmSetViewTargetFn orig; } g_svt[8];
-static int g_svtCount;
-static bool g_ownCall;
-static int g_blocked;
-
-static PcmSetViewTargetFn svt_orig(void* pcm) {
-    void** vt = *(void***)pcm;
-    for (int i = 0; i < g_svtCount; i++)
-        if (g_svt[i].vt == vt) return g_svt[i].orig;
-    return nullptr;
-}
-
-static void set_view_target(void* pc, void* target);
-static void write_view(void* pcm);
-
-// Build 5: the game's call is no longer swallowed. Redout 2's camera manager class (AT4CameraManager) does its
+// The game's own view-target changes run, and the free camera takes the view back straight away (svt_hook in
+// fc_unreal_426.h). Taking it back once a frame wasn't enough: before a race the intro camera is set again every frame.
+// APlayerController::SetViewTarget calls [vtable+0x768] on its PlayerCameraManager (Redout 2 0x1436D12E1, Redout 1
+// 0x142FEC9F1; engine body Redout 2 0x14369E1D0).
+// Don't swallow the game's call instead: Redout 2's camera manager class (AT4CameraManager) does its
 // own bookkeeping in SetViewTarget (exe+0x17976E0): it works out the ship behind the target and moves its ship
 // bindings (weak ship pointer +0x2A7C, the ship's OnExploded / OnDeathBy... / OnChassisHit events) to it.
-// Swallowing the call skipped that; a restart then crashed on the camera manager's null `CameraRoot`
-// component (+0x2A88). Now the game's call runs and the free camera takes
-// the view back straight away, before anything is drawn with the game's target.
-static void svt_hook(void* pcm, void* target, void* params) {
-    PcmSetViewTargetFn orig = svt_orig(pcm);
-    if (C.on && pcm == C.pcm && !g_ownCall) {
-        if (target && target != C.pc) C.restoreTarget = target;
-        if (g_blocked++ < 20)
-            logf("game's view-target change to %p let through, view taken back (return address exe+0x%llx)", target,
-                 (u64)((u8*)_ReturnAddress() - g_imageLo));
-        if (orig) orig(pcm, target, params);
-        set_view_target(C.pc, C.pc);
-        // A new view target starts with the camera manager's DefaultFOV (AssignViewTarget), after this frame's own
-        // write; the game does this every frame while it isn't paused, so the field of view was the default one then.
-        write_view(pcm);
-        return;
-    }
-    if (orig) orig(pcm, target, params);
-}
-
-static void hook_svt(void* pcm) {
-    void** vt = *(void***)pcm;
-    for (int i = 0; i < g_svtCount; i++)
-        if (g_svt[i].vt == vt) return;
-    if (g_svtCount == 8) { logf("free camera: too many camera manager classes, SetViewTarget not hooked"); return; }
-    void** slot = &vt[SLOT_PCM_SETVIEWTARGET / 8];
-    u8* fn = (u8*)*slot;
-    if (fn < g_imageLo || fn >= g_imageHi) { logf("free camera: camera manager vtable slot 0x768 not in the exe (%p)", fn); return; }
-    DWORD old;
-    if (!VirtualProtect(slot, 8, PAGE_READWRITE, &old)) { logf("free camera: VirtualProtect failed (%lu)", GetLastError()); return; }
-    g_svt[g_svtCount].vt = vt;
-    g_svt[g_svtCount].orig = (PcmSetViewTargetFn)fn;
-    g_svtCount++;
-    *slot = (void*)svt_hook;
-    VirtualProtect(slot, 8, old, &old);
-    logf("free camera: camera manager vtable exe+0x%llx: SetViewTarget (exe+0x%llx) hooked",
-         (u64)((u8*)vt - g_imageLo), (u64)(fn - g_imageLo));
-}
-
-static void set_view_target(void* pc, void* target) {
-    void** vt = *(void***)pc;
-    g_ownCall = true;
-    ((SetViewTargetFn)vt[g_slotSetViewTarget / 8])(pc, target, 0.0f, 0, 0.0f, false);
-    g_ownCall = false;
-}
-
-// A pointer the game might have freed while the camera was on: vtable inside the exe and not being destroyed
-// (UObject.ObjectFlags +8: RF_BeginDestroyed 0x8000, RF_FinishDestroyed 0x10000).
-static bool looks_alive(void* obj) {
-    if (!obj) return false;
-    __try {
-        u8* vt = *(u8**)obj;
-        if (vt < g_imageLo || vt >= g_imageHi) return false;
-        return (*(unsigned*)((u8*)obj + 8) & 0x18000) == 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-}
-
-static void apply_fixed_style(void* pcm) {
-    u64 fixed = *g_nameFixed;
-    if (!fixed) return;  // not initialized yet: the engine does that on the next frame
-    u64* style = (u64*)((u8*)pcm + OFF_PCM_CAMERASTYLE);
-    if (*style != fixed) { C.restoreStyle = *style; *style = fixed; }
-}
+// Without it, a restart crashed on the camera manager's null `CameraRoot` component (+0x2A88).
 
 // Redout 2's race camera manager class AT4CameraManager (vtable in the current exe) and its CameraRoot field.
 const u64 AT4_PCM_VTABLE = 0x47FE1B0;
 const int OFF_AT4_CAMERAROOT = 0x2A88;
-static u64 vt_of(void* obj) {
-    if (!obj) return 0;
-    __try {
-        u8* vt = *(u8**)obj;
-        return (vt >= g_imageLo && vt < g_imageHi) ? (u64)(vt - g_imageLo) : 1;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return 1; }
-}
 // Is obj of a Redout 2 class, given by its vtable's offset in Redout 2's exe? Always false in Redout 1.
 static bool is_r2_class(void* obj, u64 vtRva) { return g_r2 && vt_of(obj) == vtRva; }
 
@@ -559,9 +320,6 @@ static void fx_names() {
     for (int i = 0; i < 4; i++) ((FNameW_t)FX.fn[0])(&FX.nKL[i], KL_PARAMS[i], 1);
     FX.named = true;
 }
-
-struct Blendable { float w; u32 pad; void* obj; };
-struct BlendArray { Blendable* data; int num, max; };
 
 // Weight of `obj` in a view's blendables (appended when missing and w > 0).
 static void blend_set(u8* pp, void* obj, float w) {
@@ -667,7 +425,16 @@ static struct {
 
 // autofocus: the controller's pawn (the ship in a race) and the camera's distance to its root, every frame
 static struct { bool avail; float dist; void* pawn; } AF;
-static bool af_on() { return AF.avail && P.set[R_AF] && P.val[R_AF] != 0; }
+
+// What the level's post-process volumes set here (scene_update).
+static struct {
+    float val[NROWS][4];
+    bool touched[NROWS];  // some volume at this spot overrides the field
+    float sensor;         // the volumes' DepthOfFieldSensorWidth (0 = not read)
+    int volumes, used;
+} SC;
+
+#include "fc_unreal_426.h"
 
 // Scene values (build 13). A row the camera doesn't override shows "(scene)": until build 12 that was the engine
 // default, but the level's post-process volumes are blended in by the renderer too (Redout 1: a volume's
@@ -680,17 +447,6 @@ static bool af_on() { return AF.avail && P.set[R_AF] && P.val[R_AF] != 0; }
 //                     skip if dist < 0 or dist > BlendRadius; if BlendRadius >= 1: w *= 1 - dist / BlendRadius;
 //     if w > 0: each overridden field = lerp(field, volume's value, w)  (FSceneView::OverridePostProcessSettings)
 // The list's offset comes from UWorld::InsertPostProcessVolume (PPV_PATTERN; 0x578 in both games).
-static bool is_pp_row(int i);
-struct PPVProps { u8* settings; float priority, blendRadius, blendWeight; u8 enabled, unbound, pad[2]; };  // 0x18
-typedef PPVProps* (*PPVGetProps_t)(void* self, PPVProps* out);
-typedef bool (*PPVEncompasses_t)(void* self, const float* point, float sphereRadius, float* outDist);
-static struct {
-    float val[NROWS][4];
-    bool touched[NROWS];  // some volume at this spot overrides the field
-    float sensor;         // the volumes' DepthOfFieldSensorWidth (0 = not read)
-    int volumes, used;
-} SC;
-
 static void scene_update_raw() {
     float val[NROWS][4];
     bool touched[NROWS] = {};
@@ -751,23 +507,10 @@ static void scene_update() {
         if ((SC.touched[i] ? SC.val[i][0] : -1e30f) != before[i]) { fc::panelRedraw(); break; }
 }
 
-static bool is_pp_row(int i) { RowKind k = ROWS[i].kind; return k == K_DOF || k == K_PP || k == K_VEC || k == K_BLUR; }
 static bool is_fx_row(int i) { return ROWS[i].kind >= K_KL; }
 // Rows left out of the panel: photo mode's effects where they can't work at all (Redout 1 has no photo mode,
 // or the exe's functions don't match). In Redout 2 outside races they stay, but can't be used (row_off).
 static bool row_shown(int i) { return !(is_fx_row(i) && !FX.ok); }
-static bool snap_bit(int i) { return (P.snapBits[ROWS[i].bitByte] & ROWS[i].bitMask) != 0; }
-
-// The game's own lens, found the same way as base_value.
-static float base_value(int i);
-static float game_fstop() {
-    if (C.keepPP && snap_bit(R_BLUR)) return P.snapF[R_BLUR][0];
-    return SC.touched[R_BLUR] ? SC.val[R_BLUR][0] : fc::BLUR_FSTOP;
-}
-static float game_sensor() {
-    if (C.keepPP && (P.snapBits[0x16] & 0x80)) return P.snapSensor;
-    return SC.sensor > 0 ? SC.sensor : fc::BLUR_SENSOR;
-}
 
 // Value shown / used when the row hasn't been changed here: the inherited one if inheriting and the previous
 // camera overrode it, else the engine default.
@@ -785,9 +528,6 @@ static float base_value(int i) {
     if (SC.touched[i] && !(i == R_FD && SC.val[i][0] <= 0)) return SC.val[i][0];  // the level's volumes (build 13)
     return r.def;
 }
-static float row_value(int i) {
-    if (i == R_FD && af_on()) return AF.dist;
-    return (ROWS[i].kind == K_FOV || ROWS[i].kind == K_ROLL || ROWS[i].kind == K_FREE || !P.set[i]) ? base_value(i) : P.val[i]; }
 // Rows that can't do anything right now (fc_panel.h, PanelDef::off): photo mode's effects outside a race, the
 // autofocus without a ship, the aberration's offset without aberration.
 static bool row_off(int i) {
@@ -795,17 +535,6 @@ static bool row_off(int i) {
     if (ROWS[i].kind == K_AF) return !AF.avail;
     if (i == R_CAO) return row_value(R_CA) <= 0;
     return false;
-}
-// The value isn't the starting one (what R gives): drawn white, else grey.
-static bool row_edited(int i) {
-    if (i == R_FD && af_on()) return false;   // the autofocus' distance
-    switch (ROWS[i].kind) {
-    case K_FREE: return fc::freeEdited();
-    case K_ROLL: return fc::rolled(P.roll);
-    case K_FOV: return fc::differs(C.fov, C.startFov);
-    case K_SPEED: return fc::differs(C.speed, RS.speed);
-    default: return P.set[i] && fc::differs(row_value(i), base_value(i));
-    }
 }
 
 // Is `obj` one of photo mode's own blendables (its filter / kinetic lines)? Only those are inherited (build 11):
@@ -848,19 +577,6 @@ static bool any_set() {
     for (int i = 0; i < NROWS; i++) if (P.set[i] && is_pp_row(i)) return true;
     if (FX.avail && P.set[R_KL] && P.val[R_KL] != 0) return true;  // the kinetic-lines blendable needs weight 1
     return false;
-}
-
-// Any row changed that the lens depends on: from then on the blur is the Intensity row's, whatever the focus.
-static bool blur_ours() { return row_value(R_DOF) != 0 && (P.set[R_DOF] || P.set[R_FD] || P.set[R_BLUR] || af_on()); }
-// The Intensity row's lens: its f-number on the engine's default sensor.
-static void write_blur(u8* pp) {
-    float f = fc::blurFstop(row_value(R_BLUR), row_value(R_FD), C.fov), &minF = *(float*)(pp + OFF_PP_MINFSTOP);
-    *(float*)(pp + ROWS[R_BLUR].off) = f;
-    pp[ROWS[R_BLUR].bitByte] |= ROWS[R_BLUR].bitMask;
-    // DepthOfFieldMinFstop (engine default 1.2) is the widest the lens opens: lowered along, so f isn't cut off
-    if (f < minF || !(pp[0x16] & 0x20)) { minF = fminf(f, 1.2f); pp[0x16] |= 0x20; }
-    *(float*)(pp + OFF_PP_SENSORWIDTH) = fc::BLUR_SENSOR;
-    pp[0x16] |= 0x80;
 }
 
 // Rebuild the managed part of a view's post-process from the snapshot + the rows changed here.
@@ -915,7 +631,6 @@ static void pp_apply(u8* pov) {
         if (!inherited) blend_set(pp, FX.mid, 0);
     }
 }
-
 
 // Kinetic-lines parameters for an intensity, as photo mode's apply function does it (exe+0x1757E56..):
 // t = intensity * max(1, last key time of each of the four curves); each parameter = its curve at t.
@@ -1013,14 +728,6 @@ static void af_update(void* pc) {
     }
     if (AF.avail != was) fc::panelRedraw();
 }
-static void af_update_safe(void* pc) {
-    static int fails;
-    __try { af_update(pc); }
-    __except (EXCEPTION_EXECUTE_HANDLER) {
-        AF.avail = false;
-        if (fails++ < 5) logf("exception 0x%08lx in autofocus", GetExceptionCode());
-    }
-}
 
 static void fx_update_safe(void* pc) {
     af_update_safe(pc);
@@ -1082,14 +789,6 @@ static void row_change(int i, int dir, float n) {
     if (i == R_MBS && row_value(R_MB) == 0) { P.val[R_MB] = 1; P.set[R_MB] = true; }
 }
 
-static void row_reset(int i) {
-    if (ROWS[i].kind == K_SPEED) C.speed = RS.speed;
-    else if (ROWS[i].kind == K_FOV) C.fov = C.startFov;
-    else if (ROWS[i].kind == K_ROLL) P.roll = 0;
-    else if (ROWS[i].kind == K_FREE) fc::readSharedNow(&fc::K.freeRotation);
-    else P.set[i] = false;
-}
-
 // ---- the panel (fc_panel.h) ----
 static void row_text(int i, wchar_t* v, int n) {
     float x = row_value(i);
@@ -1097,18 +796,6 @@ static void row_text(int i, wchar_t* v, int n) {
     if (k == K_DOF || k == K_AF || k == K_KL || k == K_MB || k == K_FREE) wcscpy_s(v, n, x ? L"On" : L"Off");
     else swprintf(v, n, k == K_BLUR ? fc::blurFmt(x) : ROWS[i].fmt, k == K_SPEED ? x / 100 : x);
     if (i == R_FD && af_on()) wcscat_s(v, n, L"  (auto)");
-}
-static void panel_view(fc::ViewInfo& v) {
-    v.x = C.x / 100; v.y = C.y / 100; v.z = C.z / 100;   // cm -> m
-    v.heading = C.yaw; v.pitch = C.pitch;
-}
-// KeepLook=0: a line saying so (statusMax, set when the camera goes on).
-static int panel_status(fc::PanelLine* o, int max) {
-    if (max < 1) return 0;
-    o->name = L"Game's look";
-    wcscpy_s(o->value, L"ignored (KeepLook=0)");
-    o->color = fc::col::status;
-    return 1;
 }
 static void panel_init() {
     static const wchar_t *names[NROWS], *cats[NROWS];
@@ -1121,153 +808,6 @@ static void panel_init() {
     d.view = panel_view; d.status = panel_status;
     d.paused = [] { return g_paused; }; d.togglePause = toggle_pause;
     d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
-}
-
-static void stop_looking() {
-    if (!C.looking) return;
-    C.looking = false;
-    fc::rawMouseRelease();
-}
-
-static void start_looking() {
-    if (C.looking) return;
-    fc::rawMouseKeep(g_hwnd);
-    GetCursorPos(&C.anchor);
-    C.dx = C.dy = 0;
-    C.looking = true;
-}
-
-// ---- hiding the UMG widgets (menus, Redout 2's race HUD; build 14) ----
-// Every UMG widget on screen lives under one Slate widget, the viewport's SGameLayerManager: AddToViewport goes
-// into its overlay (UGameViewportClient.ViewportOverlayWidget), AddToPlayerScreen into its per-player canvas. It
-// is the child of the SViewport that draws the 3D scene, so hiding it hides all widgets and leaves the scene.
-// Read from both exes:
-//   UGameViewportClient::RemoveAllViewportWidgets (Redout 2 0x143452C50, Redout 1 0x142D6DDC0) pins
-//   TWeakPtr<SOverlay> ViewportOverlayWidget at +0x108 (+0x110 its reference controller) and
-//   TWeakPtr<IGameLayerManager> GameLayerManagerPtr at +0x118 / +0x120 (then calls ClearWidgets, slot +0x50).
-//   UWidget::SetVisibility (Redout 2 0x142FB6A70, Redout 1 0x1428CE390) calls SWidget::SetVisibility through
-//   Slate vtable slot +0x1D8 with a TAttribute<EVisibility> {value byte, bIsSet byte = 1, empty getter (8 + 4 bytes)}
-//   passed by address; EVisibility constants (Redout 2 0x145898B3C): Visible 0x19, Collapsed 2, Hidden 4,
-//   HitTestInvisible 1, SelfHitTestInvisible 0x11.
-// The layer-manager pointer points at its IGameLayerManager part, not its SWidget part. Slate creates widgets with
-// MakeShared, so the whole object starts right after the 0x10-byte reference controller; that is checked on the
-// overlay (a plain SWidget) first. The SWidget part is then the candidate whose vtable has the overlay's
-// SetVisibility in slot 0x1D8. If anything doesn't check out, only the overlay is hidden.
-// The widget's own visibility value is found by comparing its memory before and after SetVisibility(Hidden), and
-// given back at switch-off.
-const int OFF_GVC_OVERLAY = 0x108, OFF_GVC_OVERLAYREF = 0x110;
-const int OFF_GVC_LAYERMGR = 0x118, OFF_GVC_LAYERMGRREF = 0x120;
-const int SLATE_SETVISIBILITY = 0x1D8;
-const u8 VIS_VISIBLE = 0x19, VIS_HIDDEN = 0x04;
-struct VisAttr { u8 value; u8 isSet; u8 pad[6]; void* getterData; int getterSize; int pad2; };
-typedef void (*SlateSetVisFn)(void* widget, VisAttr* attr);
-static struct {
-    void* vp;        // viewport client the widget belongs to
-    void* ref;       // its reference controller (checked again before touching the widget)
-    void* widget;    // the SWidget that was hidden
-    u8 restore;      // its visibility before
-    bool hidden;
-} W;
-
-static bool valid_vis(u8 v) { return v == 0x19 || v == 2 || v == 4 || v == 1 || v == 0x11; }
-
-static bool in_image(void* p) { return (u8*)p >= g_imageLo && (u8*)p < g_imageHi; }
-
-// A shared widget pointer + its reference controller, if the widget is alive and laid out as MakeShared makes it.
-static void* slate_full_object(void* ref) {
-    if (!ref || !in_image(*(void**)ref)) return nullptr;
-    if (*(int*)((u8*)ref + 8) <= 0) return nullptr;  // shared count: 0 = being destroyed
-    return (u8*)ref + 0x10;
-}
-
-static void slate_set_vis(void* widget, u8 v) {
-    VisAttr a = {};
-    a.value = v;
-    a.isSet = 1;
-    SlateSetVisFn fn = (SlateSetVisFn)(*(void***)widget)[SLATE_SETVISIBILITY / 8];
-    fn(widget, &a);
-}
-
-// Finds the widget to hide: the layer manager's SWidget part, else the overlay. Null if neither checks out.
-static void* widgets_root(void* vp, void** refOut, const char** what) {
-    void* ov = rd(vp, OFF_GVC_OVERLAY);
-    void* ovRef = rd(vp, OFF_GVC_OVERLAYREF);
-    if (!ov || slate_full_object(ovRef) != ov || !in_image(*(void**)ov)) {
-        logf("widgets: viewport overlay %p (controller %p) doesn't look like a MakeShared widget; not hiding", ov, ovRef);
-        return nullptr;
-    }
-    void* setVis = (*(void***)ov)[SLATE_SETVISIBILITY / 8];
-    void* lm = rd(vp, OFF_GVC_LAYERMGR);
-    void* lmRef = rd(vp, OFF_GVC_LAYERMGRREF);
-    u8* full = (u8*)slate_full_object(lmRef);
-    if (lm && full && (u8*)lm >= full && (u8*)lm < full + 0x1000) {
-        // Interface first (pointer == object start): the SWidget part follows its 8-byte vtable pointer.
-        // SWidget first: it is the object start.
-        u8* cands[2] = {(u8*)lm == full ? full + 8 : full, (u8*)lm == full ? full : full + 8};
-        for (u8* c : cands) {
-            void* vt = *(void**)c;
-            if (in_image(vt) && ((void**)vt)[SLATE_SETVISIBILITY / 8] == setVis) {
-                *refOut = lmRef;
-                *what = "game layer manager";
-                logf("widgets: game layer manager %p (interface %p, SWidget part +0x%llx), overlay %p, SetVisibility %p",
-                     full, lm, (unsigned long long)(c - full), ov, setVis);
-                return c;
-            }
-        }
-    }
-    logf("widgets: game layer manager %p (controller %p) not recognised; hiding only the viewport overlay %p", lm, lmRef, ov);
-    *refOut = ovRef;
-    *what = "viewport overlay";
-    return ov;
-}
-
-static void widgets_hide(void* vp) {
-    if (W.hidden || !vp) return;
-    __try {
-        void* ref = nullptr;
-        const char* what = "";
-        u8* w = (u8*)widgets_root(vp, &ref, &what);
-        if (!w) return;
-        const int N = 0x300;  // SWidget's own fields come first; the visibility attribute is among them
-        static u8 before[N];
-        memcpy(before, w, N);
-        slate_set_vis(w, VIS_HIDDEN);
-        int found = -1;
-        for (int i = 8; i < N - 1; i++)
-            if (w[i] == VIS_HIDDEN && before[i] != VIS_HIDDEN && valid_vis(before[i]) && w[i + 1] == 1) { found = i; break; }
-        W.vp = vp;
-        W.ref = ref;
-        W.widget = w;
-        W.hidden = true;
-        if (found >= 0) {
-            W.restore = before[found];
-            logf("widgets hidden (%s; visibility field +0x%x was 0x%02x)", what, found, W.restore);
-        } else {
-            W.restore = VIS_VISIBLE;  // nothing changed: it was hidden already, or the field wasn't recognised
-            logf("widgets hidden (%s; previous visibility not found, will set Visible at switch-off)", what);
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logf("exception 0x%08lx hiding the widgets", GetExceptionCode());
-    }
-}
-
-static void widgets_show(void*) {
-    if (!W.hidden) return;
-    W.hidden = false;
-    __try {
-        void* engine = *g_gengine;
-        void* vp = engine ? rd(engine, OFF_ENGINE_GAMEVIEWPORT) : nullptr;
-        // The layer manager lives as long as the game window, so normally it is still the same one.
-        if (vp != W.vp || (rd(vp, OFF_GVC_LAYERMGRREF) != W.ref && rd(vp, OFF_GVC_OVERLAYREF) != W.ref) ||
-            !slate_full_object(W.ref)) {
-            logf("widgets: viewport or widget changed, nothing to show again");
-            return;
-        }
-        slate_set_vis(W.widget, W.restore);
-        logf("widgets shown (visibility 0x%02x)", W.restore);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logf("exception 0x%08lx showing the widgets", GetExceptionCode());
-    }
 }
 
 // ---- hiding Redout 1's race HUD (build 50) ----
@@ -1398,7 +938,7 @@ static void freecam_off(const char* why) {
     fc::panelUpdate(g_hwnd, false);
 }
 
-static void freecam_on(bool afterLevelChange = false) {
+static void freecam_on(bool afterLevelChange) {
     // Opened by the player: everything starts from the files (or the game's own look). Back by itself after a level
     // change: the player's values stay (a changed field of view too).
     float keptFov = afterLevelChange && C.fov != C.startFov ? C.fov : 0;
@@ -1480,26 +1020,6 @@ static void freecam_on(bool afterLevelChange = false) {
     }
 }
 
-static bool key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
-
-// After a level change (e.g. the race start), wait until the new controller has a camera manager and has
-// stayed the same for 60 frames, then switch on again from the new level's view.
-static void freecam_rearm() {
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp, true);
-        if (!pc || !rd(pc, OFF_PC_CAMERAMANAGER) || (pc == C.pc && rd(vp, OFF_VIEWPORT_WORLD) == C.world)) { C.rearmPc = nullptr; C.rearmFrames = 0; return; }
-        if (pc != C.rearmPc) { C.rearmPc = pc; C.rearmFrames = 0; return; }
-        if (++C.rearmFrames < 60) return;
-        C.rearm = false;
-        logf("new level's controller %p is stable: switching the free camera on again (without pausing)", pc);
-        freecam_on(true);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logf("exception 0x%08lx while waiting to switch the free camera on again", GetExceptionCode());
-        C.rearm = false;
-    }
-}
-
 // Diagnostics (build 5), every frame whether the camera is on or not: Redout 2's AT4CameraManager (vtable
 // exe+0x47FE1B0 in the current exe) keeps the ship's `CameraRoot` component at +0x2A88; a restart with it null
 // crashed (Crash 3). Log when it goes null or the view target becomes the controller itself (the first-person
@@ -1527,29 +1047,6 @@ static void cm_watch() {
         }
         lastPcm = pcm; lastRoot = root; lastTarget = target;
     } __except (EXCEPTION_EXECUTE_HANDLER) { lastPcm = nullptr; }
-}
-
-static void open_pressed(const char* what) {
-    if (C.on) freecam_off(what);
-    else if (C.rearm) { C.rearm = false; logf("%s: switching on again after the level change cancelled", what); }
-    else freecam_on();
-}
-static void speed_notches(float notches) {
-    C.speed = fc::wheelSpeed(C.speed, notches, fc::K.wheelStep);
-    if (C.speed < 1) C.speed = 1;
-    if (C.speed > 100000000) C.speed = 100000000;
-    logf("free camera speed %.0f", C.speed);
-    fc::panelRedraw();
-}
-// Controller buttons (key presses come from the window's messages); returns the frame's controls.
-static fc::Controls read_controls() {
-    fc::Controls in = fc::controls(C.on, GetForegroundWindow() == g_hwnd, fc::KeysFromMessages);
-    if (in.open) open_pressed("controller");
-    else if (in.exit) freecam_off("controller");
-    if (!C.on) return in;
-    if (in.pause) toggle_pause();
-    fc::panelPoll(in);
-    return in;
 }
 
 // Once per frame on the game thread, before the world tick.
@@ -1658,50 +1155,10 @@ static void freecam_frame() {
     }
 }
 
-// Import hook: Unreal pumps window messages on the game thread at the start of every frame with
-// PeekMessageW until it returns FALSE; that moment drives the free camera.
-typedef BOOL(WINAPI* PeekMessageWFn)(LPMSG, HWND, UINT, UINT, UINT);
-static PeekMessageWFn g_realPeek;
-
 static BOOL WINAPI peek_hook(LPMSG m, HWND h, UINT lo, UINT hi, UINT rm) {
     BOOL got = g_realPeek(m, h, lo, hi, rm);
     if (!got && GetCurrentThreadId() == g_gameThread) freecam_frame();  // also when off: cm_watch()
     return got;
-}
-
-static bool hook_peek() {
-    u8* base = (u8*)GetModuleHandleW(nullptr);
-    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
-    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    for (IMAGE_IMPORT_DESCRIPTOR* d = (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); d->Name; d++) {
-        if (_stricmp((char*)(base + d->Name), "user32.dll") != 0) continue;
-        IMAGE_THUNK_DATA* names = (IMAGE_THUNK_DATA*)(base + d->OriginalFirstThunk);
-        IMAGE_THUNK_DATA* slots = (IMAGE_THUNK_DATA*)(base + d->FirstThunk);
-        for (; names->u1.AddressOfData; names++, slots++) {
-            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
-            IMAGE_IMPORT_BY_NAME* ibn = (IMAGE_IMPORT_BY_NAME*)(base + names->u1.AddressOfData);
-            if (strcmp((char*)ibn->Name, "PeekMessageW") != 0) continue;
-            DWORD old;
-            VirtualProtect(&slots->u1.Function, 8, PAGE_READWRITE, &old);
-            g_realPeek = (PeekMessageWFn)slots->u1.Function;
-            slots->u1.Function = (ULONGLONG)peek_hook;
-            VirtualProtect(&slots->u1.Function, 8, old, &old);
-            logf("free camera: PeekMessageW import hooked");
-            return true;
-        }
-    }
-    logf("free camera: PeekMessageW import not found");
-    return false;
-}
-
-static bool is_cam_key(WPARAM vk) {
-    if ((int)vk == fc::K.panel) return true;
-    switch (vk) {
-    case 'W': case 'A': case 'S': case 'D': case 'Q': case 'E': case 'Z': case 'X': case 'R':
-    case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_SHIFT: case VK_CONTROL: case VK_SPACE:
-        return true;
-    }
-    return false;
 }
 
 // While the free camera is on: hide its keys and mouse controls from the game. Returns true if swallowed.
@@ -1745,35 +1202,6 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
     }
     }
     return false;
-}
-
-static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    if ((msg == WM_KEYDOWN || msg == WM_KEYUP) && is_action_key(wp)) {
-        if (msg == WM_KEYDOWN && !(lp & (1 << 30))) {
-            if ((int)wp == fc::K.open) open_pressed("F5");
-            else toggle_pause();
-        }
-        return 0;  // the game does not see the camera's keys (Open, Pause)
-    }
-    // Print Screen: Windows normally sends only the key-up (the key-down goes to the system), so act on that.
-    if (wp == VK_SNAPSHOT && (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP)) {
-        if (msg == WM_KEYUP || msg == WM_SYSKEYUP) screenshot();
-        return 0;
-    }
-    LRESULT res;
-    if (freecam_input(h, msg, wp, lp, &res)) return res;
-    return CallWindowProcW(g_orig, h, msg, wp, lp);
-}
-
-static BOOL CALLBACK find_window(HWND h, LPARAM out) {
-    DWORD pid;
-    GetWindowThreadProcessId(h, &pid);
-    if (pid != GetCurrentProcessId() || !IsWindowVisible(h)) return TRUE;
-    wchar_t cls[64];
-    GetClassNameW(h, cls, 64);
-    if (wcscmp(cls, L"UnrealWindow") != 0) return TRUE;
-    *(HWND*)out = h;
-    return FALSE;
 }
 
 static DWORD WINAPI worker(void*) {

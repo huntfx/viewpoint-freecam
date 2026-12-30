@@ -26,7 +26,6 @@
 #include "proxies/xinput1_3/stub_names.h"
 #include "freecam_common.h"   // shared code: log, settings files, panel, controls
 #include "fc_pad_unreal.h"
-#include "fc_rawmouse.h"
 #include "fc_unreal_dof.h"
 using fc::logf;
 
@@ -35,7 +34,6 @@ typedef unsigned long long u64;
 typedef unsigned int u32;
 
 extern "C" void* g_real[];
-
 
 // ---- engine layout (UE 4.21, read from the exe) ----
 const int OFF_ENGINE_GAMEVIEWPORT = 0x798;        // UEngine.GameViewport
@@ -99,31 +97,10 @@ static const struct { const char* name; u32 rva; const char* bytes; } CHECKS[] =
 const u32 RVA_CONSOLEMANAGER_LOAD = 0x1CCB600;  // mov rcx,[rip+disp32] (IConsoleManager::Singleton)
 const u32 RVA_EXEC = 0x1AB3FB0, RVA_ISPAUSED = 0x1A3C5C0, RVA_SETPAUSED = 0x1A44150;
 
-struct FString { const wchar_t* data; int num; int max; };
-typedef void (*ExecuteConsoleCommandFn)(void* worldContext, const FString* cmd, void* pc);
-typedef bool (*IsGamePausedFn)(void* worldContext);
-typedef bool (*SetGamePausedFn)(void* worldContext, bool paused);
+#include "fc_unreal.h"
 
-static u8* g_imageLo;
-static u8* g_imageHi;
-static ExecuteConsoleCommandFn g_exec;
-static IsGamePausedFn g_isPaused;
-static SetGamePausedFn g_setPaused;
-static void** g_gengine;
 static void** g_consoleManager;
 static bool g_ok;         // all checks passed
-static DWORD g_gameThread;
-
-static int parse_bytes(const char* pat, int* out) {
-    int n = 0;
-    for (const char* p = pat; *p;) {
-        while (*p == ' ') p++;
-        if (!*p) break;
-        if (p[0] == '?') { out[n++] = -1; p += 2; }
-        else { out[n++] = (int)strtoul(p, nullptr, 16); p += 2; }
-    }
-    return n;
-}
 
 static bool find_code() {
     u8* base = (u8*)GetModuleHandleW(nullptr);
@@ -154,90 +131,6 @@ static bool find_code() {
     return true;
 }
 
-static void* rd(void* obj, int off) { return *(void**)((u8*)obj + off); }
-static bool in_image(void* p) { return (u8*)p >= g_imageLo && (u8*)p < g_imageHi; }
-
-// What the DLL was doing (for the log when something goes wrong).
-static const char* g_stage = "";
-
-// __except filter: faults in the DLL's own reads are handled; an Unreal fatal error (RaiseException(1) from
-// UE_LOG Fatal / check) is passed on, so the game reports it as it would without the DLL.
-static int ex_filter(unsigned code) {
-    if (code == 1) {
-        logf("Unreal fatal error (exception code 1) while the free camera was %s: passed on to the game", g_stage);
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
-    return EXCEPTION_EXECUTE_HANDLER;
-}
-
-// Current value of a console variable (false if it doesn't exist in this build, e.g. r.ForceLOD in shipping).
-typedef void* (*FindConsoleVariableFn)(void* cm, const wchar_t* name);
-typedef float (*CvarGetFloatFn)(void* var);
-static bool cvar_get(const wchar_t* name, float* out) {
-    __try {
-        void* cm = g_consoleManager ? *g_consoleManager : nullptr;
-        if (!cm) return false;
-        void* var = ((FindConsoleVariableFn)(*(void***)cm)[SLOT_CM_FINDVARIABLE / 8])(cm, name);
-        if (!var) return false;
-        *out = ((CvarGetFloatFn)(*(void***)var)[SLOT_CV_GETFLOAT / 8])(var);
-        return true;
-    } __except (ex_filter(GetExceptionCode())) {
-        return false;
-    }
-}
-
-// The local player's controller, or null (logs why unless quiet).
-static void* local_controller(void** viewportOut, bool quiet = false) {
-    void* engine = *g_gengine;
-    if (!engine) { if (!quiet) logf("GEngine not set yet"); return nullptr; }
-    void* vp = rd(engine, OFF_ENGINE_GAMEVIEWPORT);
-    if (!vp) { if (!quiet) logf("no GameViewport"); return nullptr; }
-    void* gi = rd(vp, OFF_VIEWPORT_GAMEINSTANCE);
-    if (!gi) { if (!quiet) logf("no GameInstance"); return nullptr; }
-    void** players = (void**)rd(gi, OFF_GAMEINSTANCE_LOCALPLAYERS);
-    int count = *(int*)((u8*)gi + OFF_GAMEINSTANCE_LOCALPLAYERS + 8);
-    if (!players || count < 1) { if (!quiet) logf("no local players (%d)", count); return nullptr; }
-    void* lp = players[0];
-    if (rd(lp, OFF_LOCALPLAYER_VIEWPORTCLIENT) != vp) {
-        if (!quiet) logf("sanity check failed: LocalPlayer.ViewportClient %p != GameViewport %p (offsets wrong?)",
-                         rd(lp, OFF_LOCALPLAYER_VIEWPORTCLIENT), vp);
-        return nullptr;
-    }
-    *viewportOut = vp;
-    return rd(lp, OFF_PLAYER_PLAYERCONTROLLER);
-}
-
-static void run(void* vp, void* pc, const wchar_t* cmd) {
-    FString s = {cmd, (int)wcslen(cmd) + 1, (int)wcslen(cmd) + 1};
-    g_exec(vp, &s, pc);
-}
-
-static void run_cmd(const wchar_t* cmd) {
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp, true);
-        if (!pc) return;
-        logf("console: %ls", cmd);
-        run(vp, pc, cmd);
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx running %ls", GetExceptionCode(), cmd);
-    }
-}
-
-// Pause key / panel row.
-static void toggle_pause() {
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp);
-        if (!pc) return;
-        bool want = !g_isPaused(pc);
-        g_setPaused(pc, want);
-        logf("pause: %s asked for, game is %s", want ? "on" : "off", g_isPaused(pc) ? "paused" : "running");
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx while pausing", GetExceptionCode());
-    }
-}
-
 // ---- settings: %APPDATA%\viewpoint-freecam\JediFallenOrder.ini (this game's) + the shared settings.ini ----
 // Keys Open / Exit / Panel / Pause / Hud and the camera-on behaviour (pause, HUD, menus, previous look, panel) are
 // shared (fc::K, common/viewpoint-freecam/fc_settings.h). Read when the game starts and each time the camera goes on.
@@ -256,12 +149,8 @@ static fc::Setting kSettings[] = {
 static const int kSettingCount = sizeof kSettings / sizeof *kSettings;
 static const char* game_id() { return "JediFallenOrder"; }
 static void load_settings() { fc::loadSettings(game_id(), "Star Wars Jedi: Fallen Order", kSettings, kSettingCount); }
-// Keys the window hook takes from the game (Print Screen: handled apart).
-static bool is_action_key(WPARAM wp) { return (int)wp == fc::K.open || (int)wp == fc::K.pause; }
 
 // ---- free camera state ----
-static HWND g_hwnd;
-static WNDPROC g_orig;
 
 static struct {
     bool on;
@@ -290,8 +179,6 @@ static struct {
     bool fadeLogged;
     int updates;          // game camera updates seen since the camera went on
 } C;
-
-static void run_cmd(const wchar_t* cmd);
 
 // ---- settings panel (Tab) ----
 // Drawn and worked by the shared fc_panel.h; this supplies the rows. Rows: the camera itself, post-process overrides written into the view's
@@ -362,280 +249,56 @@ static struct {
     int snapBlendN;
 } P;
 
-struct Blendable { float w; u32 pad; void* obj; };
-struct BlendArray { Blendable* data; int num, max; };
-
-static bool is_pp_row(int i) { RowKind k = ROWS[i].kind; return k == K_DOF || k == K_PP || k == K_VEC || k == K_BLUR; }
-static int pp_size(int i) { return ROWS[i].kind == K_VEC ? 16 : (ROWS[i].kind == K_DOF ? 1 : 4); }
-static bool fades_hidden() { return P.fadeIni; }
-
-// ---- the game's look ----
-// Rows the panel hasn't changed show, and start from, what the game draws: its camera's own post-process when that is
-// kept (KeepLook), else the level's post-process volumes blended for the free camera's position, else the engine default.
-// The volumes are blended the way UWorld::AddPostProcessingSettings does it (rule read in 4.17 and 4.26):
-//   for each entry of UWorld.PostProcessVolumes (TArray<IInterface_PostProcessVolume*>, sorted by priority):
-//     props = GetProperties() (interface vtable +0x18); skip if !bIsEnabled; w = clamp(BlendWeight, 0, 1);
-//     if !bIsUnbound: EncompassesPoint(view location, 0, &dist) (+0x10); skip if dist < 0 or dist > BlendRadius;
-//                     if BlendRadius >= 1: w *= 1 - dist / BlendRadius;
-//     if w > 0: each overridden float = lerp(value, volume's, w); enums (DepthOfFieldMethod) are taken as they are.
+// ---- the game's look (fc_unreal_417.h) ----
 // GetProperties of the engine's two volume classes in this exe: APostProcessVolume exe+0x1C60AB0 (interface at actor
 // +0x398) and UPostProcessComponent exe+0x1957DC0 (interface +0x2C8). Props struct: Settings* +0, Priority +8,
 // BlendRadius +0xC, BlendWeight +0x10, bIsEnabled +0x14, bIsUnbound +0x15, and in this game one more dword at +0x18.
-// UWorld.PostProcessVolumes' offset isn't read from the code: the DLL finds it
-// in each world: the first TArray in UWorld whose entries are all interfaces with one of those GetProperties.
 const u32 RVA_PPV_GETPROPS_A = 0x1C60AB0, RVA_PPV_GETPROPS_B = 0x1957DC0;
-struct PPVProps { u8* settings; float priority, blendRadius, blendWeight; u8 enabled, unbound, pad[2]; u32 extra[4]; };  // 0x1C written; room to spare
-typedef PPVProps* (*PPVGetProps_t)(void* self, PPVProps* out);
-typedef bool (*PPVEncompasses_t)(void* self, const float* point, float sphereRadius, float* outDist);
+
+// ---- hiding the UMG widgets (menus, HUD) ----
+// All UMG widgets on screen sit under the viewport's SGameLayerManager (AddToPlayerScreen) or its overlay
+// (AddToViewport). UGameViewportClient fields, from RemoveAllViewportWidgets (exe+0x1A41A10):
+//   TWeakPtr<SOverlay> ViewportOverlayWidget +0xB8 (reference controller +0xC0),
+//   TWeakPtr<IGameLayerManager> GameLayerManagerPtr +0xC8 (+0xD0).
+// SWidget::SetVisibility is Slate vtable slot 0x1C8 (UWidget::SetVisibility exe+0x16F0CB0), taking a
+// TAttribute<EVisibility> by address: {u8 value, bool bIsSet at +1, empty getter delegate at +8}. EVisibility values
+// (exe+0x347AC54): Visible 0x19, Collapsed 2, Hidden 4, HitTestInvisible 1, SelfHitTestInvisible 0x11.
+// Every SWidget starts {vtable, TSharedFromThis WeakThis = {this, reference controller}}: the layer manager's SWidget
+// part is found by looking back from its interface pointer for that self-reference.
+const int OFF_GVC_OVERLAY = 0xB8, OFF_GVC_OVERLAYREF = 0xC0;
+const int OFF_GVC_LAYERMGR = 0xC8, OFF_GVC_LAYERMGRREF = 0xD0;
+const int SLATE_SETVISIBILITY = 0x1C8;
+const u8 VIS_VISIBLE = 0x19, VIS_HIDDEN = 0x04;
+typedef void (*SlateSetVisFn)(void* widget, void* attr);
 static struct {
-    float val[NROWS][4];
-    bool touched[NROWS];  // some volume at this spot overrides the field
-    void* world;          // world the list offset was found in
-    int off;              // UWorld.PostProcessVolumes (0 = none found)
-    int volumes, used;
-} SC;
+    void* vp;
+    void* ref;
+    void* widget;
+    u8 restore;
+    bool hidden;
+} W;
 
-static bool is_ppv(void* v) {
-    if (!v) return false;
+static void slate_set_vis(void* widget, u8 v) {
+    alignas(16) u8 attr[0x80] = {};
+    attr[0] = v;
+    attr[1] = 1;
+    ((SlateSetVisFn)(*(void***)widget)[SLATE_SETVISIBILITY / 8])(widget, attr);
+}
+
+#include "fc_unreal_417.h"
+
+// Pause key / panel row.
+static void toggle_pause() {
     __try {
-        void** vt = *(void***)v;
-        if (!in_image(vt)) return false;
-        void* gp = vt[3];
-        return gp == g_imageLo + RVA_PPV_GETPROPS_A || gp == g_imageLo + RVA_PPV_GETPROPS_B;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {  // a candidate that isn't a pointer to an object
-        return false;
+        void* vp = nullptr;
+        void* pc = local_controller(&vp);
+        if (!pc) return;
+        bool want = !g_isPaused(pc);
+        g_setPaused(pc, want);
+        logf("pause: %s asked for, game is %s", want ? "on" : "off", g_isPaused(pc) ? "paused" : "running");
+    } __except (ex_filter(GetExceptionCode())) {
+        logf("exception 0x%08lx while pausing", GetExceptionCode());
     }
-}
-
-static void scene_find_list() {
-    static int logged;
-    SC.world = C.world;
-    SC.off = 0;
-    for (int off = 0x100; off < 0x1000; off += 8) {
-        void** data = *(void***)((u8*)C.world + off);
-        int num = *(int*)((u8*)C.world + off + 8), max = *(int*)((u8*)C.world + off + 12);
-        if (!data || num <= 0 || num > 1024 || max < num || max > 4096) continue;
-        bool all = true;
-        for (int k = 0; k < num && all; k++) all = is_ppv(data[k]);
-        if (all) { SC.off = off; break; }
-    }
-    if (SC.off) { logf("game's look: UWorld.PostProcessVolumes found at +0x%x", SC.off); logged = 0; }
-    else if (logged++ == 0) logf("game's look: no post-process volume list in this world yet (rows show the engine defaults; looked for again every 2 s)");
-}
-
-static void scene_update_raw() {
-    static int frames;
-    if (SC.world != C.world || (!SC.off && ++frames % 120 == 0)) scene_find_list();
-    float val[NROWS][4];
-    bool touched[NROWS] = {};
-    for (int i = 0; i < NROWS; i++) { val[i][0] = val[i][1] = val[i][2] = ROWS[i].def; val[i][3] = 1; }
-    int used = 0, num = 0;
-    if (SC.off) {
-        void** data = *(void***)((u8*)C.world + SC.off);
-        num = *(int*)((u8*)C.world + SC.off + 8);
-        if (num < 0 || num > 1024) num = 0;
-        for (int k = 0; k < num && data; k++) {
-            void* v = data[k];
-            if (!is_ppv(v)) continue;
-            void** vt = *(void***)v;
-            PPVProps pr = {};
-            ((PPVGetProps_t)vt[3])(v, &pr);
-            if (!pr.enabled || !pr.settings) continue;
-            float w = pr.blendWeight < 0 ? 0 : pr.blendWeight > 1 ? 1 : pr.blendWeight;
-            if (!pr.unbound) {
-                float pt[3] = {C.x, C.y, C.z}, dist = 0;
-                ((PPVEncompasses_t)vt[2])(v, pt, 0.0f, &dist);
-                if (dist < 0 || dist > pr.blendRadius) continue;
-                if (pr.blendRadius >= 1) w *= 1 - dist / pr.blendRadius;
-            }
-            if (w <= 0) continue;
-            used++;
-            for (int i = 0; i < NROWS; i++) {
-                const Row& r = ROWS[i];
-                if (!is_pp_row(i) || !(pr.settings[r.bitByte] & r.bitMask)) continue;
-                if (r.kind == K_DOF) val[i][0] = pr.settings[r.off];  // enum: taken as it is
-                else {
-                    const float* f = (const float*)(pr.settings + r.off);
-                    for (int c = 0; c < (r.kind == K_VEC ? 4 : 1); c++) val[i][c] += (f[c] - val[i][c]) * w;
-                }
-                touched[i] = true;
-            }
-        }
-    }
-    memcpy(SC.val, val, sizeof val);
-    memcpy(SC.touched, touched, sizeof touched);
-    if (num != SC.volumes || used != SC.used) logf("game's look: %d post-process volume(s) in the world, %d apply here", num, used);
-    SC.volumes = num; SC.used = used;
-}
-
-static void scene_update() {
-    static int fails;
-    float before[NROWS];
-    for (int i = 0; i < NROWS; i++) before[i] = SC.touched[i] ? SC.val[i][0] : -1e30f;
-    __try { scene_update_raw(); }
-    __except (ex_filter(GetExceptionCode())) {
-        memset(SC.touched, 0, sizeof SC.touched);
-        SC.off = 0;
-        if (fails++ < 5) logf("exception 0x%08lx reading the level's post-process volumes", GetExceptionCode());
-    }
-    for (int i = 0; i < NROWS; i++)
-        if ((SC.touched[i] ? SC.val[i][0] : -1e30f) != before[i]) { fc::panelRedraw(); break; }
-}
-
-static bool snap_bit(int i) { return (P.snapBits[ROWS[i].bitByte] & ROWS[i].bitMask) != 0; }
-static bool inherited(int i) { return C.keepPP && P.snapW > 0 && snap_bit(i); }
-
-// The game's value for a post-process row (not changed here).
-static float game_field(int i) {
-    if (inherited(i)) return ROWS[i].kind == K_DOF ? (float)*(u8*)P.snapF[i] : P.snapF[i][0];
-    if (SC.touched[i]) return SC.val[i][0];
-    return ROWS[i].kind == K_DOF ? -1.0f : ROWS[i].def;  // K_DOF: -1 = method not set by the game
-}
-// Whether the game draws a depth of field: some part of the game's look sets the method or the focus.
-// (Not the renderer's exact rule, which also depends on the method's own sizes; the engine default is none.)
-static bool game_dof() {
-    static const int dofRows[] = {R_DOF, R_FD, R_BLUR};
-    for (int i : dofRows)
-        if (inherited(i) || SC.touched[i]) return true;
-    return false;
-}
-static float game_value(int i) {
-    if (ROWS[i].kind != K_BLUR) return game_field(i);
-    return game_dof() ? fc::blurOf(game_field(i), game_field(R_FD), C.startFov) : fc::BLUR_START;
-}
-
-// Shown value <-> console value (both conversions are their own inverse).
-static float cv_conv(const Row& r, float v) {
-    if (r.conv == CV_RECIP) return v != 0 ? 1.0f / v : 0.0f;
-    if (r.conv == CV_NEG) return -v;
-    return v;
-}
-// Before a console row's first change in an F5 session: remember the value the game had, for F5 off.
-static void cvar_remember(int i) {
-    if (P.cvarSent[i]) return;
-    float now;
-    if (cvar_get(ROWS[i].cvar, &now)) P.cvarOrig[i] = now;
-    else {
-        P.cvarOrig[i] = cv_conv(ROWS[i], ROWS[i].def);
-        if (!P.cvarMissingLogged[i]) {
-            P.cvarMissingLogged[i] = true;
-            logf("console variable %ls not found in this build (the setting will do nothing)", ROWS[i].cvar);
-        }
-    }
-    P.cvarSent[i] = true;
-}
-static void cvar_put_back(int i) {
-    if (!ROWS[i].cvar || !P.cvarSent[i]) return;
-    wchar_t cmd[128];
-    swprintf(cmd, 128, L"%s %g", ROWS[i].cvar, P.cvarOrig[i]);
-    run_cmd(cmd);
-    P.cvarSent[i] = false;
-}
-// Depth of field Off = r.DepthOfFieldQuality 0 ("0: Off" in its help text; covers whatever method the game's
-// look uses). Put back at F5 off and whenever the row leaves Off.
-static void dof_quality_apply() {
-    if (P.set[R_DOF] && P.val[R_DOF] == 0) {
-        if (!P.cvarSent[R_DOF]) {
-            cvar_remember(R_DOF);
-            wchar_t cmd[128];
-            swprintf(cmd, 128, L"%s 0", ROWS[R_DOF].cvar);
-            run_cmd(cmd);
-        }
-    } else {
-        cvar_put_back(R_DOF);
-    }
-}
-
-static float row_value(int i) {
-    switch (ROWS[i].kind) {
-    case K_SPEED: return C.speed;
-    case K_FOV: return C.fov;
-    case K_ROLL: return C.roll;
-    case K_FREE: return fc::K.freeRotation ? 1.0f : 0.0f;
-    case K_DOF: return P.set[i] ? P.val[i] : (game_dof() ? 1.0f : 0.0f);
-    default: return P.set[i] ? P.val[i] : game_value(i);
-    }
-}
-// Any row changed that the lens depends on: from then on the blur is the Intensity row's, whatever the focus.
-static bool blur_ours() { return row_value(R_DOF) != 0 && (P.set[R_DOF] || P.set[R_FD] || P.set[R_BLUR]); }
-
-// The value isn't the starting one (what R gives): drawn white, else grey.
-static bool row_edited(int i) {
-    switch (ROWS[i].kind) {
-    case K_FREE: return fc::freeEdited();
-    case K_ROLL: return fc::rolled(C.roll);
-    case K_FOV: return fc::differs(C.fov, C.startFov);
-    case K_SPEED: return fc::differs(C.speed, RS.speed);
-    case K_DOF: return P.set[i] && (P.val[i] != 0) != game_dof();
-    default: return P.set[i] && fc::differs(P.val[i], game_value(i));
-    }
-}
-
-static void row_set(int i, float v) {
-    const Row& r = ROWS[i];
-    if (r.lo != NO_LO && v < r.lo) v = r.lo;
-    if (r.hi != 0 && v > r.hi) v = r.hi;
-    if (r.kind == K_FOV && v > 179) v = 179;  // the view maths (tan of half the angle) breaks at 180
-    if (r.kind == K_ROLL && !fc::K.freeRotation) v = (float)fc::capRoll(v);
-    if (r.kind == K_ROLL) { while (v > 180) v -= 360; while (v < -180) v += 360; }
-    switch (r.kind) {
-    case K_SPEED: C.speed = v; return;
-    case K_FOV: C.fov = v; return;
-    case K_ROLL: C.roll = v; return;
-    case K_FREE: fc::K.freeRotation = v != 0; return;
-    default: break;
-    }
-    P.val[i] = v;
-    P.set[i] = true;
-    // changing the focal distance or intensity: depth of field on (the game's, or the panel's own if the game has none)
-    if ((i == R_FD || i == R_BLUR) && P.set[R_DOF] && P.val[R_DOF] == 0) P.set[R_DOF] = false;
-    if ((i == R_FD || i == R_BLUR) && !P.set[R_DOF] && !game_dof()) { P.val[R_DOF] = 1; P.set[R_DOF] = true; }
-    dof_quality_apply();
-}
-
-static void row_reset(int i);
-static void row_change(int i, int dir, float n) {
-    const Row& r = ROWS[i];
-    float v = row_value(i);
-    if (r.kind == K_FREE) { row_set(i, v != 0 ? 0.0f : 1.0f); logf("free rotation %s", fc::K.freeRotation ? "on" : "off"); return; }
-    if (r.kind == K_DOF) {
-        // game's depth of field <-> Off; with none in the game's look: Off <-> the panel's own (CircleDOF)
-        if (P.set[i]) row_reset(i);
-        else row_set(i, game_dof() ? 0.0f : 1.0f);
-        logf("depth of field: %s", !P.set[i] ? "the game's" : P.val[i] != 0 ? "the panel's own (CircleDOF)" : "off (r.DepthOfFieldQuality 0)");
-        return;
-    }
-    if (r.mul) v *= powf(r.kind == K_SPEED ? fc::K.wheelStep : r.step, dir * n);
-    else {
-        v += dir * n * r.step;
-        if (fabsf(v) < r.step * 0.01f) v = 0;   // rounding: no "-0.0"
-    }
-    row_set(i, v);
-}
-
-static void row_reset(int i) {
-    const Row& r = ROWS[i];
-    switch (r.kind) {
-    case K_SPEED: C.speed = RS.speed; return;
-    case K_FOV: C.fov = C.startFov; return;
-    case K_ROLL: C.roll = 0; return;
-    case K_FREE: fc::readSharedNow(&fc::K.freeRotation); return;
-    default: break;
-    }
-    P.set[i] = false;
-    dof_quality_apply();
-}
-
-// The console variable the panel changed goes back to the game's own value at F5 off (it'd stay on
-// otherwise); it's sent again when the camera comes back after a level change.
-static void cvars_restore() {
-    for (int i = 0; i < NROWS; i++) cvar_put_back(i);
-}
-static void cvars_reapply() { dof_quality_apply(); }
-
-static bool any_pp_set() {
-    for (int i = 0; i < NROWS; i++) if (P.set[i] && is_pp_row(i)) return true;
-    return false;
 }
 
 static void pp_snapshot(u8* pov, bool log) {
@@ -662,63 +325,7 @@ static void pp_restore(u8* pov) {
     if (a->data && a->num == P.snapBlendN) for (int i = 0; i < a->num; i++) a->data[i].w = P.snapBlend[i];
 }
 
-// The view's post-process: the game's (KeepLook) and / or the panel's rows.
-static void pp_apply(u8* pov) {
-    u8* pp = pov + OFF_POV_PP;
-    float* w = (float*)(pov + OFF_POV_PPWEIGHT);
-    bool ours = any_pp_set();
-    for (int i = 0; i < NROWS; i++)  // managed fields back to the previous camera's values
-        if (is_pp_row(i)) memcpy(pp + ROWS[i].off, P.snapF[i], pp_size(i));
-    BlendArray* a = (BlendArray*)(pp + OFF_PP_BLENDABLES);
-    bool sameBlend = a->data && a->num == P.snapBlendN;
-    if (C.keepPP) {
-        *w = P.snapW;
-        memcpy(pp, P.snapBits, PP_BITS);
-        if (sameBlend) for (int i = 0; i < a->num; i++) a->data[i].w = P.snapBlend[i];
-        if (ours && *w <= 0) {  // the previous camera had no post-process of its own: only ours
-            memset(pp, 0, PP_BITS);
-            if (sameBlend) for (int i = 0; i < a->num; i++) a->data[i].w = 0;
-        }
-        if (ours) *w = 1;  // the panel's values in full (a kept weight below 1 would only blend them part way)
-    } else {
-        *w = ours ? 1.0f : 0.0f;
-        memset(pp, 0, PP_BITS);
-        if (a->data && a->num > 0 && a->num < 1024) for (int i = 0; i < a->num; i++) a->data[i].w = 0;
-    }
-    if (!ours) return;
-    for (int i = 0; i < NROWS; i++) {
-        const Row& r = ROWS[i];
-        if (!P.set[i] || !is_pp_row(i)) continue;
-        if (r.kind == K_DOF) {
-            if (P.val[i] == 0) continue;  // off: r.DepthOfFieldQuality 0 (dof_quality_apply)
-            pp[r.off] = 2;                // the panel's own: EDepthOfFieldMethod::DOFM_CircleDOF
-            pp[r.bitByte] |= r.bitMask;
-            *(float*)(pp + ROWS[R_FD].off) = row_value(R_FD);   // set, or the game's / default
-            pp[ROWS[R_FD].bitByte] |= ROWS[R_FD].bitMask;
-            continue;
-        }
-        if (r.kind == K_BLUR) continue;   // below
-        float* f = (float*)(pp + r.off);
-        if (r.kind == K_VEC) f[0] = f[1] = f[2] = f[3] = P.val[i];
-        else *f = P.val[i];
-        pp[r.bitByte] |= r.bitMask;
-    }
-    if (blur_ours()) {
-        *(float*)(pp + ROWS[R_BLUR].off) = fc::blurFstop(row_value(R_BLUR), row_value(R_FD), C.fov);
-        pp[ROWS[R_BLUR].bitByte] |= ROWS[R_BLUR].bitMask;
-    }
-}
-
 // ---- the panel (fc_panel.h) ----
-static void row_text(int i, wchar_t* v, int n) {
-    float x = row_value(i);
-    if (ROWS[i].kind == K_DOF || ROWS[i].kind == K_FREE) wcscpy_s(v, n, x != 0 ? L"On" : L"Off");
-    else swprintf(v, n, ROWS[i].kind == K_BLUR ? fc::blurFmt(x) : ROWS[i].fmt, x * ROWS[i].show);
-}
-static void panel_view(fc::ViewInfo& v) {
-    v.x = C.x / 100; v.y = C.y / 100; v.z = C.z / 100;   // cm -> m
-    v.heading = C.yaw; v.pitch = C.pitch;
-}
 // Areas loaded, and with KeepLook=0 a line saying so (statusMax, set when the camera goes on).
 static int panel_status(fc::PanelLine* o, int max) {
     int n = 0;
@@ -786,29 +393,6 @@ static void write_view(void* pcm) {
     fc::blurLimitRaise(blur_ours());
 }
 
-// The game's camera fade: ULocalPlayer draws FadeColor with alpha FadeAmount over the view while bEnableFading is set.
-// FadeAmount is zeroed after the camera update and the game's value put back before the next one (unless the game wrote
-// a new one in between), so its own fade timing carries on.
-static float g_fadeSaved;
-static float* fade_amount(void* pcm) { return (float*)((u8*)pcm + OFF_PCM_FADEAMOUNT); }
-static void fade_unhide(void* pcm) {
-    if (!C.fadeHeld) return;
-    C.fadeHeld = false;
-    if (*fade_amount(pcm) == 0) *fade_amount(pcm) = g_fadeSaved;
-}
-static void fade_hide(void* pcm) {
-    u32 flags = *(u32*)((u8*)pcm + OFF_PCM_FADEFLAGS);
-    float* a = fade_amount(pcm);
-    if (!(flags & FADE_ENABLED) || *a == 0) return;
-    if (!C.fadeLogged) {
-        C.fadeLogged = true;
-        logf("game's camera fade hidden (fade amount %.2f; logged once per F5)", *a);
-    }
-    g_fadeSaved = *a;
-    *a = 0;
-    C.fadeHeld = true;
-}
-
 static void upd_hook(void* pcm, float dt) {
     int i = hk_find(pcm);
     bool ours = C.on && pcm == C.pcm;
@@ -841,88 +425,6 @@ static bool hook_pcm(void* pcm) {
     return ok;
 }
 
-static void stop_looking() {
-    if (!C.looking) return;
-    C.looking = false;
-    fc::rawMouseRelease();
-}
-
-static void start_looking() {
-    if (C.looking) return;
-    fc::rawMouseKeep(g_hwnd);
-    GetCursorPos(&C.anchor);
-    C.dx = C.dy = 0;
-    C.looking = true;
-}
-
-// ---- hiding the UMG widgets (menus, HUD) ----
-// All UMG widgets on screen sit under the viewport's SGameLayerManager (AddToPlayerScreen) or its overlay
-// (AddToViewport). UGameViewportClient fields, from RemoveAllViewportWidgets (exe+0x1A41A10):
-//   TWeakPtr<SOverlay> ViewportOverlayWidget +0xB8 (reference controller +0xC0),
-//   TWeakPtr<IGameLayerManager> GameLayerManagerPtr +0xC8 (+0xD0).
-// SWidget::SetVisibility is Slate vtable slot 0x1C8 (UWidget::SetVisibility exe+0x16F0CB0), taking a
-// TAttribute<EVisibility> by address: {u8 value, bool bIsSet at +1, empty getter delegate at +8}. EVisibility values
-// (exe+0x347AC54): Visible 0x19, Collapsed 2, Hidden 4, HitTestInvisible 1, SelfHitTestInvisible 0x11.
-// Every SWidget starts {vtable, TSharedFromThis WeakThis = {this, reference controller}}: the layer manager's SWidget
-// part is found by looking back from its interface pointer for that self-reference.
-const int OFF_GVC_OVERLAY = 0xB8, OFF_GVC_OVERLAYREF = 0xC0;
-const int OFF_GVC_LAYERMGR = 0xC8, OFF_GVC_LAYERMGRREF = 0xD0;
-const int SLATE_SETVISIBILITY = 0x1C8;
-const u8 VIS_VISIBLE = 0x19, VIS_HIDDEN = 0x04;
-typedef void (*SlateSetVisFn)(void* widget, void* attr);
-static struct {
-    void* vp;
-    void* ref;
-    void* widget;
-    u8 restore;
-    bool hidden;
-} W;
-
-static bool valid_vis(u32 v) { return v == 0x19 || v == 2 || v == 4 || v == 1 || v == 0x11; }
-
-static bool ref_alive(void* ref) { return ref && in_image(*(void**)ref) && *(int*)((u8*)ref + 8) > 0; }
-
-static bool is_swidget(void* w, void* ref) {
-    return w && in_image(*(void**)w) && rd(w, 8) == w && rd(w, 0x10) == ref;
-}
-
-static void slate_set_vis(void* widget, u8 v) {
-    alignas(16) u8 attr[0x80] = {};
-    attr[0] = v;
-    attr[1] = 1;
-    ((SlateSetVisFn)(*(void***)widget)[SLATE_SETVISIBILITY / 8])(widget, attr);
-}
-
-static void* widgets_root(void* vp, void** refOut, const char** what) {
-    void* ov = rd(vp, OFF_GVC_OVERLAY);
-    void* ovRef = rd(vp, OFF_GVC_OVERLAYREF);
-    if (!ref_alive(ovRef) || !is_swidget(ov, ovRef)) {
-        logf("widgets: viewport overlay %p (controller %p) doesn't look like a widget; not hiding", ov, ovRef);
-        return nullptr;
-    }
-    void* setVis = (*(void***)ov)[SLATE_SETVISIBILITY / 8];
-    u8* lm = (u8*)rd(vp, OFF_GVC_LAYERMGR);
-    void* lmRef = rd(vp, OFF_GVC_LAYERMGRREF);
-    if (lm && ref_alive(lmRef)) {
-        for (int back = 0; back <= 0x1000; back += 8) {
-            u8* c = lm - back;
-            __try {
-                if (is_swidget(c, lmRef) && (*(void***)c)[SLATE_SETVISIBILITY / 8] == setVis) {
-                    *refOut = lmRef;
-                    *what = "game layer manager";
-                    logf("widgets: game layer manager SWidget %p (interface %p = +0x%x), overlay %p, SetVisibility exe+0x%llx",
-                         c, lm, back, ov, (u64)((u8*)setVis - g_imageLo));
-                    return c;
-                }
-            } __except (ex_filter(GetExceptionCode())) { break; }
-        }
-    }
-    logf("widgets: game layer manager %p (controller %p) not recognised; hiding only the viewport overlay %p", lm, lmRef, ov);
-    *refOut = ovRef;
-    *what = "viewport overlay";
-    return ov;
-}
-
 static void widgets_hide(void* vp) {
     if (W.hidden || !vp) return;
     __try {
@@ -953,23 +455,6 @@ static void widgets_hide(void* vp) {
         }
     } __except (ex_filter(GetExceptionCode())) {
         logf("exception 0x%08lx hiding the widgets", GetExceptionCode());
-    }
-}
-
-static void widgets_show() {
-    if (!W.hidden) return;
-    W.hidden = false;
-    __try {
-        void* engine = *g_gengine;
-        void* vp = engine ? rd(engine, OFF_ENGINE_GAMEVIEWPORT) : nullptr;
-        if (vp != W.vp || (rd(vp, OFF_GVC_LAYERMGRREF) != W.ref && rd(vp, OFF_GVC_OVERLAYREF) != W.ref) || !ref_alive(W.ref)) {
-            logf("widgets: viewport or widget changed, nothing to show again");
-            return;
-        }
-        slate_set_vis(W.widget, W.restore);
-        logf("widgets shown (visibility 0x%02x)", W.restore);
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx showing the widgets", GetExceptionCode());
     }
 }
 
@@ -1102,8 +587,6 @@ static void scenery_frame() {
     }
 }
 
-static float cache_time(void* pcm) { return *(float*)((u8*)pcm + OFF_PCM_CAMERACACHE); }  // FCameraCacheEntry.TimeStamp
-
 // ---- detail further away ----
 // The engine keeps the draw distance settings in one block (GetCachedScalabilityCVars). Buildings here are groups of
 // models (RsInstanceMergedActor) swapped for one simple merged model from 20 m on; the engine's merged-model code
@@ -1177,7 +660,7 @@ static void freecam_off(const char* why) {
     fc::panelUpdate(g_hwnd, false);
 }
 
-static void freecam_on(bool afterLevelChange = false) {
+static void freecam_on(bool afterLevelChange) {
     // Opened by the player: everything starts from the files (or the game's own look). Back by itself after a level
     // change: the player's values stay (a changed field of view too).
     float keptFov = afterLevelChange && C.fov != C.startFov ? C.fov : 0;
@@ -1254,48 +737,6 @@ static void freecam_on(bool afterLevelChange = false) {
         logf("exception 0x%08lx switching the free camera on", GetExceptionCode());
         C.on = false;
     }
-}
-
-static bool key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
-
-// After a level change, wait until the new controller has a camera manager and stayed the same for 60 frames.
-static void freecam_rearm() {
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp, true);
-        void* pcm = pc ? rd(pc, OFF_PC_CAMERAMANAGER) : nullptr;
-        if (!pc || !pcm || cache_time(pcm) <= 0 || (pc == C.pc && rd(vp, OFF_VIEWPORT_WORLD) == C.world)) { C.rearmPc = nullptr; C.rearmFrames = 0; return; }
-        if (pc != C.rearmPc) { C.rearmPc = pc; C.rearmFrames = 0; return; }
-        if (++C.rearmFrames < 60) return;
-        C.rearm = false;
-        logf("new level's controller %p is stable and its camera runs: switching the free camera on again", pc);
-        freecam_on(true);
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx while waiting to switch the free camera on again", GetExceptionCode());
-        C.rearm = false;
-    }
-}
-
-static void open_pressed(const char* what) {
-    if (C.on) freecam_off(what);
-    else if (C.rearm) { C.rearm = false; logf("%s: switching on again after the level change cancelled", what); }
-    else freecam_on();
-}
-static void speed_notches(float notches) {
-    C.speed = fc::wheelSpeed(C.speed, notches, fc::K.wheelStep);
-    if (C.speed < 1) C.speed = 1;
-    logf("free camera speed %.0f cm/s", C.speed);
-    fc::panelRedraw();
-}
-// Controller buttons (key presses come from the window's messages); returns the frame's controls.
-static fc::Controls read_controls() {
-    fc::Controls in = fc::controls(C.on, GetForegroundWindow() == g_hwnd, fc::KeysFromMessages);
-    if (in.open) open_pressed("controller");
-    else if (in.exit) freecam_off("controller");
-    if (!C.on) return in;
-    if (in.pause) toggle_pause();
-    fc::panelPoll(in);
-    return in;
 }
 
 // Once per frame on the game thread, before the world tick.
@@ -1394,23 +835,6 @@ static void freecam_frame() {
     }
 }
 
-// Import hook: Unreal pumps window messages on the game thread at the start of every frame with PeekMessageW until
-// it returns FALSE; that moment drives the free camera.
-typedef BOOL(WINAPI* PeekMessageWFn)(LPMSG, HWND, UINT, UINT, UINT);
-static PeekMessageWFn g_realPeek;
-
-// Only the main loop's pump counts: PumpMessages(true) peeks with PM_REMOVE from inside exe+0xDE3D10. The same
-// function also runs from FlushRenderingCommands etc. (PumpMessages(false), PM_QS_SENDMESSAGE), e.g. in the middle of
-// garbage collection or level loading, where calling into the engine is illegal.
-static BOOL WINAPI peek_hook(LPMSG m, HWND h, UINT lo, UINT hi, UINT rm) {
-    BOOL got = g_realPeek(m, h, lo, hi, rm);
-    if (!got && rm == PM_REMOVE && GetCurrentThreadId() == g_gameThread) {
-        u8* ret = (u8*)_ReturnAddress();
-        if (ret >= g_imageLo + RVA_PUMPMESSAGES && ret < g_imageLo + RVA_PUMPMESSAGES + PUMPMESSAGES_SIZE) freecam_frame();
-    }
-    return got;
-}
-
 static bool hook_peek() {
     void** slot = (void**)(g_imageLo + RVA_IAT_PEEKMESSAGE);
     if (!*slot || !fc::moduleAt(*slot)) { logf("PeekMessageW's import slot holds %p, not a function: camera not started", *slot); return false; }
@@ -1418,61 +842,6 @@ static bool hook_peek() {
     bool ok = fc::replacePointer(slot, (void*)peek_hook);
     logf("PeekMessageW import (%s) %s", fc::Where((void*)g_realPeek).text, ok ? "hooked" : "NOT hooked");
     return ok;
-}
-
-static bool is_cam_key(WPARAM vk) {
-    if ((int)vk == fc::K.panel) return true;
-    switch (vk) {
-    case 'W': case 'A': case 'S': case 'D': case 'Q': case 'E': case 'Z': case 'X': case 'R':
-    case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_SHIFT: case VK_CONTROL: case VK_SPACE:
-        return true;
-    }
-    return false;
-}
-
-// While the free camera is on: hide its keys and mouse controls from the game. Returns true if swallowed.
-static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) {
-    if (!C.on) return false;
-    *res = 0;
-    switch (msg) {
-    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: {   // SYS: with Alt held (slow)
-        bool press = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-        if ((int)wp == fc::K.exit && (msg == WM_KEYDOWN || msg == WM_KEYUP)) {
-            if (msg == WM_KEYDOWN && !(lp & (1 << 30))) freecam_off("Esc");
-            return true;
-        }
-        if (press) {
-            bool first = !(lp & (1 << 30));
-            if ((int)wp == fc::K.panel && first && msg == WM_KEYDOWN) fc::panelToggle();
-            fc::panelKeyDown((int)wp, !first);
-        }
-        return is_cam_key(wp) || wp == VK_MENU;   // Alt+F4 etc. still pass
-    }
-    case WM_CHAR:
-        return wp && wp < 128 && strchr("wasdqezxrWASDQEZXR \t", (int)wp);
-    // Right button: hidden from the game (MouseLook=hold looks while it is held).
-    case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
-        return true;
-    case WM_MOUSEMOVE:
-        return C.looking;
-    case WM_MOUSEWHEEL:
-        speed_notches((float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
-        return true;
-    case WM_INPUT: {
-        if (!C.looking) return false;
-        RAWINPUT ri;
-        UINT size = sizeof ri;
-        if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) != (UINT)-1 &&
-            ri.header.dwType == RIM_TYPEMOUSE && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
-            C.dx += ri.data.mouse.lLastX;
-            C.dy += ri.data.mouse.lLastY;
-            *res = DefWindowProcW(h, msg, wp, lp);
-            return true;
-        }
-        return false;
-    }
-    }
-    return false;
 }
 
 static void screenshot() {
@@ -1501,17 +870,6 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     LRESULT res;
     if (freecam_input(h, msg, wp, lp, &res)) return res;
     return CallWindowProcW(g_orig, h, msg, wp, lp);
-}
-
-static BOOL CALLBACK find_window(HWND h, LPARAM out) {
-    DWORD pid;
-    GetWindowThreadProcessId(h, &pid);
-    if (pid != GetCurrentProcessId() || !IsWindowVisible(h)) return TRUE;
-    wchar_t cls[64];
-    GetClassNameW(h, cls, 64);
-    if (wcscmp(cls, L"UnrealWindow") != 0) return TRUE;
-    *(HWND*)out = h;
-    return FALSE;
 }
 
 static DWORD WINAPI worker(void*) {
