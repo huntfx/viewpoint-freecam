@@ -10,8 +10,6 @@
 // graphics settings from changing them afterwards.
 // Small blurs: with r.DOF.Recombine.Quality 0 (post-processing quality below Epic) a pixel is either sharp or fully blurred, so a
 // radius under 2 to 3 pixels isn't drawn at all. 1 is Epic's.
-// Bright spots (neon): blurred as sprites of their own from a radius of r.DOF.Scatter.MinCocRadius pixels (3), which shows as a
-// hard edge along a glowing line. Lowered to 1, where the blur is too small for the switch to show.
 // The settings are found from the code registering them: after `lea rdx, <name>` it calls AsVariableFloat / AsVariableInt
 // (`call [rdx+..]`) and stores the result with `mov [rip+..], rax`. That points to two numbers: the game thread's
 // value and the render thread's.
@@ -38,12 +36,11 @@ inline float blurFstop(float blur, float dist, float fov) { return lensSwap(blur
 const float BLUR_RADIUS_MAX = 0.1f;   // of the screen's width; the bigger the blur, the grainier and the slower to draw
 
 // Values as raw bits: floats from 0 up sort the same way as their bits, so whole numbers and floats share the code below.
-struct BlurLimit { const wchar_t* name; bool whole; int want, most; int** ref; int game[2]; bool raised; bool lower; };   // most: a larger value isn't the setting
+struct BlurLimit { const wchar_t* name; bool whole; int want, most; int** ref; int game[2]; bool raised; };   // most: a larger value isn't the setting
 inline int blurBits(float v) { int i; memcpy(&i, &v, 4); return i; }
-inline BlurLimit g_blurLimit[4] = {{L"r.DOF.Kernel.MaxForegroundRadius", false, blurBits(BLUR_RADIUS_MAX), blurBits(1)},
+inline BlurLimit g_blurLimit[3] = {{L"r.DOF.Kernel.MaxForegroundRadius", false, blurBits(BLUR_RADIUS_MAX), blurBits(1)},
                                    {L"r.DOF.Kernel.MaxBackgroundRadius", false, blurBits(BLUR_RADIUS_MAX), blurBits(1)},
-                                   {L"r.DOF.Recombine.Quality", true, 1, 10},
-                                   {L"r.DOF.Scatter.MinCocRadius", false, blurBits(1), blurBits(100), nullptr, {}, false, true}};
+                                   {L"r.DOF.Recombine.Quality", true, 1, 10}};
 inline double blurShown(const BlurLimit& b, int v) { float f; memcpy(&f, &v, 4); return b.whole ? v : f; }
 
 inline void blurLimitFind(BYTE* base = (BYTE*)GetModuleHandleW(nullptr)) {
@@ -87,7 +84,7 @@ inline void blurLimitRaise(bool on) {
                     b.ref = nullptr;
                     continue;
                 }
-                for (int k = 0; k < 2; k++) { b.game[k] = v[k]; if (b.lower ? v[k] > b.want : v[k] < b.want) v[k] = b.want; }
+                for (int k = 0; k < 2; k++) { b.game[k] = v[k]; if (v[k] < b.want) v[k] = b.want; }
             } else for (int k = 0; k < 2; k++) v[k] = b.game[k];
             b.raised = on;
             logf("%ls: %g%s", b.name, blurShown(b, v[0]), on ? "" : " (the game's)");
