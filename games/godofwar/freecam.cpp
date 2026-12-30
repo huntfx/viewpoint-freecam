@@ -37,7 +37,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 30;
+static const int BUILD = 31;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -155,6 +155,11 @@ static bool camera_key(UINT vk) {
     return false;
 }
 
+// Whether the game must not see this key press. Key-ups always pass, so nothing stays held down in the game.
+static bool hold_back(UINT vk) {
+    return (int)vk == fc::K.open || (C.on && camera_key(vk)) || ((int)vk == fc::K.exit && fc::exitKeyHidden());
+}
+
 static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INPUT) {
         alignas(8) u8 buf[sizeof(RAWINPUT) + 64];
@@ -164,8 +169,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (ri->header.dwType == RIM_TYPEKEYBOARD) {
                 UINT vk = ri->data.keyboard.VKey;
                 bool up = (ri->data.keyboard.Flags & RI_KEY_BREAK) != 0;
-                // F5 never reaches the game; the other camera keys only while it is on (key-ups always pass).
-                if (!up && ((int)vk == fc::K.open || (C.on && camera_key(vk)))) return DefWindowProcA(h, msg, wp, lp);
+                if (!up && hold_back(vk)) return DefWindowProcA(h, msg, wp, lp);
             } else if (ri->header.dwType == RIM_TYPEMOUSE && C.on) {
                 const RAWMOUSE& m = ri->data.mouse;
                 if (!(m.usFlags & MOUSE_MOVE_ABSOLUTE)) {
@@ -177,11 +181,8 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
         }
     }
-    if (C.on) {
-        if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && camera_key((UINT)wp)) return 0;
-        if (msg == WM_MOUSEWHEEL) return 0;
-    }
-    if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && (int)wp == fc::K.open) return 0;
+    if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && hold_back((UINT)wp)) return 0;
+    if (msg == WM_MOUSEWHEEL && C.on) return 0;
     return CallWindowProcA(g_origProc, h, msg, wp, lp);
 }
 

@@ -64,7 +64,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 54;
+static const int BUILD = 55;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -570,6 +570,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if ((int)wp == fc::K.panel) return 0;
     }
+    if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && (int)wp == fc::K.exit && (C.on || fc::exitKeyHidden())) return 0;
     return CallWindowProcW(g_origProc, h, msg, wp, lp);
 }
 static BOOL CALLBACK find_window(HWND h, LPARAM) {

@@ -81,6 +81,18 @@ constexpr float kZoomDegPerSec = 30.0f;
 inline float panelSteps(bool fast, bool slow) { return fast ? 5.0f : slow ? 0.2f : 1.0f; }
 inline float panelSteps() { return panelSteps(down(VK_SHIFT), down(VK_MENU)); }   // the keyboard's
 
+// The Exit key closes the camera as it goes down, so without this the game would see the rest of that press (still held,
+// repeats, or the press itself arriving late) and open its pause menu. True until the key is let go; at least 300 ms, for
+// a press that arrives late. For cameras that read the keys here (KeysPolled): ask when the game reads its keys.
+inline volatile LONG g_exitPressed;           // GetTickCount of the press, 0 = none to hide
+inline bool exitKeyHidden() {
+    DWORD at = (DWORD)g_exitPressed;
+    if (!at) return false;
+    if (GetTickCount() - at < 300 || (K.exit && down(K.exit))) return true;
+    InterlockedCompareExchange(&g_exitPressed, 0, (LONG)at);
+    return false;
+}
+
 // KeysFromMessages: the game's window procedure handles key presses (Open, Exit, Pause, the panel) itself, because
 // that is also where it hides them from the game; here they come from the controller only. Held keys are always read.
 enum KeySource { KeysPolled, KeysFromMessages };
@@ -106,6 +118,10 @@ inline Controls controls(bool cameraOn, bool focused, KeySource keys = KeysPolle
     bool pOpen = open(polled ? K.open : 0, held(K.padOpen)), pExit = exit(polled ? K.exit : 0, held(K.padExit)),
          pPause = pause(polled ? K.pause : 0, held(K.padPause)), pPanel = panel(polled ? K.panel : 0, held(K.padPanel)),
          pReset = reset(polled ? 'R' : 0, held(K.padReset));
+    if (polled) {
+        exitKeyHidden();                      // ends it once the key is up, even if the game doesn't ask
+        if (pExit && cameraOn && focused && down(K.exit)) InterlockedExchange(&g_exitPressed, (LONG)(GetTickCount() | 1));
+    }
     bool ad = polled && cameraOn && focused;
     int keyDir = arrows(ad ? dirOf(down(VK_UP), down(VK_DOWN), down(VK_LEFT), down(VK_RIGHT)) : 0);
     int padDir = dpad(cameraOn && focused ? dirOf(held(PAD_UP), held(PAD_DOWN), held(PAD_LEFT), held(PAD_RIGHT)) : 0);

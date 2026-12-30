@@ -1059,12 +1059,7 @@ static BOOL WINAPI peek_hook(LPMSG m, HWND h, UINT lo, UINT hi, UINT rm) {
 // button does something to the player. Releases still reach it, so nothing held when the camera opened stays stuck.
 // With MouseLook=hold the left button reaches the game while the right one is up. Returns true if swallowed.
 static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) {
-    static bool escHeld;   // Esc closed the camera: the game doesn't see its release or repeats either
-    if (escHeld && (int)wp == fc::K.exit && (msg == WM_KEYDOWN || msg == WM_KEYUP)) {
-        if (msg == WM_KEYUP) escHeld = false;
-        if (msg == WM_KEYUP || (lp & (1 << 30))) { *res = 0; return true; }
-        escHeld = false;   // a new press: its release went elsewhere
-    }
+    if (esc_rest(msg, wp, lp)) { *res = 0; return true; }
     if (!C.on) return false;
     *res = 0;
     switch (msg) {

@@ -1822,12 +1822,17 @@ static bool isKeyboard(void* dev) {
 }
 
 static DWORD toggleScan() { return MapVirtualKeyA(fc::K.open, 0 /*MAPVK_VK_TO_VSC*/); }
+static DWORD exitScan() { return MapVirtualKeyA(fc::K.exit, 0); }
 
 static HRESULT WINAPI kbGetState(void* self, DWORD cb, void* data) {
     HRESULT hr = g_realGetState(self, cb, data);
     if (SUCCEEDED(hr) && data && isKeyboard(self)) {
         if (g_flying && S.blockKeys) memset(data, 0, cb);
-        else if (cb >= 256) { DWORD s = toggleScan(); if (s < cb) ((BYTE*)data)[s] = 0; }
+        else if (cb >= 256) {
+            DWORD s = toggleScan(), e = exitScan();
+            if (s < cb) ((BYTE*)data)[s] = 0;
+            if (S.blockKeys && e < cb && fc::exitKeyHidden()) ((BYTE*)data)[e] = 0;
+        }
     }
     return hr;
 }
@@ -1835,13 +1840,15 @@ static HRESULT WINAPI kbGetState(void* self, DWORD cb, void* data) {
 static HRESULT WINAPI kbGetData(void* self, DWORD cb, DIOBJDATA* rg, DWORD* inOut, DWORD flags) {
     HRESULT hr = g_realGetData(self, cb, rg, inOut, flags);
     if (FAILED(hr) || !rg || !inOut || cb < 8 || !isKeyboard(self)) return hr;
-    DWORD ts = toggleScan(), n = *inOut, kept = 0;
+    DWORD ts = toggleScan(), es = exitScan(), n = *inOut, kept = 0;
+    bool hideExit = S.blockKeys && fc::exitKeyHidden();
     bool block = g_flying && S.blockKeys;
     for (DWORD i = 0; i < n; i++) {
         DIOBJDATA* e = (DIOBJDATA*)((char*)rg + i * cb);
         bool press = (e->dwData & 0x80) != 0;
         if (e->dwOfs == ts) continue;                 // the toggle key never reaches the game
         if (block && press) continue;                 // presses held back; releases pass so nothing sticks
+        if (hideExit && press && e->dwOfs == es) continue;   // the one that closed the camera
         if (kept != i) memmove((char*)rg + kept * cb, e, cb);
         kept++;
     }
@@ -1892,7 +1899,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 95 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 96 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         applySettings();
         fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game

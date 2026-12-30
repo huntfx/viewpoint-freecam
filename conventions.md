@@ -83,6 +83,7 @@ Follow the section above and these rules when adding a game. If the game can't f
 - Zoom changes the field of view by 30° a second (`fc::zoom`). Roll is `RollSpeed` (45° a second).
 - `MouseSensitivity` is in degrees per mouse count, 0.1 in every game. `MouseLook` is `always`, or `hold` for only while the right button is held. With `always`, the right button does nothing: it must never pause mouse look.
 - The panel's keys and buttons do the same whether it's shown or hidden, so they can't be used for anything else.
+- The Exit press that closes the camera must never reach the game, or its pause menu could open. Hold it back until the key is let go: `fc::exitKeyHidden`, or `esc_rest` in the Unreal cameras.
 - Panel steps come from `fc::panelSteps`, and held keys repeat. Alt works in the panel in every game, even where it doesn't slow the flying.
 - Always hide the HUD while the camera is on, and bring it back when it goes off. There's no key or setting for it.
 

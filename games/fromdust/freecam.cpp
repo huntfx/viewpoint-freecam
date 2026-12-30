@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 41
+#define BUILD 42
 
 #include <d3d9.h>
 
@@ -573,6 +573,7 @@ static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         }
     }
+    if (msg == WM_KEYDOWN && (int)wp == fc::K.exit && S.blockKeys && fc::exitKeyHidden()) return 0;
     return CallWindowProcA(g_origWndProc, h, msg, wp, lp);
 }
 static void wrapWindow(HWND w) {
@@ -993,6 +994,7 @@ static bool isIn(void* const volatile* list, void* dev) {
     return false;
 }
 static DWORD openScan() { return MapVirtualKeyA(fc::K.open, 0 /*MAPVK_VK_TO_VSC*/); }
+static DWORD exitScan() { return MapVirtualKeyA(fc::K.exit, 0); }
 
 static HRESULT WINAPI devGetState(void* self, DWORD cb, void* data) {
     HRESULT hr = g_realGetState(self, cb, data);
@@ -1000,7 +1002,11 @@ static HRESULT WINAPI devGetState(void* self, DWORD cb, void* data) {
     if (FAILED(hr) || !data) return hr;
     if (isIn(g_kbDev, self)) {
         if (holding() && S.blockKeys) memset(data, 0, cb);
-        else if (cb >= 256) { DWORD s = openScan(); if (s < cb) ((BYTE*)data)[s] = 0; }
+        else if (cb >= 256) {
+            DWORD s = openScan(), e = exitScan();
+            if (s < cb) ((BYTE*)data)[s] = 0;
+            if (S.blockKeys && e < cb && fc::exitKeyHidden()) ((BYTE*)data)[e] = 0;
+        }
     } else if (isIn(g_mouseDev, self) && cb >= 12) {
         static bool logged;
         if (!logged) { logged = true; logf("game reads its mouse with GetDeviceState (%lu bytes)", cb); }
@@ -1025,13 +1031,14 @@ static HRESULT WINAPI devGetData(void* self, DWORD cb, DIOBJDATA* rg, DWORD* inO
         static bool logged;
         if (!logged) { logged = true; logf("game reads its mouse with GetDeviceData"); }
     }
-    DWORD ts = openScan(), n = *inOut, kept = 0;
+    DWORD ts = openScan(), es = exitScan(), n = *inOut, kept = 0;
+    bool hideExit = kb && S.blockKeys && fc::exitKeyHidden();
     for (DWORD i = 0; i < n; i++) {
         DIOBJDATA* e = (DIOBJDATA*)((char*)rg + i * cb);
         bool drop = false;
         if (kb) {
             bool press = (e->dwData & 0x80) != 0;
-            drop = e->dwOfs == ts || (holding() && S.blockKeys && press);   // releases pass so nothing sticks
+            drop = e->dwOfs == ts || (holding() && S.blockKeys && press) || (hideExit && press && e->dwOfs == es);   // releases pass so nothing sticks
         } else if (holding()) {
             if (e->dwOfs == 0) InterlockedExchangeAdd(&g_mdx, (LONG)e->dwData);
             else if (e->dwOfs == 4) InterlockedExchangeAdd(&g_mdy, (LONG)e->dwData);

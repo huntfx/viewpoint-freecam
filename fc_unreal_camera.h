@@ -29,6 +29,16 @@ static bool is_cam_key(WPARAM vk) {
     return false;
 }
 
+// Esc closes the camera as it goes down: the game must not see that press's repeats or release either, or its pause menu
+// could open. Set escHeld when closing; ask esc_rest first for every message, also with the camera off.
+static bool escHeld;
+static bool esc_rest(UINT msg, WPARAM wp, LPARAM lp) {
+    if (!escHeld || (int)wp != fc::K.exit || (msg != WM_KEYDOWN && msg != WM_KEYUP)) return false;
+    if (msg == WM_KEYDOWN && (lp & (1 << 30))) return true;
+    escHeld = false;
+    return msg == WM_KEYUP;   // else a new press: the old one's release went elsewhere
+}
+
 // ---- panel ----
 static bool is_pp_row(int i) { RowKind k = ROWS[i].kind; return k == K_DOF || k == K_PP || k == K_VEC || k == K_BLUR; }
 // Whether the previous camera's own post-process set this row's field.
