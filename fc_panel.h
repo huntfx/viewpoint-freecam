@@ -46,7 +46,7 @@ constexpr COLORREF text = RGB(235, 235, 240), dim = RGB(130, 130, 140), status =
                    select = RGB(60, 70, 100);
 }
 
-// ---- the parts every panel shows the same way (also used by a panel that paints itself: Fallen Order) ----
+// ---- the parts every panel shows the same way ----
 constexpr int STATUS_COMMON = 2, HELP_LINES = 3;
 constexpr const wchar_t* PAUSE_ROW = L"Game";            // last row under Camera (or the first heading)
 // How strong the depth of field is: the radius of the blur far behind the focus, in % of the picture's width. Moving the focus or

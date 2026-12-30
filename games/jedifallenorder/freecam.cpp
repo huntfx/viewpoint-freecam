@@ -26,6 +26,7 @@
 #include "proxies/xinput1_3/stub_names.h"
 #include "freecam_common.h"   // shared code: log, settings files, panel, controls
 #include "fc_pad_unreal.h"
+#include "fc_rawmouse.h"
 #include "fc_unreal_dof.h"
 using fc::logf;
 
@@ -293,8 +294,7 @@ static struct {
 static void run_cmd(const wchar_t* cmd);
 
 // ---- settings panel (Tab) ----
-// Painted with GDI at the window's top-left, shown by the shared fc_overlay.h (in the game's frame, or a window in
-// windowed / borderless mode). Rows: the camera itself, post-process overrides written into the view's
+// Drawn and worked by the shared fc_panel.h; this supplies the rows. Rows: the camera itself, post-process overrides written into the view's
 // FMinimalViewInfo.PostProcessSettings (+0x40) every frame, and detail settings (console variables, tile streaming).
 // FPostProcessSettings in this game (JediFallenOrder/data/classes.txt): override bits in bytes 0..0x1B, size 0x510.
 enum RowKind { K_SPEED, K_LOOK, K_FOV, K_ROLL, K_FREE, K_PAUSE, K_DOF, K_PP, K_VEC, K_BLUR };
@@ -340,7 +340,7 @@ static constexpr Row ROWS[] = {
 };
 const int NROWS = sizeof ROWS / sizeof ROWS[0];
 const int R_SPEED = 0, R_LOOK = 1, R_FOV = 2, R_ROLL = 3, R_FREE = 4, R_PAUSE = 5, R_DOF = 6, R_FD = 7, R_BLUR = 8;
-static bool g_paused;   // the game is paused (status_update)
+static bool g_paused;   // the game is paused (looked up once a frame)
 static struct { u64 name; int frame, ready, total; bool lowMemory; } S;   // distant scenery; name: FName of our references
 static_assert(ROWS[R_SPEED].kind == K_SPEED && ROWS[R_FOV].kind == K_FOV && ROWS[R_ROLL].kind == K_ROLL &&
               ROWS[R_FREE].kind == K_FREE &&
@@ -350,8 +350,6 @@ static_assert(ROWS[R_SPEED].kind == K_SPEED && ROWS[R_FOV].kind == K_FOV && ROWS
 static struct {
     bool set[NROWS];      // changed here (post-process / console rows; cleared when the player opens the camera, kept across a level change)
     float val[NROWS];
-    int sel;
-    bool visible;         // Tab
     bool cvarSent[NROWS]; // console variable changed during this F5 session (set back at F5 off)
     float cvarOrig[NROWS];// its console value before this session's first change (what F5 off puts back)
     bool cvarMissingLogged[NROWS];
@@ -362,8 +360,6 @@ static struct {
     float snapF[NROWS][4];
     float snapBlend[16];
     int snapBlendN;
-    HFONT font, bold;
-    int fontH;
 } P;
 
 struct Blendable { float w; u32 pad; void* obj; };
@@ -472,7 +468,6 @@ static void scene_update_raw() {
     SC.volumes = num; SC.used = used;
 }
 
-static void panel_redraw();
 static void scene_update() {
     static int fails;
     float before[NROWS];
@@ -484,7 +479,7 @@ static void scene_update() {
         if (fails++ < 5) logf("exception 0x%08lx reading the level's post-process volumes", GetExceptionCode());
     }
     for (int i = 0; i < NROWS; i++)
-        if ((SC.touched[i] ? SC.val[i][0] : -1e30f) != before[i]) { panel_redraw(); break; }
+        if ((SC.touched[i] ? SC.val[i][0] : -1e30f) != before[i]) { fc::panelRedraw(); break; }
 }
 
 static bool snap_bit(int i) { return (P.snapBits[ROWS[i].bitByte] & ROWS[i].bitMask) != 0; }
@@ -557,8 +552,6 @@ static float row_value(int i) {
     case K_FOV: return C.fov;
     case K_ROLL: return C.roll;
     case K_FREE: return fc::K.freeRotation ? 1.0f : 0.0f;
-    case K_LOOK: return 0;   // its text comes from fc::lookText
-    case K_PAUSE: return g_paused ? 1.0f : 0.0f;
     case K_DOF: return P.set[i] ? P.val[i] : (game_dof() ? 1.0f : 0.0f);
     default: return P.set[i] ? P.val[i] : game_value(i);
     }
@@ -569,8 +562,6 @@ static bool blur_ours() { return row_value(R_DOF) != 0 && (P.set[R_DOF] || P.set
 // The value isn't the starting one (what R gives): drawn white, else grey.
 static bool row_edited(int i) {
     switch (ROWS[i].kind) {
-    case K_PAUSE: return true;   // a state, not a setting
-    case K_LOOK: return fc::lookEdited();
     case K_FREE: return fc::freeEdited();
     case K_ROLL: return fc::rolled(C.roll);
     case K_FOV: return fc::differs(C.fov, C.startFov);
@@ -603,11 +594,8 @@ static void row_set(int i, float v) {
 }
 
 static void row_reset(int i);
-static void row_change(int dir, float n) {
-    int i = P.sel;
+static void row_change(int i, int dir, float n) {
     const Row& r = ROWS[i];
-    if (r.kind == K_PAUSE) { toggle_pause(); return; }
-    if (r.kind == K_LOOK) { fc::lookChange(dir, n); return; }
     float v = row_value(i);
     if (r.kind == K_FREE) { row_set(i, v != 0 ? 0.0f : 1.0f); logf("free rotation %s", fc::K.freeRotation ? "on" : "off"); return; }
     if (r.kind == K_DOF) {
@@ -617,7 +605,7 @@ static void row_change(int dir, float n) {
         logf("depth of field: %s", !P.set[i] ? "the game's" : P.val[i] != 0 ? "the panel's own (CircleDOF)" : "off (r.DepthOfFieldQuality 0)");
         return;
     }
-    if (r.mul) v *= powf(r.step, dir * n);
+    if (r.mul) v *= powf(r.kind == K_SPEED ? fc::K.wheelStep : r.step, dir * n);
     else {
         v += dir * n * r.step;
         if (fabsf(v) < r.step * 0.01f) v = 0;   // rounding: no "-0.0"
@@ -632,8 +620,6 @@ static void row_reset(int i) {
     case K_FOV: C.fov = C.startFov; return;
     case K_ROLL: C.roll = 0; return;
     case K_FREE: fc::readSharedNow(&fc::K.freeRotation); return;
-    case K_LOOK: fc::lookReset(); return;
-    case K_PAUSE: return;   // R leaves the pause alone
     default: break;
     }
     P.set[i] = false;
@@ -723,139 +709,42 @@ static void pp_apply(u8* pov) {
     }
 }
 
-// The Game row's paused / running, looked up once a frame with a controller known to be right; the numbers are
-// repainted twice a second.
-static void status_update(void* pc) {
-    static DWORD last;
-    if (P.visible) fc::panelDevice();
-    bool p = g_isPaused(pc);
-    DWORD now = GetTickCount();
-    if (p == g_paused && now - last < 500) return;
-    g_paused = p; last = now;
-    fc::surfaceRedraw();
+// ---- the panel (fc_panel.h) ----
+static void row_text(int i, wchar_t* v, int n) {
+    float x = row_value(i);
+    if (ROWS[i].kind == K_DOF || ROWS[i].kind == K_FREE) wcscpy_s(v, n, x != 0 ? L"On" : L"Off");
+    else swprintf(v, n, ROWS[i].kind == K_BLUR ? fc::blurFmt(x) : ROWS[i].fmt, x * ROWS[i].show);
 }
-
-// Paints the whole panel into `mem` (w x h); fc_overlay.h shows it in the game's frame or in its own window.
-static void panel_paint(HDC mem, int w, int h) {
-    RECT rc = {0, 0, w, h};
-    HBRUSH bg = CreateSolidBrush(RGB(16, 18, 24));
-    FillRect(mem, &rc, bg);
-    DeleteObject(bg);
-    SetBkMode(mem, TRANSPARENT);
-    int lh = P.fontH + P.fontH / 3, pad = P.fontH / 2, y = pad;
-    RECT t;
-    SelectObject(mem, P.bold);
-    SetTextColor(mem, RGB(255, 255, 255));
-    t = {pad, y, rc.right - pad, y + lh};
-    wchar_t title[64];
-    fc::panelTitle(title, L"Jedi: Fallen Order");
-    DrawTextW(mem, title, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-    SelectObject(mem, P.font);
-    y += lh;
-    if (!C.keepPP) {   // KeepLook=0: the previous camera's look was dropped
-        SetTextColor(mem, RGB(150, 150, 160));
-        t = {pad, y, rc.right - pad, y + lh};
-        DrawTextW(mem, L"game's settings ignored (ini)", -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-        y += lh;
-    }
-    const wchar_t* cat = nullptr;
-    for (int i = 0; i < NROWS; i++) {
-        if (!cat || wcscmp(cat, ROWS[i].cat) != 0) {
-            cat = ROWS[i].cat;
-            y += lh / 4;
-            SelectObject(mem, P.bold);
-            SetTextColor(mem, RGB(240, 170, 60));
-            t = {pad, y, rc.right - pad, y + lh};
-            DrawTextW(mem, cat, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-            SelectObject(mem, P.font);
-            y += lh;
-        }
-        if (i == P.sel) {
-            RECT sr = {pad / 2, y, rc.right - pad / 2, y + lh};
-            HBRUSH sb = CreateSolidBrush(RGB(60, 70, 100));
-            FillRect(mem, &sr, sb);
-            DeleteObject(sb);
-        }
-        RowKind kind = ROWS[i].kind;
-        SetTextColor(mem, fc::col::text);
-        t = {pad * 2, y, rc.right - pad, y + lh};
-        DrawTextW(mem, kind == K_LOOK ? fc::lookName() : ROWS[i].name, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-        wchar_t v[64];
-        float x = row_value(i);
-        if (kind == K_PAUSE) wcscpy(v, fc::pauseText(x != 0));
-        else if (kind == K_LOOK) fc::lookText(v, 64);
-        else if (kind == K_DOF || kind == K_FREE) wcscpy(v, x != 0 ? L"On" : L"Off");
-        else swprintf(v, 64, ROWS[i].kind == K_BLUR ? fc::blurFmt(x) : ROWS[i].fmt, x * ROWS[i].show);
-        if (i == P.sel) { wchar_t w2[80]; swprintf(w2, 80, L"\u25C2 %s \u25B8", v); wcscpy(v, w2); }
-        SetTextColor(mem, row_edited(i) ? fc::col::text : fc::col::dim);
-        DrawTextW(mem, v, -1, &t, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
-        y += lh;
-    }
-    // Status block and help lines: the shared ones (fc_panel.h)
-    fc::PanelLine st[fc::STATUS_COMMON + 1];
-    fc::ViewInfo vi;
-    vi.x = C.x / 100; vi.y = C.y / 100; vi.z = C.z / 100;   // cm -> m
-    vi.heading = C.yaw; vi.pitch = C.pitch;
-    int ns = fc::commonStatus(st, vi);
-    st[ns].name = L"Areas loaded"; st[ns].color = fc::col::status;
-    swprintf(st[ns++].value, 80, S.lowMemory ? L"%d of %d (low memory)" : L"%d of %d", S.ready, S.total);
-    y += lh / 4;
-    SelectObject(mem, P.bold);
-    SetTextColor(mem, fc::col::heading);
-    t = {pad, y, rc.right - pad, y + lh};
-    DrawTextW(mem, L"Status", -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-    SelectObject(mem, P.font);
-    y += lh;
-    for (int i = 0; i < ns; i++) {
-        SetTextColor(mem, st[i].color);
-        t = {pad * 2, y, rc.right - pad, y + lh};
-        DrawTextW(mem, st[i].name, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-        DrawTextW(mem, st[i].value, -1, &t, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
-        y += lh;
-    }
-    y += lh / 3;
-    SetTextColor(mem, RGB(150, 150, 160));
-    wchar_t help[fc::HELP_LINES][96];
-    fc::helpText(help);
-    for (const wchar_t (&s)[96] : help) {
-        t = {pad, y, rc.right - pad, y + lh};
-        DrawTextW(mem, s, -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-        y += lh;
-    }
+static void panel_view(fc::ViewInfo& v) {
+    v.x = C.x / 100; v.y = C.y / 100; v.z = C.z / 100;   // cm -> m
+    v.heading = C.yaw; v.pitch = C.pitch;
 }
-
-static int panel_height() {
-    int lh = P.fontH + P.fontH / 3, cats = 0;
-    const wchar_t* cat = nullptr;
-    for (int i = 0; i < NROWS; i++)
-        if (!cat || wcscmp(cat, ROWS[i].cat) != 0) { cat = ROWS[i].cat; cats++; }
-    return P.fontH + lh * (1 + (C.keepPP ? 0 : 1) + NROWS + cats + 1 + fc::STATUS_COMMON + 1 + fc::HELP_LINES) + (cats + 1) * lh / 4 + lh / 3;
-}
-
-// Shows / hides / moves the panel to the game window's top-left; called on the game thread (fc_overlay.h: drawn into
-// the game's frame, or a window whose messages the game's own message pump dispatches).
-static void panel_update() {
-    bool want = C.on && P.visible && g_hwnd;
-    if (want) {
-        RECT cr;
-        GetClientRect(g_hwnd, &cr);
-        int fh = cr.bottom / 48;
-        if (fh < 13) fh = 13;
-        if (fh > 32) fh = 32;
-        if (!P.font || fh != P.fontH) {
-            if (P.font) DeleteObject(P.font);
-            if (P.bold) DeleteObject(P.bold);
-            P.fontH = fh;
-            P.font = CreateFontW(-fh, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-            P.bold = CreateFontW(-fh, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-            fc::surfaceRedraw();
-        }
+// Areas loaded, and with KeepLook=0 a line saying so (statusMax, set when the camera goes on).
+static int panel_status(fc::PanelLine* o, int max) {
+    int n = 0;
+    if (n < max) {
+        o[n].name = L"Areas loaded";
+        swprintf(o[n].value, 80, S.lowMemory ? L"%d of %d (low memory)" : L"%d of %d", S.ready, S.total);
+        o[n++].color = fc::col::status;
     }
-    int m = P.fontH;
-    fc::surfaceUpdate(g_hwnd, want, m, m, P.fontH * 20, want ? panel_height() : 0, panel_paint);
+    if (n < max) {
+        o[n].name = L"Game's look";
+        wcscpy_s(o[n].value, L"ignored (KeepLook=0)");
+        o[n++].color = fc::col::status;
+    }
+    return n;
 }
-
-static void panel_redraw() { fc::surfaceRedraw(); }
+static void panel_init() {
+    static const wchar_t *names[NROWS], *cats[NROWS];
+    for (int i = 0; i < NROWS; i++) { names[i] = ROWS[i].name; cats[i] = ROWS[i].cat; }
+    fc::PanelDef& d = fc::P.def;
+    d.game = L"Jedi: Fallen Order";
+    d.rows = NROWS; d.rowName = names; d.rowCat = cats;
+    d.text = row_text; d.change = row_change; d.reset = row_reset; d.edited = row_edited;
+    d.view = panel_view; d.status = panel_status; d.statusMax = 1;
+    d.paused = [] { return g_paused; }; d.togglePause = toggle_pause;
+    d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
+}
 
 // ---- camera manager: UpdateCamera (vtable slot 0x6A8) ----
 // Each camera manager class gets its vtable patched once (Blueprint subclasses share the C++ class's).
@@ -952,41 +841,15 @@ static bool hook_pcm(void* pcm) {
     return ok;
 }
 
-// Raw mouse input (WM_INPUT) is registered per process. The engine registers it while it captures the mouse and
-// removes it when it lets go (FWindowsApplication::SetHighPrecisionMouseMode). The DLL
-// registers its own whenever none is there, marked with RIDEV_DEVNOTIFY (the engine's has no flags), and removes
-// only that one again.
-const DWORD OWN_RAWINPUT_MARK = RIDEV_DEVNOTIFY;
-
-static int mouse_raw_input() {  // -1 none, 0 the engine's, 1 the DLL's
-    RAWINPUTDEVICE regs[16];
-    UINT count = 16;
-    int got = (int)GetRegisteredRawInputDevices(regs, &count, sizeof(RAWINPUTDEVICE));
-    for (int i = 0; i < got; i++)
-        if (regs[i].usUsagePage == 1 && regs[i].usUsage == 2) return (regs[i].dwFlags & OWN_RAWINPUT_MARK) ? 1 : 0;
-    return -1;
-}
-
-static void ensure_raw_input() {
-    if (mouse_raw_input() >= 0) return;
-    RAWINPUTDEVICE rid = {1, 2, OWN_RAWINPUT_MARK, g_hwnd};
-    bool ok = RegisterRawInputDevices(&rid, 1, sizeof rid) != 0;
-    static int logged;
-    if (logged++ < 3) logf("raw mouse input not registered by the game: own registration %s", ok ? "added" : "failed");
-}
-
 static void stop_looking() {
     if (!C.looking) return;
     C.looking = false;
-    if (mouse_raw_input() == 1) {
-        RAWINPUTDEVICE rid = {1, 2, RIDEV_REMOVE, nullptr};
-        RegisterRawInputDevices(&rid, 1, sizeof rid);
-    }
+    fc::rawMouseRelease();
 }
 
 static void start_looking() {
     if (C.looking) return;
-    ensure_raw_input();
+    fc::rawMouseKeep(g_hwnd);
     GetCursorPos(&C.anchor);
     C.dx = C.dy = 0;
     C.looking = true;
@@ -1311,7 +1174,7 @@ static void freecam_off(const char* why) {
     } __except (ex_filter(GetExceptionCode())) {
         logf("exception 0x%08lx switching the free camera off", GetExceptionCode());
     }
-    panel_update();
+    fc::panelUpdate(g_hwnd, false);
 }
 
 static void freecam_on(bool afterLevelChange = false) {
@@ -1360,7 +1223,8 @@ static void freecam_on(bool afterLevelChange = false) {
         C.lookPaused = false;
         C.updates = 0;
         take_game_view(pcm, true);
-        if (!afterLevelChange) P.visible = fc::K.panelOnStart != 0;
+        if (!afterLevelChange) fc::P.visible = fc::K.panelOnStart != 0;
+        fc::P.def.statusMax = C.keepPP ? 1 : 2;   // panel_status
         P.fadeIni = RS.hideFades != 0;
         C.fadeHeld = false;
         C.fadeLogged = false;
@@ -1417,23 +1281,11 @@ static void open_pressed(const char* what) {
     else if (C.rearm) { C.rearm = false; logf("%s: switching on again after the level change cancelled", what); }
     else freecam_on();
 }
-static void panel_toggle() { P.visible = !P.visible; panel_update(); }
-// Panel keys: arrows and R; `steps` = fc::panelSteps(). The same with the panel hidden.
-static void panel_key(WPARAM wp, float steps, bool repeat = false) {
-    if (repeat && ROWS[P.sel].kind == K_PAUSE && (wp == VK_LEFT || wp == VK_RIGHT)) return;   // held: one change only
-    if (wp == VK_UP) P.sel = (P.sel + NROWS - 1) % NROWS;
-    else if (wp == VK_DOWN) P.sel = (P.sel + 1) % NROWS;
-    else if (wp == VK_LEFT) row_change(-1, steps);
-    else if (wp == VK_RIGHT) row_change(1, steps);
-    else if (wp == 'R') row_reset(P.sel);
-    else return;
-    panel_redraw();
-}
 static void speed_notches(float notches) {
     C.speed = fc::wheelSpeed(C.speed, notches, fc::K.wheelStep);
     if (C.speed < 1) C.speed = 1;
     logf("free camera speed %.0f cm/s", C.speed);
-    panel_redraw();
+    fc::panelRedraw();
 }
 // Controller buttons (key presses come from the window's messages); returns the frame's controls.
 static fc::Controls read_controls() {
@@ -1441,10 +1293,8 @@ static fc::Controls read_controls() {
     if (in.open) open_pressed("controller");
     else if (in.exit) freecam_off("controller");
     if (!C.on) return in;
-    if (in.panel) panel_toggle();
     if (in.pause) toggle_pause();
-    if (in.panelKey) panel_key(in.panelKey, in.steps, in.panelRepeat);
-    if (in.reset) panel_key('R', 1);
+    fc::panelPoll(in);
     return in;
 }
 
@@ -1482,7 +1332,7 @@ static void freecam_frame() {
             if (wantLook && !C.looking) start_looking();
             if (!wantLook && C.looking) stop_looking();
             if (C.looking) {
-                ensure_raw_input();  // the engine may have removed it since the last frame
+                fc::rawMouseKeep(g_hwnd);  // the engine may have removed it since the last frame
                 fc::Look mouse = fc::mouseLook((float)C.dx, (float)C.dy);
                 lookR += mouse.right;
                 lookU += mouse.up;
@@ -1532,10 +1382,10 @@ static void freecam_frame() {
         static float shownFov, shownRoll, shownSpeed;
         if (C.fov != shownFov || C.roll != shownRoll || C.speed != shownSpeed) {
             shownFov = C.fov; shownRoll = C.roll; shownSpeed = C.speed;
-            panel_redraw();
+            fc::panelRedraw();
         }
-        status_update(pc);
-        panel_update();
+        g_paused = g_isPaused(pc);
+        fc::panelUpdate(g_hwnd, true);
         g_stage = "on";
     } __except (ex_filter(GetExceptionCode())) {
         logf("exception 0x%08lx in the free camera's frame update (%s); switching it off", GetExceptionCode(), g_stage);
@@ -1593,8 +1443,8 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
         }
         if (press) {
             bool first = !(lp & (1 << 30));
-            if ((int)wp == fc::K.panel && first && msg == WM_KEYDOWN) panel_toggle();
-            if (first || wp != 'R') panel_key(wp, fc::panelSteps(), !first);   // auto-repeat for the arrows
+            if ((int)wp == fc::K.panel && first && msg == WM_KEYDOWN) fc::panelToggle();
+            fc::panelKeyDown((int)wp, !first);
         }
         return is_cam_key(wp) || wp == VK_MENU;   // Alt+F4 etc. still pass
     }
@@ -1665,6 +1515,7 @@ static BOOL CALLBACK find_window(HWND h, LPARAM out) {
 }
 
 static DWORD WINAPI worker(void*) {
+    panel_init();
     load_settings();
     fc::pad::start();
     for (;;) {
@@ -1692,7 +1543,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 14 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 15 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
