@@ -29,3 +29,4 @@ This game's own settings are described in `SeveredSteel.ini`, in `%APPDATA%\view
 
 ## Limits
 - If the game is running rather than paused, the player can still be hit while you fly.
+- With the panel's depth of field on, glass and particles may be drawn without the game's cel shading.

@@ -212,6 +212,8 @@ static int g_offPPVolumes;  // UWorld.PostProcessVolumes (TArray of interface po
 static const char CUT_PATTERN[] = "8B 88 ?? ?? ?? ?? C1 E9 0A 80 E1 01 88 8F";
 static u8* g_cutMask;   // the instruction's 1
 static void stunt_find();
+static void outline_find();
+static void squash_find();
 static void ignore_camera_cuts(bool ignore) {
     DWORD old;
     if (!g_cutMask || !VirtualProtect(g_cutMask, 1, PAGE_EXECUTE_READWRITE, &old)) return;
@@ -340,6 +342,8 @@ static bool find_freecam_code() {
     logf("free camera: IsGamePaused at exe+0x%llx, SetGamePaused at exe+0x%llx",
          g_isPaused ? (u64)((u8*)g_isPaused - base) : 0, g_setPaused ? (u64)((u8*)g_setPaused - base) : 0);
     stunt_find();
+    outline_find();
+    squash_find();
     if (!g_slotSetViewTarget) { logf("free camera: SetViewTargetWithBlend not found"); ok = false; }
     return ok;
 }
@@ -720,6 +724,155 @@ static void scene_update() {
         if ((SC.touched[i] ? SC.val[i][0] : -1e30f) != before[i]) { fc::panelRedraw(); break; }
 }
 
+// ---- drawn outlines in the depth of field ----
+// The game's drawn look (cel shading, outlines) is a set of post-process materials that run between the depth of field and
+// the tonemapper (UMaterial.BlendableLocation 1, BL_BeforeTonemapping), so their lines stay sharp on a blurred background.
+// While the depth of field is ours they run just before it instead (2, BL_BeforeTranslucency: same inputs, same compiled
+// shader). The engine reads the byte every frame. Screen effects (stunt lines, damage) run after the tonemapper (0): left alone.
+const int OFF_MAT_LOCATION = 0x20E;         // UMaterial.BlendableLocation
+const int OFF_MAT_BLENDABLE = 0x28;         // UMaterialInterface's IBlendableInterface vtable
+const int VT_MAT_GETMATERIAL = 0x270;       // UMaterialInterface::GetMaterial (the base material of an instance)
+static const char MATBLEND_PATTERN[] =      // UMaterialInterface::OverrideBlendableSettings; up to its MaterialDomain check
+    "40 53 56 57 41 56 48 83 EC 58 48 8B 41 D8 48 8D 71 D8 0F 29 74 24 40 4C 8D B2 ?? ?? ?? ?? 48 8B CE 0F 28 F2 48 8B DA "
+    "FF 90 70 02 00 00 48 8B F8 48 85 C0 0F 84 ?? ?? ?? ?? 80 B8 50 01 00 00 04";
+static struct { u8* fn; struct { u8* mat; void* vt; } moved[16]; int n; } OL;
+
+static void outline_find() {
+    u8* base = g_imageLo;
+    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+    IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
+    u8* f = nullptr;
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, s++)
+        if (memcmp(s->Name, ".text", 5) == 0) f = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, MATBLEND_PATTERN);
+    // where it reads the location: movzx eax, byte [rdi+20Eh]
+    static const u8 READ[] = {0x0F, 0xB6, 0x87, OFF_MAT_LOCATION & 0xFF, OFF_MAT_LOCATION >> 8, 0, 0};
+    if (!f || f == (u8*)1 || memcmp(f + 0xC3, READ, sizeof READ) != 0) { logf("outlines: engine function not found; they stay sharp"); return; }
+    OL.fn = f;
+    logf("outlines: engine function at exe+0x%llx", (u64)(f - base));
+}
+
+static void outline_move(void* obj) {
+    if (!looks_alive(obj)) return;
+    void** iface = *(void***)((u8*)obj + OFF_MAT_BLENDABLE);
+    if ((u8*)iface < g_imageLo || (u8*)iface >= g_imageHi - 32) return;
+    bool material = false;
+    for (int k = 0; k < 4; k++) material |= iface[k] == OL.fn;
+    if (!material) return;                  // some other kind of blendable
+    u8* m = ((u8* (*)(void*))(*(void***)obj)[VT_MAT_GETMATERIAL / 8])(obj);
+    if (!looks_alive(m) || m[OFF_MAT_LOCATION] != 1 || OL.n >= 16) return;
+    OL.moved[OL.n].mat = m; OL.moved[OL.n++].vt = *(void**)m;
+    m[OFF_MAT_LOCATION] = 2;
+    logf("outlines: material %p drawn before the depth of field", m);
+}
+
+// Every frame while the camera is on; false when it goes off.
+static void outline_blur(bool on) {
+    if (!OL.fn) return;
+    __try {
+        if (!on) {
+            if (OL.n) logf("outlines: %d material(s) back to the game's order", OL.n);
+            while (OL.n) {
+                auto& o = OL.moved[--OL.n];
+                if (looks_alive(o.mat) && *(void**)o.mat == o.vt && o.mat[OFF_MAT_LOCATION] == 2) o.mat[OFF_MAT_LOCATION] = 1;
+            }
+            return;
+        }
+        if (!g_offPPVolumes || !C.world) return;
+        void** vols = *(void***)((u8*)C.world + g_offPPVolumes);
+        int num = *(int*)((u8*)C.world + g_offPPVolumes + 8);
+        for (int k = 0; vols && k < num && num <= 4096; k++) {
+            if (!vols[k]) continue;
+            PPVProps pr = {};
+            ((PPVGetProps_t)(*(void***)vols[k])[3])(vols[k], &pr);
+            if (!pr.enabled || !pr.settings) continue;
+            BlendArray* a = (BlendArray*)(pr.settings + OFF_PP_BLENDABLES);
+            for (int i = 0; a->data && i < a->num && a->num <= 256; i++) outline_move(a->data[i].obj);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        static int fails;
+        if (fails++ < 5) logf("exception 0x%08lx moving the outlines", GetExceptionCode());
+    }
+}
+
+// ---- the player's true depth ----
+// The game's first-person trick against the arms and guns poking into walls: the vertex shaders of the player and the guns pull
+// them towards the camera (to DepthScale = 8% of their distance; same place on screen) and size them as if the field of view
+// were WeaponFov (100). Seen from outside, the player is then in front of everything for the depth of field, so always blurred.
+// Both are shared material parameters (a UMaterialParameterCollection) the game never sets itself. While the camera is on:
+// DepthScale 1 and WeaponFov = the picture's own field of view, which makes the shader's formula leave every point where it is.
+const int OFF_WORLD_MPCS = 0x188;           // UWorld.ParameterCollectionInstances (TArray, reflection)
+const int OFF_MPCI_COLLECTION = 0x30;       // UMaterialParameterCollectionInstance's collection (from the setter's code)
+const int OFF_MPC_SCALARS = 0x38;           // UMaterialParameterCollection.ScalarParameters: 0x1C bytes each, name +0, default +0x18
+static const char MPCSCALAR_PATTERN[] =     // UMaterialParameterCollectionInstance::SetScalarParameterValue(FName, float)
+    "F3 0F 11 54 24 18 48 89 54 24 10 53 55 56 48 83 EC 40 48 8B 41 30 48 8B DA 0F 29 74 24 30 48 8B F1 0F 28 F2 "
+    "48 63 50 40 85 D2 7E ?? 48 8B 40 38";
+typedef bool (*MpcScalarFn)(void* instance, u64 name, float v);   // does nothing if the value is already that
+static struct { MpcScalarFn set; u64 nDepth, nFov; bool on; } SQ;
+
+static void squash_find() {
+    u8* base = g_imageLo;
+    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+    IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
+    u8* f = nullptr;
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, s++)
+        if (memcmp(s->Name, ".text", 5) == 0) f = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, MPCSCALAR_PATTERN);
+    if (!f || f == (u8*)1 || !SL.fname) { logf("player's depth: engine function %s; the player stays blurred", f == (u8*)1 ? "not unique" : "not found"); return; }
+    SQ.set = (MpcScalarFn)f;
+    logf("player's depth: engine function at exe+0x%llx", (u64)(f - base));
+}
+
+// The field of view the picture really has across, in degrees. As in the renderer's FMinimalViewInfo projection: with the game's
+// AspectRatioAxisConstraint (keep the height, 0) a window wider than the camera's AspectRatio shows more at the sides.
+const int OFF_PC_PLAYER = 0x298, OFF_LP_AXIS = 0x94;            // APlayerController.Player; ULocalPlayer.AspectRatioAxisConstraint
+const int OFF_POV_ASPECT = 0x2C, OFF_POV_ASPECTFIXED = 0x30;    // FMinimalViewInfo.AspectRatio, bConstrainAspectRatio (bit 1)
+static float wide_fov(float fov, float viewAspect, int w, int h, bool keepsWidth) {
+    if (keepsWidth || viewAspect <= 0 || w <= 0 || h <= 0) return fov;
+    const double half = 3.14159265358979 / 360;
+    return (float)(atan(tan(fov * half) * w / h / viewAspect) / half);
+}
+static float shown_fov() {
+    u8* view = (u8*)C.pcm + OFF_PCM_CAMERACACHE + OFF_POV;
+    void* lp = rd(C.pc, OFF_PC_PLAYER);
+    int axis = looks_alive(lp) ? *((u8*)lp + OFF_LP_AXIS) : 0;
+    RECT r = {};
+    GetClientRect(g_hwnd, &r);
+    bool keepsWidth = (view[OFF_POV_ASPECTFIXED] & 1) || axis == 1 || (axis == 2 && r.right > r.bottom);
+    return wide_fov(C.fov, *(float*)(view + OFF_POV_ASPECT), r.right, r.bottom, keepsWidth);
+}
+
+// on: every frame while the camera is on. Off: the collection's own values back.
+static void squash_world(void* world, bool on) {
+    if (!SQ.set || !world) return;
+    if (!SQ.nDepth) { SL.fname(&SQ.nDepth, "DepthScale", 1); SL.fname(&SQ.nFov, "WeaponFov", 1); }
+    void** list = *(void***)((u8*)world + OFF_WORLD_MPCS);
+    int num = *(int*)((u8*)world + OFF_WORLD_MPCS + 8), found = 0;
+    for (int k = 0; list && k < num && num <= 1024; k++) {
+        void* mpc = looks_alive(list[k]) ? rd(list[k], OFF_MPCI_COLLECTION) : nullptr;
+        if (!looks_alive(mpc)) continue;
+        u8* p = *(u8**)((u8*)mpc + OFF_MPC_SCALARS);
+        int n = *(int*)((u8*)mpc + OFF_MPC_SCALARS + 8);
+        float *depth = nullptr, *fov = nullptr;
+        for (int i = 0; p && i < n && n <= 1024; i++, p += 0x1C) {
+            if (*(u64*)p == SQ.nDepth) depth = (float*)(p + 0x18);
+            if (*(u64*)p == SQ.nFov) fov = (float*)(p + 0x18);
+        }
+        if (!depth || !fov) continue;
+        found++;
+        SQ.set(list[k], SQ.nDepth, on ? 1.0f : *depth);
+        SQ.set(list[k], SQ.nFov, on ? shown_fov() : *fov);
+        if (on != SQ.on) logf("player's depth: %s (the game's: depth x%.2f, field of view %.0f)", on ? "true" : "the game's again", *depth, *fov);
+    }
+    if (on && !SQ.on && !found) { static bool said; if (!said) logf("player's depth: settings not found in this level"); said = true; }
+    SQ.on = on && found;
+}
+static void squash_update(void* world, bool on) {
+    static int fails;
+    __try { squash_world(world, on); }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (fails++ < 5) logf("exception 0x%08lx setting the player's depth", GetExceptionCode());
+    }
+}
+
 static bool is_pp_row(int i) { RowKind k = ROWS[i].kind; return k == K_DOF || k == K_PP || k == K_VEC || k == K_BLUR; }
 static bool snap_bit(int i) { return (P.snapBits[ROWS[i].bitByte] & ROWS[i].bitMask) != 0; }
 
@@ -910,6 +1063,8 @@ static void write_view(void* pcm) {
         pp_apply((u8*)v);
     }
     fc::blurLimitRaise(blur_ours());
+    outline_blur(blur_ours());
+    squash_update(C.world, true);
 }
 
 // Left / right on the selected row (dir -1 / +1), n steps (1, 5 or 0.2).
@@ -1132,12 +1287,14 @@ static void freecam_off(const char* why) {
     if (!C.on) return;
     C.on = false;
     fc::blurLimitRaise(false);
+    outline_blur(false);
     ignore_camera_cuts(false);
     stop_looking();
     __try {
         void* vp = nullptr;
         void* pc = local_controller(&vp, true);
         widgets_show(vp);
+        if (vp) squash_update(rd(vp, OFF_VIEWPORT_WORLD), false);
         if (pc && pc == C.pc && rd(vp, OFF_VIEWPORT_WORLD) == C.world && rd(pc, OFF_PC_CAMERAMANAGER) == C.pcm) {
             stunt_update_safe(pc, true);
             *(u64*)((u8*)C.pcm + OFF_PCM_CAMERASTYLE) = C.restoreStyle;
@@ -1388,6 +1545,8 @@ static void freecam_frame() {
         logf("exception 0x%08lx in the free camera's frame update; switching it off", GetExceptionCode());
         C.on = false;
         fc::blurLimitRaise(false);
+        outline_blur(false);
+        squash_update(C.world, false);
         ignore_camera_cuts(false);
         stop_looking();
         fc::panelUpdate(g_hwnd, false);
@@ -1542,7 +1701,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(GAME_ID);
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", SeveredSteel dsound.dll build 11 loaded (common code v%d)", FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", SeveredSteel dsound.dll build 13 loaded (common code v%d)", FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("dsound");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
