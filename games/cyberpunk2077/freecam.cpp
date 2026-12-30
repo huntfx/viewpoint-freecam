@@ -33,6 +33,11 @@
 //  - World loading: each frame the game lists up to 5 places to load the world around. The camera is added as another.
 //  - Input: the game reads keyboard and mouse as raw input. GetRawInputData and PeekMessageW are replaced in the exe's
 //    import table: while the camera is on, presses and mouse movement don't get through.
+//  - Depth of field: the hand-off copies the game's into the frame; ours is written over that copy, worked out from distance
+//    and aperture as photo mode does.
+//  - Picture and effects: for every frame the game works out all its picture values (the areas' and weather's, blended) and
+//    keeps them in the frame. After that function (scene vtable slot 0x128) the rows that were changed are written there.
+//    Neither changes anything the game keeps, so there is nothing to put back.
 //  - FreeRotation (shared setting, panel row): turns about the camera's own axes (fc_frame.h).
 //
 // Threads: the hand-off and the tick run on the game's worker threads (g_lock guards the camera); the panel is updated
@@ -56,13 +61,14 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 6;
+static const int BUILD = 7;
 
 // ---- addresses ----
 enum Sym { HANDOFF, RECOMPUTE, FRUSTUM, TICK, TICK_TABLE, CAMERA_VT, TIME_VT, SLOW_VT, SLOW_SET, SLOW_UNSET,
            STREAM_VT, STREAM_UPDATE, CAM_POS, CAM_TRANSFORM, PLAYER_VT, PLAYER_GET, CROWD_AREAS, CROWD_AREA, CROWD_FAR_1,
            CROWD_FAR_2, CROWD_FAR_3, CROWD_UPDATE, CROWD_REUSE_1, CROWD_REUSE_2, ENGINE, LISTENER, LISTENER_SEND, SOUND_PAUSE,
            SOUND_RESUME, CAM_ACTIVE, CAM_BLEND, CAM_FRUSTUM, DETAIL_VT, DETAIL_ATTACH, DETAIL_VIEW, ANIM_VIEW, FADE_VT, FADE_STEP,
+           PICTURE_VT, PICTURE,
            L_WATERMARK, L_NOTES, L_MENU, L_VIDEO, L_HUD, L_PHOTO, L_LOADING, SYMS };
 struct Symbol { const char* name; const char* sha; u32 rva; };   // rva: in the exe with the time stamp below
 static Symbol g_sym[SYMS] = {
@@ -104,6 +110,8 @@ static Symbol g_sym[SYMS] = {
     {"animation detail viewpoint", "0603851caa1fba52413ae5fec2f097a9ccab0dc5fa9a96342751a15b464780fd", 0x1899B20},
     {"model fade vtable", "527c1e53f3227f45ba1821308f6a72b1e4778413d9fce8f42b9b8dfc333eb482", 0x49A7118},
     {"model fade step", "24b8ed3a8d7e7a847a5325e882c47ede7d199fe3791025854ef2fcb16d3cd427", 0x33F24E0},
+    {"scene vtable", "bbc5242ceba58ef31d758eecd43ddaa4c804af9af123dba599267ac7c5ff49cc", 0x4693BA0},
+    {"picture values", "bff9400bb3ebe31f7ed6eceb916538597811fb47f8d162e8355e085077a9ac48", 0x1759E50},
     {"watermark layer", "011f6a6d0ab2917a1669220d3f72cb39306de3d00305e09712a4b184cfca4291", 0x45045E8},
     {"notification layer", "6eee418086721393aeb5fd3bcc4d0662574ecd1d9d64db4f445e413bcd5fc7e2", 0x4516818},
     {"menu layer", "97aa4895e8cdf6cd9db3d56083c927a2e69ebad9735f3a985c7e58ade7987912", 0x452F890},
@@ -132,6 +140,13 @@ const int SLOT_HANDOFF = 0x1D0, SLOT_CAM_POS = 0x218, SLOT_CAM_TRANSFORM = 0x238
 const int SLOT_CAM_ACTIVE = 0x210, SLOT_CAM_BLEND = 0x240, SLOT_CAM_FRUSTUM = 0x258, SLOT_DETAIL_ATTACH = 0x178, SLOT_FADE = 0x08;
 const int DT_CAMERA = 0x78, DT_POS = 0x124, DT_FOV = 0x130;   // model detail: camera system; float[3] and degrees, used when no camera is active
 const int SC_CLOCK = 0x18, SC_PART = 0x1C, SC_FADE = 0x267BB8;   // renderer's scene: fade clock (256ths of a fade), its fraction, seconds a fade takes
+const int SLOT_PICTURE = 0x128;
+// The frame's picture values. Floats, except the two switches (u8).
+const int PIC_EXPOSURE = 0x630, PIC_EXPOSURE_ADD = 0x634, PIC_CONTRAST = 0x660, PIC_SATURATION = 0x668, PIC_GRAIN = 0x700 /* 4 */,
+          PIC_BLOOM = 0x7B0, PIC_FRINGE_ON = 0xA10, PIC_FRINGE = 0xA18 /* x, y */, PIC_VIGNETTE_ON = 0xA28,
+          PIC_VIGNETTE_RADIUS = 0xA2C, PIC_VIGNETTE_POWER = 0xA30;
+struct FocusValues { float amount, nearBlur, nearFocus, farBlur, farFocus; u8 useNear, useFar; };   // metres
+const int VIEW_FOCUS = 0x50;                       // in the frame's camera, the hand-off's second output
 const int LAYER_PLACE = 0x140, LAYER_SHOWN = 0xB0;   // UI layer: vtable slot (0 = screen, 1 = world), u8 it is visible
 const int TS_GAME = 0x40, TS_SLOW = 0xD0;          // time system: its game, the slow-down list
 const int GAME_KIND = 0xC0;                        // u8: 2 and 3 = the script function leaves time alone
@@ -408,6 +423,90 @@ template <int... I> static bool hook_layers(std::integer_sequence<int, I...>) {
     return ok;
 }
 
+// ---- depth of field, picture and effects ----
+// A row follows the game's value until it is changed; every opening of the camera starts there again.
+enum Pic { P_DOF, P_FOCUS, P_APERTURE, P_EXPOSURE, P_CONTRAST, P_SATURATION, P_BLOOM, P_VIGNETTE, P_FRINGE, P_GRAIN, PICS };
+static struct { volatile float game, own; volatile bool set; } g_pic[PICS];
+static float pic(int i) { return g_pic[i].set ? g_pic[i].own : g_pic[i].game; }
+// Photo mode's own numbers (its records in the game's TweakDB).
+const float F_MIN = 1.2f, F_MAX = 16, F_START = 4, FOCUS_START = 8, FOCUS_BAND = 0.2f, FAR_START = 3, FAR_LENGTH = 10, FAR_LEAST = 0.2f;
+const float VIGNETTE_POWER = 2.5f, VIGNETTE_RADIUS = 3.33f;
+static void reset_picture() {
+    for (auto& p : g_pic) p.set = false;
+    g_pic[P_FOCUS].game = FOCUS_START;
+    g_pic[P_APERTURE].game = F_START;
+}
+// Photo mode's formula: sharp within a fifth of the distance, blurred fully f-number metres further; less blur the smaller the
+// aperture and the further away the focus.
+static FocusValues focus_values(float dist, float f) {
+    FocusValues v;
+    v.amount = (1 - (f - F_MIN) / (F_MAX - F_MIN)) * fmaxf(FAR_LEAST, 1 - fmaxf(0, fminf(FAR_LENGTH, dist - FAR_START)) / FAR_LENGTH);
+    v.farFocus = dist * (1 + FOCUS_BAND);
+    v.farBlur = v.farFocus + f;
+    v.nearFocus = dist * (1 - FOCUS_BAND);
+    v.nearBlur = v.nearFocus - f;
+    v.useNear = v.useFar = 1;
+    return v;
+}
+static void write_focus(u8* view) {
+    FocusValues& v = *(FocusValues*)(view + VIEW_FOCUS);
+    bool on = v.amount > 0 && (v.useNear || v.useFar);
+    g_pic[P_DOF].game = on;
+    bool usable = on && v.useFar && v.farFocus > 0;   // the game's own, as distance and aperture
+    g_pic[P_FOCUS].game = usable ? v.farFocus / (1 + FOCUS_BAND) : FOCUS_START;
+    g_pic[P_APERTURE].game = usable ? fmaxf(F_MIN, fminf(F_MAX, v.farBlur - v.farFocus)) : F_START;
+    if (!pic(P_DOF)) v.amount = 0;
+    else if (!on || g_pic[P_FOCUS].set || g_pic[P_APERTURE].set) {
+        FocusValues o = focus_values(pic(P_FOCUS), pic(P_APERTURE));
+        memcpy(&v, &o, offsetof(FocusValues, useFar) + 1);
+    }
+}
+static void write_picture(u8* frame) {
+    auto at = [frame](int off) -> float& { return *(float*)(frame + off); };
+    float &power = at(PIC_VIGNETTE_POWER), &radius = at(PIC_VIGNETTE_RADIUS), *fringe = &at(PIC_FRINGE), *grain = &at(PIC_GRAIN);
+    g_pic[P_EXPOSURE].game = at(PIC_EXPOSURE) + at(PIC_EXPOSURE_ADD);
+    g_pic[P_CONTRAST].game = at(PIC_CONTRAST);
+    g_pic[P_SATURATION].game = at(PIC_SATURATION);
+    g_pic[P_BLOOM].game = at(PIC_BLOOM);
+    g_pic[P_VIGNETTE].game = frame[PIC_VIGNETTE_ON] ? power / VIGNETTE_POWER : 0;
+    g_pic[P_FRINGE].game = frame[PIC_FRINGE_ON] ? fmaxf(fringe[0], fringe[1]) : 0;
+    g_pic[P_GRAIN].game = fmaxf(grain[0], fmaxf(grain[1], grain[2]));
+    if (g_pic[P_EXPOSURE].set) at(PIC_EXPOSURE_ADD) = g_pic[P_EXPOSURE].own - at(PIC_EXPOSURE);
+    if (g_pic[P_CONTRAST].set) at(PIC_CONTRAST) = g_pic[P_CONTRAST].own;
+    if (g_pic[P_SATURATION].set) at(PIC_SATURATION) = g_pic[P_SATURATION].own;
+    if (g_pic[P_BLOOM].set) at(PIC_BLOOM) = g_pic[P_BLOOM].own;
+    if (g_pic[P_VIGNETTE].set) {   // more than the game's: both grow as in photo mode; less: both shrink towards 0
+        float own = g_pic[P_VIGNETTE].own, was = g_pic[P_VIGNETTE].game;
+        if (!was) power = radius = 0;
+        if (own >= was) radius += (own - was) * VIGNETTE_RADIUS;
+        else radius *= own / was;
+        power = own * VIGNETTE_POWER;
+        frame[PIC_VIGNETTE_ON] = own > 0;
+    }
+    if (g_pic[P_FRINGE].set) {
+        float own = g_pic[P_FRINGE].own, was = g_pic[P_FRINGE].game;
+        for (int i = 0; i < 2; i++) fringe[i] = was ? fringe[i] * own / was : own;
+        frame[PIC_FRINGE_ON] = own > 0;
+    }
+    if (g_pic[P_GRAIN].set) {
+        float add = g_pic[P_GRAIN].own - g_pic[P_GRAIN].game;
+        for (int i = 0; i < 3; i++) grain[i] = fmaxf(0, grain[i] + add);
+    }
+}
+typedef u64 (*PictureFn)(void* scene, u8* frame, void* c, void* d);
+static PictureFn g_pictureOrig;
+static u64 picture_hook(void* scene, u8* frame, void* c, void* d) {
+    u64 r = g_pictureOrig(scene, frame, c, d);
+    static volatile bool broken;
+    if (!broken && flying() && frame && !guarded("picture", write_picture, frame)) broken = true;
+    static volatile LONG said;
+    if (flying() && !broken && !InterlockedExchange(&said, 1))
+        logf("picture: the game's exposure %+.3f, contrast %.3f, saturation %.3f, bloom %.4f, vignette %.3f (radius %.3f), fringing %.3f, grain %.3f",
+             g_pic[P_EXPOSURE].game, g_pic[P_CONTRAST].game, g_pic[P_SATURATION].game, g_pic[P_BLOOM].game, g_pic[P_VIGNETTE].game,
+             *(float*)(frame + PIC_VIGNETTE_RADIUS), g_pic[P_FRINGE].game, g_pic[P_GRAIN].game);
+    return r;
+}
+
 // ---- on / off ----
 static void turn_on(u8* cs) {
     log_layers("F5");
@@ -425,6 +524,7 @@ static void turn_on(u8* cs) {
     float zoom = v->zoom > 0 ? v->zoom : 1;
     C.fov = C.fovGame = (float)(2 * atan(tan(v->fov * 0.5 * kRad) / zoom) / kRad);
     C.speed = S.speed;
+    reset_picture();
     QueryPerformanceCounter(&C.last);
     InterlockedExchange(&g_mx, 0);
     InterlockedExchange(&g_my, 0);
@@ -597,7 +697,11 @@ static u64 handoff_hook(u8* cs, void* ctx) {
         if (g_lockedBy == GetCurrentThreadId()) unlock();
         logf("camera switched off until the game is restarted");
     }
-    return g_handoffOrig(cs, ctx);
+    u64 r = g_handoffOrig(cs, ctx);
+    static bool noFocus;   // ctx: two pointers, the frame and its camera
+    if (!noFocus && !broken && C.on && cs == C.cs && *(int*)(cs + CS_COUNT) && ctx && ((u8**)ctx)[1] &&
+        !guarded("depth of field", write_focus, ((u8**)ctx)[1])) noFocus = true;
+    return r;
 }
 
 static void after_tick(u8* cs) {
@@ -897,10 +1001,34 @@ static void hook_input() {
 }
 
 // ---- settings panel (Tab) ----
-enum { R_SPEED, R_LOOK, R_FOV, R_ROLL, R_FREE, R_PAUSE, ROWS };
-static const wchar_t* const kRowName[ROWS] = {L"Speed", fc::LOOK_ROW, L"Field of view", L"Roll", L"Free rotation", fc::PAUSE_ROW};
-static const wchar_t* const kRowCat[ROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
+enum { R_SPEED, R_LOOK, R_FOV, R_ROLL, R_FREE, R_PAUSE, R_PICTURE, ROWS = R_PICTURE + PICS };   // from R_PICTURE on: enum Pic
+static const wchar_t* const kRowName[ROWS] = {L"Speed", fc::LOOK_ROW, L"Field of view", L"Roll", L"Free rotation", fc::PAUSE_ROW,
+    L"Depth of field", L"Focal distance", L"Aperture", L"Exposure", L"Contrast", L"Saturation", L"Bloom", L"Vignette",
+    L"Chromatic aberration", L"Grain"};
+static const wchar_t* const kRowCat[ROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera", L"Camera",
+    L"Depth of field", L"Depth of field", L"Depth of field", L"Picture", L"Picture", L"Picture", L"Effects", L"Effects", L"Effects",
+    L"Effects"};
+static void pic_change(int i, int dir, float k) {
+    float v = pic(i);
+    switch (i) {
+    case P_DOF: v = !v; break;
+    case P_FOCUS: v = fmaxf(0.01f, v * powf(1.1f, dir * k)); break;
+    case P_APERTURE: v = fmaxf(F_MIN, fminf(F_MAX, v * powf(1.2599f, dir * k))); break;   // photo mode's formula ends there
+    case P_EXPOSURE: v += 0.1f * dir * k; break;
+    case P_CONTRAST: case P_SATURATION: v = fmaxf(0, fminf(2, v + 0.05f * dir * k)); break;   // the renderer's limits
+    default: v = fmaxf(0, v + 0.05f * dir * k);
+    }
+    g_pic[i].own = v;
+    g_pic[i].set = true;
+    if ((i == P_FOCUS || i == P_APERTURE) && !pic(P_DOF)) { g_pic[P_DOF].own = 1; g_pic[P_DOF].set = true; }
+}
 static void row_text(int r, wchar_t* v, int n) {
+    if (r >= R_PICTURE) {
+        int i = r - R_PICTURE;
+        if (i == P_DOF) swprintf(v, n, L"%ls", pic(i) ? L"On" : L"Off");
+        else swprintf(v, n, i == P_FOCUS ? L"%.1f m" : i == P_APERTURE ? L"f/%.3g" : i == P_EXPOSURE ? L"%+.2f" : L"%.2f", pic(i));
+        return;
+    }
     switch (r) {
     case R_SPEED: swprintf(v, n, L"%.2f m/s", C.speed); break;
     case R_FOV: swprintf(v, n, L"%.1f\u00B0", C.fov); break;
@@ -909,6 +1037,7 @@ static void row_text(int r, wchar_t* v, int n) {
     }
 }
 static void row_change(int r, int dir, float k) {   // k: steps (1, 5 or 0.2)
+    if (r >= R_PICTURE) { pic_change(r - R_PICTURE, dir, k); return; }
     switch (r) {
     case R_SPEED: C.speed *= powf(fc::K.wheelStep, dir * k); break;
     case R_FOV: C.fov = fmaxf(1, fminf(179, C.fov + dir * k)); break;
@@ -917,6 +1046,7 @@ static void row_change(int r, int dir, float k) {   // k: steps (1, 5 or 0.2)
     }
 }
 static void row_reset(int r) {
+    if (r >= R_PICTURE) { g_pic[r - R_PICTURE].set = false; return; }
     switch (r) {
     case R_SPEED: C.speed = S.speed; break;
     case R_FOV: C.fov = C.fovGame; break;
@@ -926,6 +1056,7 @@ static void row_reset(int r) {
 }
 static void reset_view() { row_reset(R_ROLL); row_reset(R_FOV); }
 static bool row_edited(int r) {
+    if (r >= R_PICTURE) return g_pic[r - R_PICTURE].set && fc::differs(g_pic[r - R_PICTURE].own, g_pic[r - R_PICTURE].game);
     switch (r) {
     case R_SPEED: return fc::differs(C.speed, S.speed);
     case R_FOV: return fc::differs(C.fov, C.fovGame);
@@ -1023,7 +1154,8 @@ static bool find_addresses() {
         {SLOW_VT, SLOW_SLOT_UNSET, SLOW_UNSET}, {STREAM_VT, SLOT_STREAM, STREAM_UPDATE},
         {CAMERA_VT, SLOT_CAM_POS, CAM_POS}, {CAMERA_VT, SLOT_CAM_TRANSFORM, CAM_TRANSFORM}, {PLAYER_VT, SLOT_PLAYER, PLAYER_GET},
         {CAMERA_VT, SLOT_CAM_ACTIVE, CAM_ACTIVE}, {CAMERA_VT, SLOT_CAM_BLEND, CAM_BLEND}, {CAMERA_VT, SLOT_CAM_FRUSTUM, CAM_FRUSTUM},
-        {DETAIL_VT, SLOT_DETAIL_ATTACH, DETAIL_ATTACH}, {FADE_VT, SLOT_FADE, FADE_STEP}};
+        {DETAIL_VT, SLOT_DETAIL_ATTACH, DETAIL_ATTACH}, {FADE_VT, SLOT_FADE, FADE_STEP},
+        {PICTURE_VT, SLOT_PICTURE, PICTURE}};
     bool ok = true;
     for (auto& c : checks) {
         void* is = *(void**)((u8*)sym(c.table) + c.slot);
@@ -1057,6 +1189,8 @@ static DWORD WINAPI worker(void*) {
     void** camFrustum = (void**)((u8*)sym(CAMERA_VT) + SLOT_CAM_FRUSTUM);
     void** detail = (void**)((u8*)sym(DETAIL_VT) + SLOT_DETAIL_ATTACH);
     void** fade = (void**)((u8*)sym(FADE_VT) + SLOT_FADE);
+    void** picture = (void**)((u8*)sym(PICTURE_VT) + SLOT_PICTURE);
+    g_pictureOrig = (PictureFn)*picture;
     g_camActiveOrig = (CamActiveFn)*camActive;
     g_camBlendOrig = (CamTransformFn)*camBlend;
     g_camFrustumOrig = (CamFrustumFn)*camFrustum;
@@ -1073,7 +1207,7 @@ static DWORD WINAPI worker(void*) {
               fc::replacePointer(camTransform, (void*)&cam_transform_hook) && fc::replacePointer(player, (void*)&player_hook) &&
               fc::replacePointer(camActive, (void*)&cam_active_hook) && fc::replacePointer(camBlend, (void*)&cam_blend_hook) &&
               fc::replacePointer(camFrustum, (void*)&cam_frustum_hook) && fc::replacePointer(detail, (void*)&detail_attach_hook) &&
-              fc::replacePointer(fade, (void*)&fade_hook) &&
+              fc::replacePointer(fade, (void*)&fade_hook) && fc::replacePointer(picture, (void*)&picture_hook) &&
               hook_layers(std::make_integer_sequence<int, LAYERS>());
     logf("camera hooks: %s", ok ? "ok" : "failed");
     void** listener = ok ? find_listener_slot() : nullptr;

@@ -13,6 +13,9 @@ No differences.
 | Heading | Rows |
 |---|---|
 | Camera | Speed, Mouse / Controller sensitivity, Field of view, Roll, Free rotation, Game |
+| Depth of field | Depth of field, Focal distance, Aperture |
+| Picture | Exposure, Contrast, Saturation |
+| Effects | Bloom, Vignette, Chromatic aberration, Grain |
 | Status (read-only) | Position, Heading / pitch |
 
 ## Settings
@@ -27,4 +30,6 @@ These shared settings have no effect here: `KeepOnLevelChange` (the camera close
 - Sound is heard from the camera, and stops while the game is paused.
 - People and cars appear around the camera instead of V while it is open.
 - Pausing slows time to a millionth, as the game's own menu does, so nothing stands completely still.
+- An effect that is switched off in the game's graphics options stays off, whatever its row says.
+- Aperture runs from f/1.2 to f/16, as in the game's photo mode. At f/16 nothing is blurred.
 - The camera stops 16 km from the middle of the map, where the game's coordinates end.
