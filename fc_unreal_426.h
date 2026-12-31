@@ -1,8 +1,8 @@
 // Shared free-camera code for Unreal Engine 4.26 and 4.27 (Redout, Severed Steel): finding GEngine, keeping the view,
 // the panel's rows, autofocus, on-screen widgets, input. See fc_unreal.h for how the Unreal headers are included.
 //
-// The game's freecam.cpp has before it: its offsets and patterns; settings RS; camera state C; g_nameFixed,
-// g_slotSetViewTarget and g_cutMask; Row, ROWS and the R_* row numbers (RowKind: the game's own kinds after K_AF).
+// The game's freecam.cpp has before it: its offsets and patterns; settings RS; g_nameFixed, g_slotSetViewTarget
+// and g_cutMask; Row, ROWS and the R_* row numbers (RowKind: the game's own kinds after K_AF).
 #pragma once
 #include "fc_unreal.h"
 #include <intrin.h>
@@ -19,7 +19,7 @@ static struct {
     float snapF[NROWS][4];
     Blendable snapBlend[16];   // its post-process materials (kept or dropped by the game's own part)
     int snapBlendN;
-    float roll;
+    float snapW;           // its blend weight (camera depth of field / focus, a game's own effects)
 } P;
 
 // autofocus: the controller's pawn (the player, the ship) and the camera's distance to its root, every frame
@@ -32,8 +32,18 @@ static struct {
     int volumes, used;
 } SC;
 
+const int SLOT_PCM_SETVIEWTARGET = 0x768;
+typedef u8 VisValue;
+const int OFF_GVC_OVERLAY = 0x108, OFF_GVC_OVERLAYREF = 0x110;   // see "hiding the UMG widgets"
+const int OFF_GVC_LAYERMGR = 0x118, OFF_GVC_LAYERMGRREF = 0x120;
+const int SLATE_SETVISIBILITY = 0x1D8;
+
 #include "fc_unreal_camera.h"
+#include "fc_unreal_target.h"
+#include "fc_unreal_widgets.h"
 #include "fc_unreal_lens.h"
+
+static bool view_hook(void* pcm) { hook_svt(pcm); return true; }
 
 // Written by each game:
 static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res);   // true if kept from the game
@@ -85,78 +95,6 @@ static void ignore_camera_cuts(bool ignore) {
     FlushInstructionCache(GetCurrentProcess(), g_cutMask, 1);
 }
 
-// ---- keeping the view ----
-// The game's own view-target changes while the camera is on: every route (Blueprint SetViewTargetWithBlend, C++
-// APlayerController::SetViewTarget, sequencer camera cuts) ends in the virtual
-// APlayerCameraManager::SetViewTarget(NewTarget, TransitionParams*), vtable slot 0x768. That slot is patched; the hook
-// lets the game's call run (its camera manager may do its own bookkeeping there), remembers what the game wanted (given
-// back at switch-off) and takes the view back straight away, before anything is drawn.
-const int SLOT_PCM_SETVIEWTARGET = 0x768;
-typedef void (*PcmSetViewTargetFn)(void* pcm, void* target, void* params);
-static struct { void** vt; PcmSetViewTargetFn orig; } g_svt[8];
-static int g_svtCount;
-static bool g_ownCall;
-static int g_blocked;
-
-static PcmSetViewTargetFn svt_orig(void* pcm) {
-    void** vt = *(void***)pcm;
-    for (int i = 0; i < g_svtCount; i++)
-        if (g_svt[i].vt == vt) return g_svt[i].orig;
-    return nullptr;
-}
-
-static void set_view_target(void* pc, void* target);
-
-static void svt_hook(void* pcm, void* target, void* params) {
-    PcmSetViewTargetFn orig = svt_orig(pcm);
-    if (C.on && pcm == C.pcm && !g_ownCall) {
-        if (target && target != C.pc) C.restoreTarget = target;
-        if (g_blocked++ < 20)
-            logf("game's view-target change to %p let through, view taken back (return address exe+0x%llx)", target,
-                 (u64)((u8*)_ReturnAddress() - g_imageLo));
-        if (orig) orig(pcm, target, params);
-        set_view_target(C.pc, C.pc);
-        // A new view target starts with the camera manager's DefaultFOV (AssignViewTarget), after this frame's own
-        // write; the game does this every frame while it isn't paused, so the field of view was the default one then.
-        write_view(pcm);
-        return;
-    }
-    if (orig) orig(pcm, target, params);
-}
-
-static void hook_svt(void* pcm) {
-    void** vt = *(void***)pcm;
-    for (int i = 0; i < g_svtCount; i++)
-        if (g_svt[i].vt == vt) return;
-    if (g_svtCount == 8) { logf("free camera: too many camera manager classes, SetViewTarget not hooked"); return; }
-    void** slot = &vt[SLOT_PCM_SETVIEWTARGET / 8];
-    u8* fn = (u8*)*slot;
-    if (fn < g_imageLo || fn >= g_imageHi) { logf("free camera: camera manager vtable slot 0x768 not in the exe (%p)", fn); return; }
-    DWORD old;
-    if (!VirtualProtect(slot, 8, PAGE_READWRITE, &old)) { logf("free camera: VirtualProtect failed (%lu)", GetLastError()); return; }
-    g_svt[g_svtCount].vt = vt;
-    g_svt[g_svtCount].orig = (PcmSetViewTargetFn)fn;
-    g_svtCount++;
-    *slot = (void*)svt_hook;
-    VirtualProtect(slot, 8, old, &old);
-    logf("free camera: camera manager vtable exe+0x%llx: SetViewTarget (exe+0x%llx) hooked",
-         (u64)((u8*)vt - g_imageLo), (u64)(fn - g_imageLo));
-}
-
-static void set_view_target(void* pc, void* target) {
-    void** vt = *(void***)pc;
-    g_ownCall = true;
-    ((SetViewTargetFn)vt[g_slotSetViewTarget / 8])(pc, target, 0.0f, 0, 0.0f, false);
-    g_ownCall = false;
-}
-
-static void apply_fixed_style(void* pcm) {
-    u64 fixed = *g_nameFixed;
-    if (!fixed) return;  // not initialized yet: the engine does that on the next frame
-    u64* style = (u64*)((u8*)pcm + OFF_PCM_CAMERASTYLE);
-    if (*style != fixed) { C.restoreStyle = *style; *style = fixed; }
-}
-
 // ---- the panel's rows (fc_panel.h) ----
 static bool af_on() { return AF.avail && P.set[R_AF] && P.val[R_AF] != 0; }
 
@@ -168,7 +106,7 @@ static float base_value(int i) {
     const Row& r = ROWS[i];
     if (r.kind == K_SPEED) return C.speed;
     if (r.kind == K_FOV) return C.fov;
-    if (r.kind == K_ROLL) return P.roll;
+    if (r.kind == K_ROLL) return C.roll;
     if (r.kind == K_FREE) return fc::K.freeRotation ? 1.0f : 0.0f;
     if (r.kind > K_AF) return own_row_start(i);
     if (r.kind == K_BLUR)   // the game's own focus and field of view: the shown value doesn't follow the other rows
@@ -187,7 +125,7 @@ static bool row_edited(int i) {
     if (i == R_FD && af_on()) return false;   // the autofocus' distance
     switch (ROWS[i].kind) {
     case K_FREE: return fc::freeEdited();
-    case K_ROLL: return fc::rolled(P.roll);
+    case K_ROLL: return fc::rolled(C.roll);
     case K_FOV: return fc::differs(C.fov, C.startFov);
     case K_SPEED: return fc::differs(C.speed, RS.speed);
     default: return P.set[i] && fc::differs(row_value(i), base_value(i));
@@ -197,7 +135,7 @@ static bool row_edited(int i) {
 static void row_reset(int i) {
     if (ROWS[i].kind == K_SPEED) C.speed = RS.speed;
     else if (ROWS[i].kind == K_FOV) C.fov = C.startFov;
-    else if (ROWS[i].kind == K_ROLL) P.roll = 0;
+    else if (ROWS[i].kind == K_ROLL) C.roll = 0;
     else if (ROWS[i].kind == K_FREE) fc::readSharedNow(&fc::K.freeRotation);
     else P.set[i] = false;
 }
@@ -329,6 +267,8 @@ static void af_update_safe(void* pc) {
         AF.avail = false;
         if (fails++ < 5) logf("exception 0x%08lx in autofocus", GetExceptionCode());
     }
+    static float shown;   // the distance shown in the panel: redrawn on a 1% change
+    if (af_on() && fabsf(AF.dist - shown) > shown * 0.01f) { shown = AF.dist; fc::panelRedraw(); }
 }
 
 // KeepLook=0: a line saying so (statusMax, set when the camera goes on).
@@ -357,37 +297,11 @@ static int panel_status(fc::PanelLine* o, int max) {
 // MakeShared, so the whole object starts right after the 0x10-byte reference controller; that is checked on the
 // overlay (a plain SWidget) first. The SWidget part is then the candidate whose vtable has the overlay's
 // SetVisibility in slot 0x1D8. If anything doesn't check out, only the overlay is hidden.
-// The widget's own visibility value is found by comparing its memory before and after SetVisibility(Hidden), and
-// given back at switch-off.
-const int OFF_GVC_OVERLAY = 0x108, OFF_GVC_OVERLAYREF = 0x110;
-const int OFF_GVC_LAYERMGR = 0x118, OFF_GVC_LAYERMGRREF = 0x120;
-const int SLATE_SETVISIBILITY = 0x1D8;
-const u8 VIS_VISIBLE = 0x19, VIS_HIDDEN = 0x04;
-struct VisAttr { u8 value; u8 isSet; u8 pad[6]; void* getterData; int getterSize; int pad2; };
-typedef void (*SlateSetVisFn)(void* widget, VisAttr* attr);
-static struct {
-    void* vp;        // viewport client the widget belongs to
-    void* ref;       // its reference controller (checked again before touching the widget)
-    void* widget;    // the SWidget that was hidden
-    u8 restore;      // its visibility before
-    bool hidden;
-} W;
-
-static bool valid_vis(u8 v) { return v == 0x19 || v == 2 || v == 4 || v == 1 || v == 0x11; }
 
 // A shared widget pointer + its reference controller, if the widget is alive and laid out as MakeShared makes it.
+static bool ref_alive(void* ref) { return ref && in_image(*(void**)ref) && *(int*)((u8*)ref + 8) > 0; }   // shared count 0: being destroyed
 static void* slate_full_object(void* ref) {
-    if (!ref || !in_image(*(void**)ref)) return nullptr;
-    if (*(int*)((u8*)ref + 8) <= 0) return nullptr;  // shared count: 0 = being destroyed
-    return (u8*)ref + 0x10;
-}
-
-static void slate_set_vis(void* widget, u8 v) {
-    VisAttr a = {};
-    a.value = v;
-    a.isSet = 1;
-    SlateSetVisFn fn = (SlateSetVisFn)(*(void***)widget)[SLATE_SETVISIBILITY / 8];
-    fn(widget, &a);
+    return ref_alive(ref) ? (u8*)ref + 0x10 : nullptr;
 }
 
 // Finds the widget to hide: the layer manager's SWidget part, else the overlay. Null if neither checks out.
@@ -421,74 +335,6 @@ static void* widgets_root(void* vp, void** refOut, const char** what) {
     *refOut = ovRef;
     *what = "viewport overlay";
     return ov;
-}
-
-static void widgets_hide(void* vp) {
-    if (W.hidden || !vp) return;
-    __try {
-        void* ref = nullptr;
-        const char* what = "";
-        u8* w = (u8*)widgets_root(vp, &ref, &what);
-        if (!w) return;
-        const int N = 0x300;  // SWidget's own fields come first; the visibility attribute is among them
-        static u8 before[N];
-        memcpy(before, w, N);
-        slate_set_vis(w, VIS_HIDDEN);
-        int found = -1;
-        for (int i = 8; i < N - 1; i++)
-            if (w[i] == VIS_HIDDEN && before[i] != VIS_HIDDEN && valid_vis(before[i]) && w[i + 1] == 1) { found = i; break; }
-        W.vp = vp;
-        W.ref = ref;
-        W.widget = w;
-        W.hidden = true;
-        if (found >= 0) {
-            W.restore = before[found];
-            logf("widgets hidden (%s; visibility field +0x%x was 0x%02x)", what, found, W.restore);
-        } else {
-            W.restore = VIS_VISIBLE;  // nothing changed: it was hidden already, or the field wasn't recognised
-            logf("widgets hidden (%s; previous visibility not found, will set Visible at switch-off)", what);
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logf("exception 0x%08lx hiding the widgets", GetExceptionCode());
-    }
-}
-
-static void widgets_show(void*) {
-    if (!W.hidden) return;
-    W.hidden = false;
-    __try {
-        void* engine = *g_gengine;
-        void* vp = engine ? rd(engine, OFF_ENGINE_GAMEVIEWPORT) : nullptr;
-        // The layer manager lives as long as the game window, so normally it is still the same one.
-        if (vp != W.vp || (rd(vp, OFF_GVC_LAYERMGRREF) != W.ref && rd(vp, OFF_GVC_OVERLAYREF) != W.ref) ||
-            !slate_full_object(W.ref)) {
-            logf("widgets: viewport or widget changed, nothing to show again");
-            return;
-        }
-        slate_set_vis(W.widget, W.restore);
-        logf("widgets shown (visibility 0x%02x)", W.restore);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logf("exception 0x%08lx showing the widgets", GetExceptionCode());
-    }
-}
-
-// ---- level changes ----
-// After a level change (e.g. a race starts), wait until the new controller has a camera manager and has
-// stayed the same for 60 frames, then switch on again from the new level's view.
-static void freecam_rearm() {
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp, true);
-        if (!pc || !rd(pc, OFF_PC_CAMERAMANAGER) || (pc == C.pc && rd(vp, OFF_VIEWPORT_WORLD) == C.world)) { C.rearmPc = nullptr; C.rearmFrames = 0; return; }
-        if (pc != C.rearmPc) { C.rearmPc = pc; C.rearmFrames = 0; return; }
-        if (++C.rearmFrames < 60) return;
-        C.rearm = false;
-        logf("new level's controller %p is stable: switching the free camera on again (without pausing)", pc);
-        freecam_on(true);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logf("exception 0x%08lx while waiting to switch the free camera on again", GetExceptionCode());
-        C.rearm = false;
-    }
 }
 
 // ---- input ----

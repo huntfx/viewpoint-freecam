@@ -1,24 +1,12 @@
 // Shared free-camera code for Unreal Engine 4.17 to 4.21 (Gravel, Jedi: Fallen Order): console variables, the game's
 // look, the panel's rows, camera fades, on-screen widgets, input. See fc_unreal.h for how the Unreal headers are included.
 //
-// The game's freecam.cpp has before it: its offsets, slots (SLOT_*) and addresses (RVA_*); g_consoleManager; settings RS; camera state C;
-// LENS; Row, ROWS and the R_* row numbers; the panel's state P; the widget state W with slate_set_vis.
+// The game's freecam.cpp has before it: its offsets, slots (SLOT_*) and addresses (RVA_*); g_consoleManager; settings RS;
+// LENS; Row, ROWS and the R_* row numbers; the panel's state P; VisValue (fc_unreal_widgets.h).
 #pragma once
 #include "fc_unreal_camera.h"
+#include "fc_unreal_widgets.h"
 #include <intrin.h>
-
-// What the DLL was doing (for the log when something goes wrong).
-static const char* g_stage = "";
-
-// __except filter: faults in the DLL's own reads are handled; an Unreal fatal error (RaiseException(1) from
-// UE_LOG Fatal / check) is passed on, so the game reports it as it would without the DLL.
-static int ex_filter(unsigned code) {
-    if (code == 1) {
-        logf("Unreal fatal error (exception code 1) while the free camera was %s: passed on to the game", g_stage);
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
-    return EXCEPTION_EXECUTE_HANDLER;
-}
 
 // ---- console ----
 // Current value of a console variable (false if it doesn't exist in this build, e.g. r.ForceLOD in shipping).
@@ -50,7 +38,6 @@ static void run_cmd(const wchar_t* cmd) {
 }
 
 static int pp_size(int i) { return ROWS[i].kind == K_VEC ? 16 : (ROWS[i].kind == K_DOF ? 1 : 4); }
-static bool fades_hidden() { return P.fadeIni; }
 
 // ---- the game's look ----
 // Rows the panel hasn't changed show, and start from, what the game draws: its camera's own post-process when that is
@@ -393,29 +380,73 @@ static void row_text(int i, wchar_t* v, int n) {
 // E.g. to black between shots: ULocalPlayer draws FadeColor with alpha FadeAmount over the view while bEnableFading is
 // set. FadeAmount is zeroed after the engine's camera update (so nothing is drawn) and the game's value put back before
 // the next one, unless the game wrote a new one in between, so its own fade timing and audio fade carry on.
-static float g_fadeSaved;
+static struct { bool hide, held, logged; float saved; } FD;   // hide: the HideFades setting
 static float* fade_amount(void* pcm) { return (float*)((u8*)pcm + OFF_PCM_FADEAMOUNT); }
+static void fades_opening() { FD = {RS.hideFades != 0}; }
 static void fade_unhide(void* pcm) {
-    if (!C.fadeHeld) return;
-    C.fadeHeld = false;
-    if (*fade_amount(pcm) == 0) *fade_amount(pcm) = g_fadeSaved;
+    if (!FD.held) return;
+    FD.held = false;
+    if (*fade_amount(pcm) == 0) *fade_amount(pcm) = FD.saved;
 }
 static void fade_hide(void* pcm) {
     u32 flags = *(u32*)((u8*)pcm + OFF_PCM_FADEFLAGS);
     float* a = fade_amount(pcm);
-    if (!(flags & FADE_ENABLED) || *a == 0) return;
-    if (!C.fadeLogged) {
-        C.fadeLogged = true;
+    if (!FD.hide || !(flags & FADE_ENABLED) || *a == 0) return;
+    if (!FD.logged) {
+        FD.logged = true;
         logf("game's camera fade hidden (fade amount %.2f; logged once per F5)", *a);
     }
-    g_fadeSaved = *a;
+    FD.saved = *a;
     *a = 0;
-    C.fadeHeld = true;
+    FD.held = true;
 }
 
-// ---- hiding the UMG widgets ----
-static bool valid_vis(u32 v) { return v == 0x19 || v == 2 || v == 4 || v == 1 || v == 0x11; }
+// ---- the game's camera update ----
+// APlayerCameraManager::UpdateCamera (vtable slot SLOT_PCM_UPDATECAMERA) works out the game's own view; ours is written after it.
+// Each camera manager class gets its vtable patched once (Blueprint subclasses share the C++ class's).
+static void view_before_update(void* pcm);   // written by each game
+static void view_after_update(void* pcm);    // before ours is written again
+typedef void (*PcmUpdateCameraFn)(void* pcm, float dt);
+static struct { void** vt; PcmUpdateCameraFn upd; } g_hk[8];
+static int g_hkCount;
 
+static int hk_find(void* pcm) {
+    void** vt = *(void***)pcm;
+    for (int i = 0; i < g_hkCount; i++)
+        if (g_hk[i].vt == vt) return i;
+    return -1;
+}
+
+static void upd_hook(void* pcm, float dt) {
+    int i = hk_find(pcm);
+    bool ours = C.on && pcm == C.pcm;
+    if (ours) { __try { fade_unhide(pcm); view_before_update(pcm); } __except (ex_filter(GetExceptionCode())) {} }
+    if (i >= 0 && g_hk[i].upd) g_hk[i].upd(pcm, dt);
+    if (ours && C.on) {
+        __try {
+            view_after_update(pcm);
+            write_view(pcm);
+            fade_hide(pcm);
+        } __except (ex_filter(GetExceptionCode())) {}
+    }
+}
+
+static bool hook_pcm(void* pcm) {
+    if (hk_find(pcm) >= 0) return true;
+    if (g_hkCount == 8) { logf("too many camera manager classes, not hooked"); return false; }
+    void** vt = *(void***)pcm;
+    void** slot = &vt[SLOT_PCM_UPDATECAMERA / 8];
+    if (!in_image(vt) || !in_image(*slot)) { logf("camera manager vtable %p isn't the game's, not hooked", vt); return false; }
+    g_hk[g_hkCount] = {vt, (PcmUpdateCameraFn)*slot};
+    g_hkCount++;
+    bool ok = fc::replacePointer(slot, (void*)upd_hook);
+    logf("camera manager vtable exe+0x%llx: UpdateCamera exe+0x%llx %s", (u64)((u8*)vt - g_imageLo),
+         (u64)((u8*)g_hk[g_hkCount - 1].upd - g_imageLo), ok ? "hooked" : "NOT hooked");
+    if (!ok) g_hkCount--;
+    return ok;
+}
+
+// ---- hiding the UMG widgets (fc_unreal_widgets.h) ----
 static bool ref_alive(void* ref) { return ref && in_image(*(void**)ref) && *(int*)((u8*)ref + 8) > 0; }
 
 // Every SWidget starts {vtable, TSharedFromThis WeakThis = {this, reference controller}}.
@@ -452,44 +483,6 @@ static void* widgets_root(void* vp, void** refOut, const char** what) {
     *refOut = ovRef;
     *what = "viewport overlay";
     return ov;
-}
-
-static void widgets_show() {
-    if (!W.hidden) return;
-    W.hidden = false;
-    __try {
-        void* engine = *g_gengine;
-        void* vp = engine ? rd(engine, OFF_ENGINE_GAMEVIEWPORT) : nullptr;
-        if (vp != W.vp || (rd(vp, OFF_GVC_LAYERMGRREF) != W.ref && rd(vp, OFF_GVC_OVERLAYREF) != W.ref) || !ref_alive(W.ref)) {
-            logf("widgets: viewport or widget changed, nothing to show again");
-            return;
-        }
-        slate_set_vis(W.widget, W.restore);
-        logf("widgets shown (visibility 0x%02x)", W.restore);
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx showing the widgets", GetExceptionCode());
-    }
-}
-
-// ---- level changes ----
-static float cache_time(void* pcm) { return *(float*)((u8*)pcm + OFF_PCM_CAMERACACHE); }  // FCameraCacheEntry.TimeStamp
-
-// After a level change, wait until the new controller has a camera manager and stayed the same for 60 frames.
-static void freecam_rearm() {
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp, true);
-        void* pcm = pc ? rd(pc, OFF_PC_CAMERAMANAGER) : nullptr;
-        if (!pc || !pcm || cache_time(pcm) <= 0 || (pc == C.pc && rd(vp, OFF_VIEWPORT_WORLD) == C.world)) { C.rearmPc = nullptr; C.rearmFrames = 0; return; }
-        if (pc != C.rearmPc) { C.rearmPc = pc; C.rearmFrames = 0; return; }
-        if (++C.rearmFrames < 60) return;
-        C.rearm = false;
-        logf("new level's controller %p is stable and its camera runs: switching the free camera on again", pc);
-        freecam_on(true);
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx while waiting to switch the free camera on again", GetExceptionCode());
-        C.rearm = false;
-    }
 }
 
 // ---- input ----

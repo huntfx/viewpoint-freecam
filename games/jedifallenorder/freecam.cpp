@@ -52,7 +52,6 @@ const int OFF_PCM_VIEWTARGET = 0xEC0;             // .ViewTarget.Target (only lo
 const int OFF_PCM_CAMERACACHE = 0x19E0;           // .CameraCachePrivate (FCameraCacheEntry: TimeStamp, POV +0x10)
 const int OFF_POV = 0x10;
 const int SLOT_PCM_UPDATECAMERA = 0x6A8;          // vtable; ARsCameraManager's exe+0x61F330, the engine's exe+0x1C70010
-struct MinimalView { float x, y, z, pitch, yaw, roll, fov; };  // start of FMinimalViewInfo
 const int OFF_POV_PPWEIGHT = 0x38;                // FMinimalViewInfo.PostProcessBlendWeight
 const int OFF_POV_PP = 0x40;                      // .PostProcessSettings
 const int PP_BITS = 0x1C;                         // bOverride_ bits: bytes 0..0x1B
@@ -100,7 +99,6 @@ const u32 RVA_EXEC = 0x1AB3FB0, RVA_ISPAUSED = 0x1A3C5C0, RVA_SETPAUSED = 0x1A44
 #include "fc_unreal.h"
 
 static void** g_consoleManager;
-static bool g_ok;         // all checks passed
 
 static bool find_code() {
     u8* base = (u8*)GetModuleHandleW(nullptr);
@@ -150,36 +148,6 @@ static const int kSettingCount = sizeof kSettings / sizeof *kSettings;
 static const char* game_id() { return "JediFallenOrder"; }
 static void load_settings() { fc::loadSettings(game_id(), "Star Wars Jedi: Fallen Order", kSettings, kSettingCount); }
 
-// ---- free camera state ----
-
-static struct {
-    bool on;
-    void* pc;
-    void* pcm;
-    void* world;
-    MinimalView game;     // the game's own view as of its last camera update
-    float x, y, z, pitch, yaw, roll, fov, startFov;
-    bool fr;              // FreeRotation: the view's directions are F (pitch / yaw / roll written from it each frame)
-    fc::Frame F;
-    float frP, frY, frR;  // the rotator last taken from F (anything else changed it: F is built again from it)
-    float gameLockedFov;
-    float speed, mouse;
-    LARGE_INTEGER last;
-    bool looking;
-    bool lookAlways, lookPaused;
-    bool rearm;
-    void* rearmPc;
-    int rearmFrames;
-    bool wePaused;
-    void* hiddenHud;
-    bool keepPP;
-    POINT anchor;
-    long dx, dy;
-    bool fadeHeld;        // bEnableFading cleared by the DLL after the engine's camera update (put back before the next one)
-    bool fadeLogged;
-    int updates;          // game camera updates seen since the camera went on
-} C;
-
 // ---- settings panel (Tab) ----
 // Drawn and worked by the shared fc_panel.h; this supplies the rows. Rows: the camera itself, post-process overrides written into the view's
 // FMinimalViewInfo.PostProcessSettings (+0x40) every frame, and detail settings (console variables, tile streaming).
@@ -227,7 +195,6 @@ static constexpr Row ROWS[] = {
 };
 const int NROWS = sizeof ROWS / sizeof ROWS[0];
 const int R_SPEED = 0, R_LOOK = 1, R_FOV = 2, R_ROLL = 3, R_FREE = 4, R_PAUSE = 5, R_DOF = 6, R_FD = 7, R_BLUR = 8;
-static bool g_paused;   // the game is paused (looked up once a frame)
 static struct { u64 name; int frame, ready, total; bool lowMemory; } S;   // distant scenery; name: FName of our references
 static_assert(ROWS[R_SPEED].kind == K_SPEED && ROWS[R_FOV].kind == K_FOV && ROWS[R_ROLL].kind == K_ROLL &&
               ROWS[R_FREE].kind == K_FREE &&
@@ -243,7 +210,6 @@ static struct {
     bool cvarSent[NROWS]; // console variable changed during this F5 session (set back at F5 off)
     float cvarOrig[NROWS];// its console value before this session's first change (what F5 off puts back)
     bool cvarMissingLogged[NROWS];
-    bool fadeIni;         // CamHideFades, read at switch-on
     // previous camera's post-process at switch-on: weight, override bits, managed fields, blendable weights
     float snapW;
     u8 snapBits[PP_BITS];
@@ -271,22 +237,7 @@ const u32 RVA_PPV_GETPROPS_A = 0x1C60AB0, RVA_PPV_GETPROPS_B = 0x1957DC0;
 const int OFF_GVC_OVERLAY = 0xB8, OFF_GVC_OVERLAYREF = 0xC0;
 const int OFF_GVC_LAYERMGR = 0xC8, OFF_GVC_LAYERMGRREF = 0xD0;
 const int SLATE_SETVISIBILITY = 0x1C8;
-const u8 VIS_VISIBLE = 0x19, VIS_HIDDEN = 0x04;
-typedef void (*SlateSetVisFn)(void* widget, void* attr);
-static struct {
-    void* vp;
-    void* ref;
-    void* widget;
-    u8 restore;
-    bool hidden;
-} W;
-
-static void slate_set_vis(void* widget, u8 v) {
-    alignas(16) u8 attr[0x80] = {};
-    attr[0] = v;
-    attr[1] = 1;
-    ((SlateSetVisFn)(*(void***)widget)[SLATE_SETVISIBILITY / 8])(widget, attr);
-}
+typedef u8 VisValue;
 
 #include "fc_unreal_417.h"
 
@@ -344,109 +295,33 @@ static void panel_init() {
     d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
 }
 
-// ---- camera manager: UpdateCamera (vtable slot 0x6A8) ----
-// Each camera manager class gets its vtable patched once (Blueprint subclasses share the C++ class's).
-typedef void (*PcmUpdateCameraFn)(void* pcm, float dt);
-static struct { void** vt; PcmUpdateCameraFn upd; } g_hk[8];
-static int g_hkCount;
-
-static int hk_find(void* pcm) {
-    void** vt = *(void***)pcm;
-    for (int i = 0; i < g_hkCount; i++)
-        if (g_hk[i].vt == vt) return i;
-    return -1;
-}
-
+// ---- holding the view (fc_unreal_fly.h) ----
+// In the camera cache only, where the renderer, streaming and the game read it. Around the game's camera update (upd_hook,
+// fc_unreal_417.h) its own view and post-process go back in, so it never sees ours as its previous one.
+const int VIEWS[] = {OFF_PCM_CAMERACACHE + OFF_POV};
+static MinimalView g_gameView;   // the game's own as of its last camera update
+static int g_updates;            // game camera updates seen since the camera went on
 static u8* cache_pov(void* pcm) { return (u8*)pcm + OFF_PCM_CAMERACACHE + OFF_POV; }
 
 // The game's view and post-process, as its camera update left them.
 static void take_game_view(void* pcm, bool log = false) {
-    memcpy(&C.game, cache_pov(pcm), sizeof C.game);
+    memcpy(&g_gameView, cache_pov(pcm), sizeof g_gameView);
     pp_snapshot(cache_pov(pcm), log);
 }
 static void give_game_view(void* pcm) {
-    memcpy(cache_pov(pcm), &C.game, sizeof C.game);
+    memcpy(cache_pov(pcm), &g_gameView, sizeof g_gameView);
     pp_restore(cache_pov(pcm));
 }
-static void write_view(void* pcm) {
-    // GetFOVAngle prefers LockedFOV to the cache's field of view
-    float* locked = (float*)((u8*)pcm + OFF_PCM_LOCKEDFOV);
-    if (*locked > 0) {
-        if (*locked != C.gameLockedFov) logf("game locked the field of view at %.1f: put back when the camera goes off", *locked);
-        C.gameLockedFov = *locked;
-        *locked = 0;
-    }
-    MinimalView* v = (MinimalView*)cache_pov(pcm);
-    v->x = C.x; v->y = C.y; v->z = C.z;
-    v->pitch = C.pitch; v->yaw = C.yaw; v->roll = C.roll;
-    v->fov = C.fov;
-    pp_apply((u8*)v);
-    fc::blurLimitRaise(blur_ours());
-}
-
-static void upd_hook(void* pcm, float dt) {
-    int i = hk_find(pcm);
-    bool ours = C.on && pcm == C.pcm;
-    if (ours) { __try { fade_unhide(pcm); give_game_view(pcm); } __except (ex_filter(GetExceptionCode())) {} }
-    if (i >= 0 && g_hk[i].upd) g_hk[i].upd(pcm, dt);
-    if (ours && C.on) {
-        __try {
-            take_game_view(pcm);
-            write_view(pcm);
-            if (fades_hidden()) fade_hide(pcm);
-            if (C.updates++ == 0) logf("the game's camera update ran (its view: %.0f %.0f %.0f), free camera's view written after it",
-                                       C.game.x, C.game.y, C.game.z);
-        } __except (ex_filter(GetExceptionCode())) {}
-    }
-}
-
-static bool hook_pcm(void* pcm) {
-    if (hk_find(pcm) >= 0) return true;
-    if (g_hkCount == 8) { logf("too many camera manager classes, not hooked"); return false; }
-    void** vt = *(void***)pcm;
-    void** slot = &vt[SLOT_PCM_UPDATECAMERA / 8];
-    if (!in_image(vt) || !in_image(*slot)) { logf("camera manager vtable %p isn't the game's, not hooked", vt); return false; }
-    g_hk[g_hkCount].vt = vt;
-    g_hk[g_hkCount].upd = (PcmUpdateCameraFn)*slot;
-    g_hkCount++;
-    bool ok = fc::replacePointer(slot, (void*)upd_hook);
-    logf("camera manager vtable exe+0x%llx: UpdateCamera exe+0x%llx %s", (u64)((u8*)vt - g_imageLo),
-         (u64)((u8*)g_hk[g_hkCount - 1].upd - g_imageLo), ok ? "hooked" : "NOT hooked");
-    if (!ok) g_hkCount--;
-    return ok;
-}
-
-static void widgets_hide(void* vp) {
-    if (W.hidden || !vp) return;
-    __try {
-        void* ref = nullptr;
-        const char* what = "";
-        u8* w = (u8*)widgets_root(vp, &ref, &what);
-        if (!w) return;
-        const int N = 0x300;
-        static u8 before[N];
-        memcpy(before, w, N);
-        slate_set_vis(w, VIS_HIDDEN);
-        int found = -1;
-        for (int i = 0x18; i + 2 <= N; i++)
-            if (w[i] == VIS_HIDDEN && before[i] != VIS_HIDDEN && valid_vis(before[i]) && w[i + 1] == 1) {
-                found = i;
-                break;
-            }
-        W.vp = vp;
-        W.ref = ref;
-        W.widget = w;
-        W.hidden = true;
-        if (found >= 0) {
-            W.restore = before[found];
-            logf("widgets hidden (%s; visibility field +0x%x was 0x%02x)", what, found, W.restore);
-        } else {
-            W.restore = VIS_VISIBLE;
-            logf("widgets hidden (%s; previous visibility not found, will set Visible at switch-off)", what);
-        }
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx hiding the widgets", GetExceptionCode());
-    }
+static bool view_hook(void* pcm) { return hook_pcm(pcm); }
+static void view_note(void* pcm) { g_updates = 0; take_game_view(pcm, true); }
+static void view_take(void*, void*) {}
+static void view_keep(void*, void*) {}
+static void view_give_back(void*, void* pcm) { give_game_view(pcm); }
+static void view_before_update(void* pcm) { give_game_view(pcm); }
+static void view_after_update(void* pcm) {
+    take_game_view(pcm);
+    if (g_updates++ == 0) logf("the game's camera update ran (its view: %.0f %.0f %.0f), free camera's view written after it",
+                               g_gameView.x, g_gameView.y, g_gameView.z);
 }
 
 // ---- distant scenery ----
@@ -618,213 +493,27 @@ static void detail_off() {
     D.on = false;
 }
 
-// ---- switching on / off ----
-static void freecam_off(const char* why) {
-    if (!C.on) return;
-    C.on = false;
-    fc::blurLimitRaise(false);
-    stop_looking();
-    __try {
-        widgets_show();
-        detail_off();
-        void* vp = nullptr;
-        void* pc = local_controller(&vp, true);
-        if (vp && rd(vp, OFF_VIEWPORT_WORLD) == C.world) scenery_release();   // before unpausing
-        S.ready = S.total = 0;
-        if (pc && pc == C.pc && rd(vp, OFF_VIEWPORT_WORLD) == C.world && rd(pc, OFF_PC_CAMERAMANAGER) == C.pcm) {
-            give_game_view(C.pcm);
-            *(float*)((u8*)C.pcm + OFF_PCM_LOCKEDFOV) = C.gameLockedFov;
-            if (C.hiddenHud && rd(pc, OFF_PC_MYHUD) == C.hiddenHud) ((u8*)C.hiddenHud)[OFF_HUD_FLAGS] |= HUD_SHOW_BIT;
-            fade_unhide(C.pcm);
-            g_stage = "switching off (console values back)";
-            cvars_restore();
-            if (C.wePaused) g_setPaused(pc, false);
-            logf("free camera off (%s) after %d game camera updates%s%s", why, C.updates,
-                 C.hiddenHud ? ", HUD shown" : "", C.wePaused ? ", unpaused" : "");
-        } else {
-            logf("free camera off (%s): controller / level changed, nothing to restore", why);
-        }
-        g_stage = "off";
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx switching the free camera off", GetExceptionCode());
-    }
-    fc::panelUpdate(g_hwnd, false);
+// ---- opening, flying, closing (fc_unreal_fly.h) ----
+const bool PAUSE_AFTER_LEVEL_CHANGE = true;
+const int STATUS_LINES = 1;   // Areas loaded
+
+static void game_opening(void*, u8*) {
+    fades_opening();
+    cvars_reapply();
+}
+static void game_frame(void*) {}
+static void game_after_view(void*) {
+    detail_on();
+    scenery_frame();
+}
+static void game_closing(void* vp, void*, bool here) {
+    detail_off();
+    if (here) { fade_unhide(C.pcm); cvars_restore(); }
+    if (vp && rd(vp, OFF_VIEWPORT_WORLD) == C.world) scenery_release();   // before unpausing
+    S.ready = S.total = 0;
 }
 
-static void freecam_on(bool afterLevelChange) {
-    // Opened by the player: everything starts from the files (or the game's own look). Back by itself after a level
-    // change: the player's values stay (a changed field of view too).
-    float keptFov = afterLevelChange && C.fov != C.startFov ? C.fov : 0;
-    if (!afterLevelChange) {
-        fc::reloadSettings();
-        memset(P.set, 0, sizeof P.set);
-        C.speed = RS.speed;
-    }
-    if (!g_ok) { logf("F5: free camera unavailable (code checks failed, see the start of this log)"); return; }
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp);
-        if (!pc) return;
-        void* pcm = rd(pc, OFF_PC_CAMERAMANAGER);
-        if (!pcm) { logf("F5: controller %p has no camera manager", pc); return; }
-        {
-            MinimalView* c0 = (MinimalView*)((u8*)pcm + OFF_PCM_CAMERACACHE + OFF_POV);
-            if (cache_time(pcm) <= 0 || (c0->x == 0 && c0->y == 0 && c0->z == 0))
-                logf("F5: the game's camera is at 0,0,0 or hasn't run yet (timestamp %.2f): level probably still loading",
-                     cache_time(pcm));
-        }
-        void* target = rd(pcm, OFF_PCM_VIEWTARGET);
-        if (!hook_pcm(pcm)) return;
-        C.pc = pc;
-        C.pcm = pcm;
-        C.world = rd(vp, OFF_VIEWPORT_WORLD);
-        MinimalView* cache = (MinimalView*)((u8*)pcm + OFF_PCM_CAMERACACHE + OFF_POV);
-        C.x = cache->x; C.y = cache->y; C.z = cache->z;
-        C.pitch = cache->pitch; C.yaw = cache->yaw; C.roll = 0;
-        C.fr = false;
-        if (C.pitch > 180) C.pitch -= 360;
-        C.fov = C.startFov = (cache->fov > 1 && cache->fov < 179) ? cache->fov : 90.0f;
-        C.gameLockedFov = *(float*)((u8*)pcm + OFF_PCM_LOCKEDFOV);
-        if (C.gameLockedFov > 1 && C.gameLockedFov < 179) {
-            C.fov = C.startFov = C.gameLockedFov;
-            logf("F5: the game had locked the field of view at %.1f", C.gameLockedFov);
-        }
-        if (keptFov > 0) C.fov = keptFov;
-        C.keepPP = fc::K.keepLook != 0;
-        char look[32];
-        snprintf(look, sizeof look, "%s", fc::K.mouseLook);
-        C.lookAlways = _stricmp(look, "hold") != 0;
-        C.lookPaused = false;
-        C.updates = 0;
-        take_game_view(pcm, true);
-        if (!afterLevelChange) fc::P.visible = fc::K.panelOnStart != 0;
-        fc::P.def.statusMax = C.keepPP ? 1 : 2;   // panel_status
-        P.fadeIni = RS.hideFades != 0;
-        C.fadeHeld = false;
-        C.fadeLogged = false;
-        g_stage = "switching on (console values)";
-        cvars_reapply();
-        C.wePaused = false;
-        if (fc::K.pauseOnOpen != 0 && !g_isPaused(pc)) {
-            bool ok = g_setPaused(pc, true);
-            C.wePaused = ok && g_isPaused(pc);
-            logf("F5: pause %s", C.wePaused ? "on" : "refused by the game");
-        }
-        C.hiddenHud = nullptr;
-        u8* hud = (u8*)rd(pc, OFF_PC_MYHUD);
-        if (hud && (hud[OFF_HUD_FLAGS] & HUD_SHOW_BIT)) {
-            hud[OFF_HUD_FLAGS] &= ~HUD_SHOW_BIT;
-            C.hiddenHud = hud;
-        }
-        widgets_hide(vp);
-        QueryPerformanceCounter(&C.last);
-        C.on = true;
-        write_view(pcm);
-        logf("F5: free camera on; controller %p (vtable exe+0x%llx), camera manager %p (vtable exe+0x%llx), viewing %p, "
-             "at (%.0f %.0f %.0f) pitch %.1f yaw %.1f fov %.1f, pp weight %.2f",
-             pc, (u64)(*(u8**)pc - g_imageLo), pcm, (u64)(*(u8**)pcm - g_imageLo), target,
-             C.x, C.y, C.z, C.pitch, C.yaw, C.fov, P.snapW);
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx switching the free camera on", GetExceptionCode());
-        C.on = false;
-    }
-}
-
-// Once per frame on the game thread, before the world tick.
-static void freecam_frame() {
-    fc::Controls in = read_controls();
-    if (!C.on) { if (C.rearm) freecam_rearm(); return; }
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp, true);
-        if (!pc || pc != C.pc || rd(vp, OFF_VIEWPORT_WORLD) != C.world || rd(pc, OFF_PC_CAMERAMANAGER) != C.pcm) {
-            freecam_off("level or controller changed");
-            if (fc::K.keepOnLevelChange != 0) { C.rearm = true; C.rearmPc = nullptr; C.rearmFrames = 0; }
-            return;
-        }
-        void* pcm = C.pcm;
-        if (C.hiddenHud && rd(pc, OFF_PC_MYHUD) == C.hiddenHud) ((u8*)C.hiddenHud)[OFF_HUD_FLAGS] &= ~HUD_SHOW_BIT;
-
-        LARGE_INTEGER now, freq;
-        QueryPerformanceCounter(&now);
-        QueryPerformanceFrequency(&freq);
-        float dt = (float)(now.QuadPart - C.last.QuadPart) / (float)freq.QuadPart;
-        C.last = now;
-        if (dt > 0.1f) dt = 0.1f;
-
-        if (!fc::K.freeRotation) {   // level mode: roll within 90 degrees, also just after free rotation
-            C.roll = (float)fc::capRoll(C.roll);
-            C.fr = false;
-        }
-        if (GetForegroundWindow() == g_hwnd) {
-            const float rad = 3.14159265f / 180.0f;
-            float lookR = in.lookRight * dt, lookU = in.lookUp * dt, roll = in.roll * dt;   // degrees: right, up, clockwise
-            C.fov += in.zoom * dt;
-            bool wantLook = C.lookAlways ? !C.lookPaused : key(VK_RBUTTON);
-            if (wantLook && !C.looking) start_looking();
-            if (!wantLook && C.looking) stop_looking();
-            if (C.looking) {
-                fc::rawMouseKeep(g_hwnd);  // the engine may have removed it since the last frame
-                fc::Look mouse = fc::mouseLook((float)C.dx, (float)C.dy);
-                lookR += mouse.right;
-                lookU += mouse.up;
-                SetCursorPos(C.anchor.x, C.anchor.y);
-            }
-            if (fc::K.freeRotation) {   // about the camera's own axes; the rotator is written from the frame
-                if (!C.fr || C.pitch != C.frP || C.yaw != C.frY || C.roll != C.frR) { C.F = fc::ueFrame(C.pitch, C.yaw, C.roll); C.fr = true; }
-                C.F.look(lookR, lookU, roll);
-                double p, y, rl;
-                fc::ueRotator(C.F, &p, &y, &rl);
-                C.pitch = C.frP = (float)p; C.yaw = C.frY = (float)y; C.roll = C.frR = (float)rl;
-            } else {
-                C.yaw += lookR;
-                C.pitch += lookU;
-                C.roll = (float)fc::capRoll(C.roll + roll);
-            }
-            float step = C.speed * in.speed * dt;
-            float f = in.fwd, r = in.right, u = in.up;
-            if (C.fr) {   // Space / Ctrl along the screen's up
-                fc::D3 d = C.F.f * f + C.F.r * r + C.F.u * u;
-                C.x += (float)d.x * step; C.y += (float)d.y * step; C.z += (float)d.z * step;
-            } else {
-                float cp = cosf(C.pitch * rad), sp = sinf(C.pitch * rad), cy = cosf(C.yaw * rad), sy = sinf(C.yaw * rad);
-                C.x += (cp * cy * f - sy * r) * step;
-                C.y += (cp * sy * f + cy * r) * step;
-                C.z += (sp * f + u) * step;
-            }
-        } else {
-            stop_looking();
-        }
-        C.dx = C.dy = 0;
-        g_stage = "moving (frame)";
-        if (C.pitch > 89 && !fc::K.freeRotation) C.pitch = 89;   // straight up / down would flip the yaw / pitch maths
-        if (C.pitch < -89 && !fc::K.freeRotation) C.pitch = -89;
-        if (C.yaw > 180) C.yaw -= 360;
-        if (C.yaw < -180) C.yaw += 360;
-        if (C.fov < 1) C.fov = 1;          // the camera's own clamp
-        if (C.fov > 179) C.fov = 179;
-        write_view(pcm);
-        g_stage = "drawing detail further away (frame)";
-        detail_on();
-        g_stage = "loading scenery (frame)";
-        scenery_frame();
-        g_stage = "reading the level's post-process volumes (frame)";
-        scene_update();
-        g_stage = "drawing the panel (frame)";
-        static float shownFov, shownRoll, shownSpeed;
-        if (C.fov != shownFov || C.roll != shownRoll || C.speed != shownSpeed) {
-            shownFov = C.fov; shownRoll = C.roll; shownSpeed = C.speed;
-            fc::panelRedraw();
-        }
-        g_paused = g_isPaused(pc);
-        fc::panelUpdate(g_hwnd, true);
-        g_stage = "on";
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx in the free camera's frame update (%s); switching it off", GetExceptionCode(), g_stage);
-        g_stage = "switching off after an error";
-        freecam_off("error in the frame update");  // puts view target, style, pause, HUD, widgets, tiles back
-    }
-}
+#include "fc_unreal_fly.h"
 
 static bool hook_peek() {
     void** slot = (void**)(g_imageLo + RVA_IAT_PEEKMESSAGE);
@@ -892,7 +581,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 17 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 18 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

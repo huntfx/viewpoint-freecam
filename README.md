@@ -168,7 +168,10 @@ Code the Unreal cameras share. It uses names each game defines itself (offsets, 
 - `fc_unreal.h`: finding engine code, and the way to the player's controller. Include it after the offsets.
 - `fc_unreal_417.h`: Unreal 4.17 to 4.21 (Gravel, Fallen Order). Include it after the panel's rows and state.
 - `fc_unreal_426.h`: Unreal 4.26 and 4.27 (Redout, Severed Steel), in the same place.
-- `fc_unreal_camera.h`: mouse look, opening and closing. Included by the last two.
+- `fc_unreal_camera.h`: mouse look and keys. Included by the last two.
+- `fc_unreal_fly.h`: opening the camera, flying, closing it. Include it after the game's own parts; its top lists the few steps each game writes itself (`game_opening`, `game_frame`, ...).
+- `fc_unreal_target.h`: holds the view through the game's view target. All but Fallen Order, which only writes the view.
+- `fc_unreal_widgets.h`: hides the on-screen widgets (menus, HUD). Included by the 417 and 426 files.
 - `fc_unreal_dof.h`: the depth of field's Intensity row: its formula, and the renderer's limits on the blur's size.
 - `fc_unreal_lens.h`: writes that row's lens, and keeps the brightness the same. Included by the 417 and 426 files; each game or engine version has a small table (`LENS`) of where its settings are.
 

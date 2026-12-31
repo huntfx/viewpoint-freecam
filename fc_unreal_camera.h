@@ -1,17 +1,20 @@
 // Shared free-camera code for Unreal Engine games: mouse look, opening and closing, key handling. Included by
 // fc_unreal_417.h and fc_unreal_426.h; see fc_unreal.h.
 //
-// Uses the game's camera state C, its panel rows (ROWS, P) and the functions declared below.
+// Uses the game's panel rows (ROWS, P) and the functions declared below.
 #pragma once
 #include "fc_unreal.h"
 #include "fc_rawmouse.h"
 
-// Written by each game:
+// fc_unreal_fly.h:
 static void freecam_on(bool afterLevelChange = false);
 static void freecam_off(const char* why);
 static void freecam_frame();   // once per frame on the game thread, before the world tick
-static void toggle_pause();
 static void write_view(void* pcm);
+// Written by each game:
+static void toggle_pause();
+
+static float cache_time(void* pcm) { return *(float*)((u8*)pcm + OFF_PCM_CAMERACACHE); }  // FCameraCacheEntry.TimeStamp
 
 static bool key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 

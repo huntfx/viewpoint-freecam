@@ -55,10 +55,9 @@ const int OFF_POV = 0x10;
 const int OFF_POV_PPWEIGHT = 0x34;                // FMinimalViewInfo.PostProcessBlendWeight
 const int OFF_HUD_FLAGS = 0x398;                  // AHUD.bShowHUD = bit 0x02 of this byte (bit setter exe+0x141B4CBF0)
 const u8 HUD_SHOW_BIT = 0x02;
-const int SLOT_PC_SETVIEWTARGETWITHBLEND = 0xB48; // APlayerController vtable (exec thunk's call at exe+0x1E7E010)
+const int g_slotSetViewTarget = 0xB48;            // SetViewTargetWithBlend, APlayerController vtable (exec thunk's call at exe+0x1E7E010)
 const int SLOT_PCM_UPDATECAMERA = 0x630;          // APlayerCameraManager vtable (body exe+0x17859F0)
 const int SLOT_PCM_SETVIEWTARGET = 0x6E0;         // APlayerCameraManager vtable (body exe+0x1782A90; InitializeFor calls it)
-struct MinimalView { float x, y, z, pitch, yaw, roll, fov; };  // start of FMinimalViewInfo
 const int OFF_POV_PP = 0x40;                      // FMinimalViewInfo.PostProcessSettings (reflection, next to the weight 0x34)
 const int PP_BITS = 0x14;                         // bOverride_ bitfields: 5 uint32 before WhiteTemp (+0x14)
 const int OFF_PP_BLENDABLES = 0x4E8;              // FPostProcessSettings.WeightedBlendables.Array {Weight, Object} x 16 bytes
@@ -124,7 +123,6 @@ static const char FIXED_PATTERN[] =
 
 static void** g_consoleManager;
 static u64* g_nameFixed;  // static FName, filled the first time the engine reaches that code
-static bool g_ok;         // all checks passed
 
 static bool find_code() {
     u8* base = (u8*)GetModuleHandleW(nullptr);
@@ -187,39 +185,6 @@ static bool borderless_now() {   // read when the game asks to change the displa
 }
 static void load_settings() { fc::loadSettings(game_id(), "Gravel", kSettings, kSettingCount); }
 
-// ---- free camera state ----
-
-static struct {
-    bool on;
-    void* pc;
-    void* pcm;
-    void* world;
-    void* restoreTarget;  // what the game wants as view target (given back at switch-off)
-    u64 restoreStyle;
-    float x, y, z, pitch, yaw, roll, fov, startFov;
-    bool fr;              // FreeRotation: the view's directions are F (pitch / yaw / roll written from it each frame)
-    fc::Frame F;
-    float frP, frY, frR;  // the rotator last taken from F (anything else changed it: F is built again from it)
-    float gameLockedFov;
-    float speed, mouse;
-    LARGE_INTEGER last;
-    bool looking;
-    bool lookAlways, lookPaused;
-    bool rearm;
-    void* rearmPc;
-    int rearmFrames;
-    bool wePaused;
-    bool wasPaused;   // the game was already paused at F5 (its pause menu), so F5 off leaves it paused
-    void* hiddenHud;
-    bool keepPP;
-    POINT anchor;
-    long dx, dy;
-    int retakes;
-    bool streamed;        // the DLL moved World Composition's tiles to the free camera (reload around the car at F5 off)
-    bool fadeHeld;        // bEnableFading cleared by the DLL after the engine's camera update (put back before the next one)
-    bool fadeLogged;
-} C;
-
 // ---- settings panel (Tab) ----
 // Painted with GDI at the window's top-left, shown by the shared fc_overlay.h (in the game's frame, or a window in
 // windowed / borderless mode). Rows: the camera itself, post-process overrides written into the view's
@@ -269,7 +234,6 @@ static constexpr Row ROWS[] = {
 };
 const int NROWS = sizeof ROWS / sizeof ROWS[0];
 const int R_SPEED = 0, R_LOOK = 1, R_FOV = 2, R_ROLL = 3, R_FREE = 4, R_PAUSE = 5, R_DOF = 6, R_FD = 7, R_BLUR = 8;
-static bool g_paused;   // the game is paused (looked up once a frame)
 static_assert(ROWS[R_SPEED].kind == K_SPEED && ROWS[R_FOV].kind == K_FOV && ROWS[R_ROLL].kind == K_ROLL &&
               ROWS[R_FREE].kind == K_FREE &&
               ROWS[R_LOOK].kind == K_LOOK && ROWS[R_PAUSE].kind == K_PAUSE && ROWS[R_DOF].kind == K_DOF &&
@@ -284,8 +248,6 @@ static struct {
     bool cvarSent[NROWS]; // console variable changed during this F5 session (set back at F5 off)
     float cvarOrig[NROWS];// its console value before this session's first change (what F5 off puts back)
     bool cvarMissingLogged[NROWS];
-    bool streamIni;       // CamStreamTiles, read at switch-on
-    bool fadeIni;         // CamHideFades, read at switch-on
     // previous camera's post-process at switch-on: weight, override bits, managed fields, blendable weights
     float snapW;
     u8 snapBits[PP_BITS];
@@ -316,24 +278,10 @@ const u32 RVA_PPV_GETPROPS_A = 0x14CAA60, RVA_PPV_GETPROPS_B = 0x1776180;
 const int OFF_GVC_OVERLAY = 0xC0, OFF_GVC_OVERLAYREF = 0xC8;
 const int OFF_GVC_LAYERMGR = 0xD0, OFF_GVC_LAYERMGRREF = 0xD8;
 const int SLATE_SETVISIBILITY = 0x1B8;
-const u32 VIS_VISIBLE = 0x19, VIS_HIDDEN = 0x04;
-typedef void (*SlateSetVisFn)(void* widget, void* attr);
-static struct {
-    void* vp;
-    void* ref;
-    void* widget;
-    u32 restore;
-    bool hidden;
-} W;
-
-static void slate_set_vis(void* widget, u32 v) {
-    alignas(16) u8 attr[0x80] = {};
-    *(u32*)attr = v;
-    attr[4] = 1;
-    ((SlateSetVisFn)(*(void***)widget)[SLATE_SETVISIBILITY / 8])(widget, attr);
-}
+typedef u32 VisValue;
 
 #include "fc_unreal_417.h"
+#include "fc_unreal_target.h"
 
 // Pause key / panel row: the engine's Pause command on the local controller.
 static void toggle_pause() {
@@ -347,8 +295,6 @@ static void toggle_pause() {
         logf("exception 0x%08lx while pausing", GetExceptionCode());
     }
 }
-
-static bool stream_on() { return P.streamIni; }
 
 // ---- the panel (fc_panel.h) ----
 // KeepLook=0: a line saying so (statusMax, set when the camera goes on).
@@ -371,145 +317,6 @@ static void panel_init() {
     d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
 }
 
-// ---- camera manager vtable hooks: SetViewTarget (0x6E0) and UpdateCamera (0x630) ----
-// The game's own view-target changes (replays, race intro, menus) still run; the free camera takes the view back
-// straight away (Redout's "Crash 3" came from swallowing them). Each camera manager class gets its vtable patched once.
-typedef void (*PcmSetViewTargetFn)(void* pcm, void* target, void* params);
-typedef void (*PcmUpdateCameraFn)(void* pcm, float dt);
-static struct { void** vt; PcmSetViewTargetFn svt; PcmUpdateCameraFn upd; } g_hk[8];
-static int g_hkCount;
-static bool g_ownCall;
-static int g_blocked;
-
-static int hk_find(void* pcm) {
-    void** vt = *(void***)pcm;
-    for (int i = 0; i < g_hkCount; i++)
-        if (g_hk[i].vt == vt) return i;
-    return -1;
-}
-
-static void set_view_target(void* pc, void* target) {
-    void** vt = *(void***)pc;
-    g_ownCall = true;
-    ((SetViewTargetFn)vt[SLOT_PC_SETVIEWTARGETWITHBLEND / 8])(pc, target, 0.0f, 0, 0.0f, false);
-    g_ownCall = false;
-}
-
-static void svt_hook(void* pcm, void* target, void* params) {
-    int i = hk_find(pcm);
-    PcmSetViewTargetFn orig = i >= 0 ? g_hk[i].svt : nullptr;
-    if (orig) orig(pcm, target, params);
-    if (C.on && pcm == C.pcm && !g_ownCall) {
-        if (target && target != C.pc) C.restoreTarget = target;
-        if (g_blocked++ < 20)
-            logf("game's view-target change to %p let through, view taken back (return address exe+0x%llx)", target,
-                 (u64)((u8*)_ReturnAddress() - g_imageLo));
-        set_view_target(C.pc, C.pc);
-    }
-}
-
-static void write_view(void* pcm);
-
-static void upd_hook(void* pcm, float dt) {
-    int i = hk_find(pcm);
-    bool ours = C.on && pcm == C.pcm;
-    if (ours) { __try { fade_unhide(pcm); } __except (ex_filter(GetExceptionCode())) {} }
-    if (i >= 0 && g_hk[i].upd) g_hk[i].upd(pcm, dt);
-    if (ours) {
-        __try {
-            write_view(pcm);
-            if (fades_hidden()) fade_hide(pcm);
-        } __except (ex_filter(GetExceptionCode())) {}
-    }
-}
-
-static bool patch_slot(void** vt, int slot, void* fn, void** orig) {
-    void** p = &vt[slot / 8];
-    if (!in_image(*p)) { logf("camera manager vtable slot 0x%x not in the exe (%p)", slot, *p); return false; }
-    DWORD old;
-    if (!VirtualProtect(p, 8, PAGE_READWRITE, &old)) { logf("VirtualProtect failed (%lu)", GetLastError()); return false; }
-    *orig = *p;
-    *p = fn;
-    VirtualProtect(p, 8, old, &old);
-    return true;
-}
-
-static void hook_pcm(void* pcm) {
-    if (hk_find(pcm) >= 0) return;
-    if (g_hkCount == 8) { logf("too many camera manager classes, not hooked"); return; }
-    void** vt = *(void***)pcm;
-    auto& h = g_hk[g_hkCount];
-    h.vt = vt;
-    void* o1 = nullptr;
-    void* o2 = nullptr;
-    bool a = patch_slot(vt, SLOT_PCM_SETVIEWTARGET, (void*)svt_hook, &o1);
-    bool b = patch_slot(vt, SLOT_PCM_UPDATECAMERA, (void*)upd_hook, &o2);
-    h.svt = (PcmSetViewTargetFn)o1;
-    h.upd = (PcmUpdateCameraFn)o2;
-    g_hkCount++;
-    logf("camera manager vtable exe+0x%llx hooked: SetViewTarget %s (exe+0x%llx), UpdateCamera %s (exe+0x%llx)",
-         (u64)((u8*)vt - g_imageLo), a ? "ok" : "FAILED", (u64)((u8*)o1 - g_imageLo), b ? "ok" : "FAILED",
-         (u64)((u8*)o2 - g_imageLo));
-}
-
-static void apply_fixed_style(void* pcm) {
-    u64 fixed = *g_nameFixed;
-    if (!fixed) return;  // filled by the engine the first time UpdateViewTarget runs that code
-    u64* style = (u64*)((u8*)pcm + OFF_PCM_CAMERASTYLE);
-    if (*style != fixed) { C.restoreStyle = *style; *style = fixed; }
-}
-
-static void write_view(void* pcm) {
-    float* locked = (float*)((u8*)pcm + OFF_PCM_LOCKEDFOV);
-    if (*locked > 0) {
-        if (*locked != C.gameLockedFov)
-            logf("game locked the field of view at %.1f (LockedFOV): free camera keeps its own %.1f until F5 off", *locked, C.fov);
-        C.gameLockedFov = *locked;
-        *locked = 0;
-    }
-    MinimalView* views[2] = {(MinimalView*)((u8*)pcm + OFF_PCM_VIEWTARGET + OFF_POV),
-                             (MinimalView*)((u8*)pcm + OFF_PCM_CAMERACACHE + OFF_POV)};
-    for (MinimalView* v : views) {
-        v->x = C.x; v->y = C.y; v->z = C.z;
-        v->pitch = C.pitch; v->yaw = C.yaw; v->roll = C.roll;
-        v->fov = C.fov;
-        pp_apply((u8*)v);
-    }
-}
-
-static void widgets_hide(void* vp) {
-    if (W.hidden || !vp) return;
-    __try {
-        void* ref = nullptr;
-        const char* what = "";
-        u8* w = (u8*)widgets_root(vp, &ref, &what);
-        if (!w) return;
-        const int N = 0x300;
-        static u8 before[N];
-        memcpy(before, w, N);
-        slate_set_vis(w, VIS_HIDDEN);
-        int found = -1;
-        for (int i = 0x18; i + 5 <= N; i += 4)
-            if (*(u32*)(w + i) == VIS_HIDDEN && *(u32*)(before + i) != VIS_HIDDEN && valid_vis(*(u32*)(before + i)) && w[i + 4] == 1) {
-                found = i;
-                break;
-            }
-        W.vp = vp;
-        W.ref = ref;
-        W.widget = w;
-        W.hidden = true;
-        if (found >= 0) {
-            W.restore = *(u32*)(before + found);
-            logf("widgets hidden (%s; visibility field +0x%x was 0x%02x)", what, found, W.restore);
-        } else {
-            W.restore = VIS_VISIBLE;
-            logf("widgets hidden (%s; previous visibility not found, will set Visible at switch-off)", what);
-        }
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx hiding the widgets", GetExceptionCode());
-    }
-}
-
 // ---- World Composition tiles ----
 // Gravel's tracks are World Composition worlds (Maps/tracks/<Track>/<Track>_Heightmap/..._xNN_yNN + ...LOD tiles).
 // The engine picks tiles by each local player's GetPlayerViewPoint (controller vtable 0x6C0 = the camera cache the
@@ -518,6 +325,8 @@ static void widgets_hide(void* vp) {
 // F5 off puts the game camera's view back into the cache and flushes the streaming before unpausing, so the car has
 // its ground again. FlushLevelStreamingType (UWorld +0x948) is set to Full around the last update so the
 // TilesStreamingTimeThreshold cool-down (UWorldComposition +0x70) doesn't skip tiles changed a moment ago.
+static bool g_streamed;   // tiles moved to the free camera (loaded again around the car at switch-off)
+
 static void tiles_follow(void* pc, void* world) {
     static void* loggedWorld;
     void* wc = rd(world, OFF_WORLD_WORLDCOMPOSITION);
@@ -526,10 +335,10 @@ static void tiles_follow(void* pc, void* world) {
         loggedWorld = world;
         logf("World Composition %p in this level (tile cool-down %.2f s)", wc, *(float*)((u8*)wc + OFF_WC_STREAMINGTHRESHOLD));
     }
-    if (!g_isPaused(pc)) { C.streamed = true; return; }  // the engine streams around the camera itself
-    if (!stream_on()) return;
-    if (!C.streamed) logf("loading the tiles around the free camera");
-    C.streamed = true;
+    if (!g_isPaused(pc)) { g_streamed = true; return; }  // the engine streams around the camera itself
+    if (!RS.streamTiles) return;
+    if (!g_streamed) logf("loading the tiles around the free camera");
+    g_streamed = true;
     g_stage = "updating World Composition (frame)";
     g_wcUpdate(wc);
     g_stage = "updating level streaming (frame)";
@@ -537,8 +346,8 @@ static void tiles_follow(void* pc, void* world) {
 }
 
 static void tiles_back(void* pc, void* pcm, void* world) {
-    if (!C.streamed) return;
-    C.streamed = false;
+    if (!g_streamed) return;
+    g_streamed = false;
     void* wc = rd(world, OFF_WORLD_WORLDCOMPOSITION);
     if (!wc) return;
     // the game camera's own view into the cache (the hooked slot calls the engine's; C.on is already false)
@@ -559,241 +368,32 @@ static void tiles_back(void* pc, void* pcm, void* world) {
          (t1.QuadPart - t0.QuadPart) * 1000.0 / f.QuadPart);
 }
 
-// ---- switching on / off ----
-static void freecam_off(const char* why) {
-    if (!C.on) return;
-    C.on = false;
-    stop_looking();
-    __try {
-        widgets_show();
-        void* vp = nullptr;
-        void* pc = local_controller(&vp, true);
-        if (pc && pc == C.pc && rd(vp, OFF_VIEWPORT_WORLD) == C.world && rd(pc, OFF_PC_CAMERAMANAGER) == C.pcm) {
-            *(u64*)((u8*)C.pcm + OFF_PCM_CAMERASTYLE) = C.restoreStyle;
-            *(float*)((u8*)C.pcm + OFF_PCM_LOCKEDFOV) = C.gameLockedFov;
-            // Never give back the controller itself (that's a first-person view from inside the vehicle).
-            void* target = C.restoreTarget;
-            if (!looks_alive(target) || target == pc) target = rd(pc, OFF_CONTROLLER_PAWN);
-            if (!looks_alive(target)) target = pc;
-            set_view_target(pc, target);
-            if (C.hiddenHud && rd(pc, OFF_PC_MYHUD) == C.hiddenHud) ((u8*)C.hiddenHud)[OFF_HUD_FLAGS] |= HUD_SHOW_BIT;
-            fade_unhide(C.pcm);
-            g_stage = "switching off (console values back)";
-            cvars_restore();
-            __try { tiles_back(pc, C.pcm, C.world); }
-            __except (ex_filter(GetExceptionCode())) { logf("exception 0x%08lx loading the tiles around the car again", GetExceptionCode()); }
-            if (C.wePaused) g_setPaused(pc, false);
-            // opened from the pause menu and unpaused since: the menu is still there, so the pause comes back too
-            bool repause = C.wasPaused && !g_isPaused(pc);
-            if (repause) g_setPaused(pc, true);
-            logf("free camera off (%s): view target %p, camera style restored%s%s", why, target,
-                 C.hiddenHud ? ", HUD shown" : "", C.wePaused ? ", unpaused" : repause ? ", paused again" : "");
-        } else {
-            C.streamed = false;
-            logf("free camera off (%s): controller / level changed, nothing to restore", why);
-        }
-        g_stage = "off";
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx switching the free camera off", GetExceptionCode());
-    }
-    fc::panelUpdate(g_hwnd, false);
+// ---- opening, flying, closing (fc_unreal_fly.h) ----
+// Paused after a level change too: unpaused, the engine streams the track around the free camera and can take the ground away
+// from under the car.
+const bool PAUSE_AFTER_LEVEL_CHANGE = true;
+const int STATUS_LINES = 0;
+
+static bool view_hook(void* pcm) { hook_svt(pcm); hook_pcm(pcm); return true; }
+static void view_before_update(void*) {}
+static void view_after_update(void*) {}
+
+static void game_opening(void*, u8* pov) {
+    g_streamed = false;
+    pp_snapshot(pov, true);
+    fades_opening();
+    cvars_reapply();
+}
+static void game_frame(void*) {}
+static void game_after_view(void* pc) { tiles_follow(pc, C.world); }
+static void game_closing(void*, void* pc, bool here) {
+    if (!here) { g_streamed = false; return; }
+    fade_unhide(C.pcm);
+    cvars_restore();
+    tiles_back(pc, C.pcm, C.world);
 }
 
-static void freecam_on(bool afterLevelChange) {
-    // Opened by the player: everything starts from the files (or the game's own look). Back by itself after a level
-    // change: the player's values stay (a changed field of view too).
-    float keptFov = afterLevelChange && C.fov != C.startFov ? C.fov : 0;
-    if (!afterLevelChange) {
-        fc::reloadSettings();
-        memset(P.set, 0, sizeof P.set);
-        C.speed = RS.speed;
-    }
-    if (!g_ok) { logf("F5: free camera unavailable (code checks failed, see the start of this log)"); return; }
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp);
-        if (!pc) return;
-        void* pcm = rd(pc, OFF_PC_CAMERAMANAGER);
-        if (!pcm) { logf("F5: controller %p has no camera manager", pc); return; }
-        {
-            // Loading screen: build 1 had a black pre-race part + the car under the floor after F5 here (likely the
-            // game switching to fullscreen during loading, and / or the frame update running in nested pumps). Build 2
-            // meant to refuse it while the camera cache timestamp is 0, but on the loading screen it was already > 0
-            // (view at 0,0,0) and F5 there worked (2026-12-22, 17:48), so it's allowed; only logged.
-            MinimalView* c0 = (MinimalView*)((u8*)pcm + OFF_PCM_CAMERACACHE + OFF_POV);
-            if (cache_time(pcm) <= 0 || (c0->x == 0 && c0->y == 0 && c0->z == 0))
-                logf("F5: the game's camera is at 0,0,0 or hasn't run yet (timestamp %.2f): level probably still loading",
-                     cache_time(pcm));
-        }
-        void* target = rd(pcm, OFF_PCM_VIEWTARGET);
-        void* pending = rd(pcm, OFF_PCM_PENDINGVIEWTARGET);
-        C.pc = pc;
-        C.pcm = pcm;
-        C.world = rd(vp, OFF_VIEWPORT_WORLD);
-        C.restoreTarget = pending ? pending : target;
-        C.restoreStyle = *(u64*)((u8*)pcm + OFF_PCM_CAMERASTYLE);
-        MinimalView* cache = (MinimalView*)((u8*)pcm + OFF_PCM_CAMERACACHE + OFF_POV);
-        C.x = cache->x; C.y = cache->y; C.z = cache->z;
-        C.pitch = cache->pitch; C.yaw = cache->yaw; C.roll = 0;
-        C.fr = false;
-        if (C.pitch > 180) C.pitch -= 360;
-        C.fov = C.startFov = (cache->fov > 1 && cache->fov < 179) ? cache->fov : 90.0f;
-        C.gameLockedFov = *(float*)((u8*)pcm + OFF_PCM_LOCKEDFOV);
-        if (C.gameLockedFov > 1 && C.gameLockedFov < 179) {
-            C.fov = C.startFov = C.gameLockedFov;
-            logf("F5: the game had locked the field of view at %.1f", C.gameLockedFov);
-        }
-        if (keptFov > 0) C.fov = keptFov;
-        C.keepPP = fc::K.keepLook != 0;
-        fc::P.def.statusMax = C.keepPP ? 0 : 1;   // panel_status
-        char look[32];
-        snprintf(look, sizeof look, "%s", fc::K.mouseLook);
-        C.lookAlways = _stricmp(look, "hold") != 0;
-        C.lookPaused = false;
-        C.retakes = 0;
-        C.streamed = false;
-        g_blocked = 0;
-        hook_pcm(pcm);
-        pp_snapshot((u8*)cache, true);
-        if (!afterLevelChange) fc::P.visible = fc::K.panelOnStart != 0;
-        P.streamIni = RS.streamTiles != 0;
-        P.fadeIni = RS.hideFades != 0;
-        C.fadeHeld = false;
-        C.fadeLogged = false;
-        g_stage = "switching on (console values)";
-        cvars_reapply();
-        C.wePaused = false;
-        C.wasPaused = !afterLevelChange && g_isPaused(pc);
-        // paused after a level change too (until 2026-12-22 it wasn't): unpaused, the engine streams the track
-        // around the free camera and can take the ground away from under the car
-        if (fc::K.pauseOnOpen != 0 && !g_isPaused(pc)) {
-            bool ok = g_setPaused(pc, true);
-            C.wePaused = ok && g_isPaused(pc);
-            logf("F5: pause %s", C.wePaused ? "on" : "refused by the game");
-        }
-        C.hiddenHud = nullptr;
-        u8* hud = (u8*)rd(pc, OFF_PC_MYHUD);
-        if (hud && (hud[OFF_HUD_FLAGS] & HUD_SHOW_BIT)) {
-            hud[OFF_HUD_FLAGS] &= ~HUD_SHOW_BIT;
-            C.hiddenHud = hud;
-        }
-        widgets_hide(vp);
-        QueryPerformanceCounter(&C.last);
-        set_view_target(pc, pc);
-        apply_fixed_style(pcm);
-        C.on = true;
-        write_view(pcm);
-        logf("F5: free camera on; controller %p (vtable exe+0x%llx), camera manager %p (vtable exe+0x%llx), was viewing %p%s, "
-             "style 0x%llx, at (%.0f %.0f %.0f) pitch %.1f yaw %.1f fov %.1f, pp weight %.2f, NAME_Fixed 0x%llx",
-             pc, (u64)(*(u8**)pc - g_imageLo), pcm, (u64)(*(u8**)pcm - g_imageLo), target, pending ? " (blending)" : "",
-             C.restoreStyle, C.x, C.y, C.z, C.pitch, C.yaw, C.fov, *(float*)((u8*)cache + OFF_POV_PPWEIGHT), *g_nameFixed);
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx switching the free camera on", GetExceptionCode());
-        C.on = false;
-    }
-}
-
-// Once per frame on the game thread, before the world tick.
-static void freecam_frame() {
-    fc::Controls in = read_controls();
-    if (!C.on) { if (C.rearm) freecam_rearm(); return; }
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp, true);
-        if (!pc || pc != C.pc || rd(vp, OFF_VIEWPORT_WORLD) != C.world || rd(pc, OFF_PC_CAMERAMANAGER) != C.pcm) {
-            freecam_off("level or controller changed");
-            if (fc::K.keepOnLevelChange != 0) { C.rearm = true; C.rearmPc = nullptr; C.rearmFrames = 0; }
-            return;
-        }
-        void* pcm = C.pcm;
-        void* target = rd(pcm, OFF_PCM_VIEWTARGET);
-        void* pending = rd(pcm, OFF_PCM_PENDINGVIEWTARGET);
-        if (target != pc || pending) {
-            void* wanted = pending ? pending : target;
-            if (wanted != pc) C.restoreTarget = wanted;
-            if (C.retakes++ < 20) logf("game set the view target to %p%s: taking it back", wanted, pending ? " (blend)" : "");
-            set_view_target(pc, pc);
-        }
-        apply_fixed_style(pcm);
-        if (C.hiddenHud && rd(pc, OFF_PC_MYHUD) == C.hiddenHud) ((u8*)C.hiddenHud)[OFF_HUD_FLAGS] &= ~HUD_SHOW_BIT;
-
-        LARGE_INTEGER now, freq;
-        QueryPerformanceCounter(&now);
-        QueryPerformanceFrequency(&freq);
-        float dt = (float)(now.QuadPart - C.last.QuadPart) / (float)freq.QuadPart;
-        C.last = now;
-        if (dt > 0.1f) dt = 0.1f;
-
-        if (!fc::K.freeRotation) {   // level mode: roll within 90 degrees, also just after free rotation
-            C.roll = (float)fc::capRoll(C.roll);
-            C.fr = false;
-        }
-        if (GetForegroundWindow() == g_hwnd) {
-            const float rad = 3.14159265f / 180.0f;
-            float lookR = in.lookRight * dt, lookU = in.lookUp * dt, roll = in.roll * dt;   // degrees: right, up, clockwise
-            C.fov += in.zoom * dt;
-            bool wantLook = C.lookAlways ? !C.lookPaused : key(VK_RBUTTON);
-            if (wantLook && !C.looking) start_looking();
-            if (!wantLook && C.looking) stop_looking();
-            if (C.looking) {
-                fc::rawMouseKeep(g_hwnd);  // the engine may have removed it since the last frame
-                fc::Look mouse = fc::mouseLook((float)C.dx, (float)C.dy);
-                lookR += mouse.right;
-                lookU += mouse.up;
-                SetCursorPos(C.anchor.x, C.anchor.y);
-            }
-            if (fc::K.freeRotation) {   // about the camera's own axes; the rotator is written from the frame
-                if (!C.fr || C.pitch != C.frP || C.yaw != C.frY || C.roll != C.frR) { C.F = fc::ueFrame(C.pitch, C.yaw, C.roll); C.fr = true; }
-                C.F.look(lookR, lookU, roll);
-                double p, y, rl;
-                fc::ueRotator(C.F, &p, &y, &rl);
-                C.pitch = C.frP = (float)p; C.yaw = C.frY = (float)y; C.roll = C.frR = (float)rl;
-            } else {
-                C.yaw += lookR;
-                C.pitch += lookU;
-                C.roll = (float)fc::capRoll(C.roll + roll);
-            }
-            float step = C.speed * in.speed * dt;
-            float f = in.fwd, r = in.right, u = in.up;
-            if (C.fr) {   // Space / Ctrl along the screen's up
-                fc::D3 d = C.F.f * f + C.F.r * r + C.F.u * u;
-                C.x += (float)d.x * step; C.y += (float)d.y * step; C.z += (float)d.z * step;
-            } else {
-                float cp = cosf(C.pitch * rad), sp = sinf(C.pitch * rad), cy = cosf(C.yaw * rad), sy = sinf(C.yaw * rad);
-                C.x += (cp * cy * f - sy * r) * step;
-                C.y += (cp * sy * f + cy * r) * step;
-                C.z += (sp * f + u) * step;
-            }
-        } else {
-            stop_looking();
-        }
-        C.dx = C.dy = 0;
-        g_stage = "moving (frame)";
-        if (C.pitch > 89 && !fc::K.freeRotation) C.pitch = 89;   // straight up / down would flip the yaw / pitch maths
-        if (C.pitch < -89 && !fc::K.freeRotation) C.pitch = -89;
-        if (C.yaw > 180) C.yaw -= 360;
-        if (C.yaw < -180) C.yaw += 360;
-        if (C.fov < 1) C.fov = 1;          // the camera's own clamp
-        if (C.fov > 179) C.fov = 179;
-        write_view(pcm);
-        tiles_follow(pc, C.world);
-        g_stage = "reading the level's post-process volumes (frame)";
-        scene_update();
-        g_stage = "drawing the panel (frame)";
-        static float shownFov, shownRoll, shownSpeed;
-        if (C.fov != shownFov || C.roll != shownRoll || C.speed != shownSpeed) {
-            shownFov = C.fov; shownRoll = C.roll; shownSpeed = C.speed;
-            fc::panelRedraw();
-        }
-        g_paused = g_isPaused(pc);
-        fc::panelUpdate(g_hwnd, true);
-        g_stage = "on";
-    } __except (ex_filter(GetExceptionCode())) {
-        logf("exception 0x%08lx in the free camera's frame update (%s); switching it off", GetExceptionCode(), g_stage);
-        g_stage = "switching off after an error";
-        freecam_off("error in the frame update");  // puts view target, style, pause, HUD, widgets, tiles back
-    }
-}
+#include "fc_unreal_fly.h"
 
 static bool hook_peek() {
     u8* base = (u8*)GetModuleHandleW(nullptr);
@@ -906,7 +506,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 46 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 47 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

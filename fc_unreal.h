@@ -6,13 +6,16 @@
 //
 // The Unreal headers use the game's names directly (offsets, panel rows, camera state C), which is why they aren't in
 // namespace fc and are included in the middle of freecam.cpp. A missing name is a compile error. Order:
-//   offsets -> fc_unreal.h -> camera state C, panel rows (and P for 417) -> fc_unreal_417.h or fc_unreal_426.h -> the game's own part
-// Which of the last two is a matter of engine version: 417 for 4.17 to 4.21, 426 for 4.26 and 4.27.
+//   offsets -> fc_unreal.h -> panel rows (and P for 417) -> fc_unreal_417.h or fc_unreal_426.h -> the game's own part, ending with
+//   its steps for fc_unreal_fly.h (game_opening, game_frame, ...) -> fc_unreal_fly.h -> window hook, start-up
+// 417 is for 4.17 to 4.21, 426 for 4.26 and 4.27. Games that hold the view through the view target (all but Fallen Order) also
+// use fc_unreal_target.h: 426 includes it, a 417 game does so itself.
 #pragma once
 #include <windows.h>
 #include <string.h>
 #include <stdlib.h>
 #include "fc_log.h"
+#include "fc_frame.h"
 
 struct FString { const wchar_t* data; int num; int max; };
 typedef void (*ExecuteConsoleCommandFn)(void* worldContext, const FString* cmd, void* pc);
@@ -30,6 +33,49 @@ static void** g_gengine;  // address of the GEngine global
 static DWORD g_gameThread;
 static HWND g_hwnd;
 static WNDPROC g_orig;    // the game's window procedure
+static bool g_ok;         // everything the camera needs was found
+static bool g_paused;     // the game is paused (looked up once a frame)
+
+// ---- the camera ----
+struct MinimalView { float x, y, z, pitch, yaw, roll, fov; };  // start of FMinimalViewInfo
+static struct {
+    bool on;
+    void *pc, *pcm, *world;   // the controller, camera manager and level it was opened in
+    float x, y, z, pitch, yaw, roll, fov, startFov;
+    bool fr;              // FreeRotation: the view's directions are F (pitch / yaw / roll written from it each frame)
+    fc::Frame F;
+    float frP, frY, frR;  // the rotator last taken from F (anything else changed it: F is built again from it)
+    float gameLockedFov;  // the game's LockedFOV (0 = none), given back at switch-off
+    float speed;
+    LARGE_INTEGER last;
+    bool looking;
+    bool lookAlways;      // MouseLook=always (default): mouse look without a button
+    POINT anchor;         // where the pointer is held while looking
+    long dx, dy;
+    bool rearm;           // level changed while on: switch on again once the new level's controller is stable
+    void* rearmPc;
+    int rearmFrames;
+    bool wePaused;        // opening the camera paused the game, so closing it unpauses
+    bool wasPaused;       // the game was already paused (its pause menu), so closing leaves it paused
+    void* hiddenHud;      // the HUD whose bShowHUD the camera cleared
+    bool keepPP;          // KeepLook: start from the previous camera's picture settings, else drop them
+} C;
+
+// What the DLL was doing (for the log when something goes wrong).
+static const char* g_stage = "";
+
+// __except filter: faults in the DLL's own reads are handled; an Unreal fatal error (RaiseException(1) from
+// UE_LOG Fatal / check) is passed on, so the game reports it as it would without the DLL.
+static int ex_filter(unsigned code) {
+    if (code == 1) {
+        logf("Unreal fatal error (exception code 1) while the free camera was %s: passed on to the game", g_stage);
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+static bool is_paused(void* pc) { return g_isPaused && g_isPaused(pc); }
+static bool set_paused(void* pc, bool p) { return g_setPaused && g_setPaused(pc, p); }
 
 // FPostProcessSettings.WeightedBlendables.Array
 struct Blendable { float w; u32 pad; void* obj; };

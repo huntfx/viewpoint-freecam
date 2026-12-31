@@ -117,7 +117,6 @@ const int OFF_POV = 0x10;
 // is unpaused (F6 with the free camera on zoomed in, 2026-12-22; that it's this field is inferred), so it is
 // kept at 0 while the camera is on and the game's value is given back at switch-off (build 13).
 const int OFF_PCM_LOCKEDFOV = 0x23C;
-struct MinimalView { float x, y, z, pitch, yaw, roll, fov; };  // start of FMinimalViewInfo
 const int OFF_POV_PPWEIGHT = 0x38;  // FMinimalViewInfo.PostProcessBlendWeight (reflection; settings follow at +0x40)
 
 // UpdateViewTarget: `mov rax,[rbx+0x230]` (CameraStyle); `cmp rax,[rip+NAME_Fixed]`; jne; lea rdx,[rbp+0x5C0] (saved POV)...
@@ -141,35 +140,6 @@ static u64* g_nameFixed;        // static FName, filled the first time the engin
 static int g_slotSetViewTarget;  // byte offset in the controller's vtable
 const int OFF_HUD_FLAGS = 0x228;  // AHUD.bShowHUD = bit 0x02 of this byte (reflection SetBitFunc: or byte [rcx+0x228],2)
 const u8 HUD_SHOW_BIT = 0x02;
-
-static struct {
-    bool on;
-    void* pc;
-    void* pcm;
-    void* world;
-    void* restoreTarget;  // what the game wants as view target (given back at switch-off)
-    u64 restoreStyle;
-    float x, y, z, pitch, yaw, fov, startFov;
-    bool fr;              // FreeRotation: the view's directions are F (pitch / yaw / P.roll written from it each frame)
-    fc::Frame F;
-    float frP, frY, frR;  // the rotator last taken from F (anything else changed it: F is built again from it)
-    float gameLockedFov;  // the game's LockedFOV (0 = none), given back at switch-off
-    float speed, mouse;
-    LARGE_INTEGER last;
-    bool looking;
-    bool lookAlways;  // MouseLook=always (default): mouse look without a button
-    bool rearm;                   // level changed while on: switch on again once the new level's controller is stable
-    void* rearmPc;
-    int rearmFrames;
-    bool wePaused;    // F5 paused the game (CamPause=1), so F5 off unpauses it
-    bool wasPaused;   // the game was already paused at F5 (its pause menu), so F5 off leaves it paused
-    void* hiddenHud;  // the HUD whose bShowHUD F5 cleared (CamHideHUD=1)
-    float ppWeight;   // the view's post-process weight at switch-on (camera DoF / focus, photo-mode effects)
-    bool keepPP;      // F toggles: keep that post-process (CamKeepPostProcess, default 0 = drop it)
-    POINT anchor;
-    long dx, dy;
-    int retakes;
-} C;
 
 // Redout 2 (exe name Redout2-*.exe)? Redout 1 has the same engine and the same core camera code, but no
 // photo mode and none of Redout 2's game classes, so the Redout 2-only parts (fixed exe addresses) stay off.
@@ -402,7 +372,6 @@ static constexpr Row ROWS[] = {
     {L"Motion blur", L"Shutter speed", K_MBS, 0, 0, 0, 0, 100, 0.05f, 1, L"%.2f"},
 };
 const int R_LOOK = 1, R_PAUSE = 5, R_DOF = 6, R_AF = 7, R_FD = 8, R_BLUR = 9, R_CA = 18, R_CAO = 19, R_KL = 21, R_KLI = 22, R_MB = 23, R_MBS = 24;
-static bool g_paused;   // the game is paused (looked up once a frame)
 const int NROWS = sizeof ROWS / sizeof ROWS[0];
 static_assert(ROWS[R_LOOK].kind == K_LOOK && ROWS[R_PAUSE].kind == K_PAUSE && ROWS[R_FD].off == 0x484 && ROWS[R_FD].kind == K_PP && ROWS[R_DOF].kind == K_DOF && ROWS[R_AF].kind == K_AF && ROWS[R_BLUR].kind == K_BLUR &&
               ROWS[R_CA].off == 0x214 && ROWS[R_CAO].off == 0x218 && ROWS[R_KL].kind == K_KL && ROWS[R_KLI].kind == K_KLI && ROWS[R_MB].kind == K_MB &&
@@ -441,7 +410,9 @@ static bool photo_blendable(void* pc, void* obj) {
     return false;
 }
 
-static void pp_snapshot(u8* pp, void* pc) {
+static void pp_snapshot(u8* pov, void* pc) {
+    u8* pp = pov + OFF_POV_PP;
+    P.snapW = *(float*)(pov + OFF_POV_PPWEIGHT);
     pp_snapshot_rows(pp);
     // previous camera's blendables (photo-mode filter / kinetic lines ...): their weights are put back with
     // inherit on and set to 0 with inherit off (only matters once the view's post-process weight is 1)
@@ -465,7 +436,7 @@ static bool any_set() {
 static void pp_apply(u8* pov) {
     u8* pp = pov + OFF_POV_PP;
     pp_write_rows(pp);
-    *(float*)(pov + OFF_POV_PPWEIGHT) = any_set() ? 1.0f : (C.keepPP ? C.ppWeight : 0.0f);
+    *(float*)(pov + OFF_POV_PPWEIGHT) = any_set() ? 1.0f : (C.keepPP ? P.snapW : 0.0f);
     // blendables: the previous camera's keep their weight only with inherit on; ours follows the panel
     // (left alone while the Kinetic lines row hasn't been touched)
     for (int k = 0; k < P.snapBlendN; k++)
@@ -587,25 +558,6 @@ static void fx_update_safe(void* pc) {
     }
 }
 
-static void write_view(void* pcm) {
-    float* locked = (float*)((u8*)pcm + OFF_PCM_LOCKEDFOV);
-    if (*locked > 0) {
-        if (*locked != C.gameLockedFov)
-            logf("game locked the field of view at %.1f (LockedFOV): free camera keeps its own %.1f until F5 off", *locked, C.fov);
-        C.gameLockedFov = *locked;
-        *locked = 0;
-    }
-    MinimalView* views[2] = {(MinimalView*)((u8*)pcm + OFF_PCM_VIEWTARGET + OFF_POV),
-                             (MinimalView*)((u8*)pcm + OFF_PCM_CAMERACACHE + OFF_POV)};
-    for (MinimalView* v : views) {
-        v->x = C.x; v->y = C.y; v->z = C.z;
-        v->pitch = C.pitch; v->yaw = C.yaw; v->roll = P.roll;
-        v->fov = C.fov;
-        pp_apply((u8*)v);
-    }
-    fc::blurLimitRaise(blur_ours());
-}
-
 // Left / right on the selected row (dir -1 / +1), n steps (1, 5 or 0.2).
 static void row_change(int i, int dir, float n) {
     const Row& r = ROWS[i];
@@ -624,7 +576,7 @@ static void row_change(int i, int dir, float n) {
     }
     if (r.kind == K_SPEED) C.speed = v;
     else if (r.kind == K_FOV) C.fov = v;
-    else if (r.kind == K_ROLL) P.roll = v;
+    else if (r.kind == K_ROLL) C.roll = v;
     else if (r.kind == K_FREE) { fc::K.freeRotation = v != 0; logf("free rotation %s", v != 0 ? "on" : "off"); }
     else { P.val[i] = v; P.set[i] = true; }
     // changing the distance or intensity of a depth of field that's off switches it on (as in photo mode)
@@ -743,130 +695,29 @@ static void ship_hud_forget() {   // its level is gone
     for (ShipHudPart& h : g_shipHud) h.comp = nullptr;
 }
 
-static void freecam_off(const char* why) {
-    if (!C.on) return;
-    C.on = false;
-    fc::blurLimitRaise(false);
+// ---- opening, flying, closing (fc_unreal_fly.h) ----
+const bool PAUSE_AFTER_LEVEL_CHANGE = false;   // e.g. a race starts
+const int STATUS_LINES = 0;
+
+static void game_opening(void* pc, u8* pov) {
+    pp_snapshot(pov, pc);
+    ignore_camera_cuts(true);
+}
+static void game_frame(void* pc) {
+    ship_hud_hide(pc);
+    fx_update_safe(pc);
+}
+static void game_after_view(void*) {}
+static void game_closing(void* vp, void* pc, bool here) {
     ignore_camera_cuts(false);
-    stop_looking();
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp, true);
-        widgets_show(vp);
-        if (vp && rd(vp, OFF_VIEWPORT_WORLD) == C.world) ship_hud_show(pc);
-        else ship_hud_forget();
-        if (pc && pc == C.pc && rd(vp, OFF_VIEWPORT_WORLD) == C.world && rd(pc, OFF_PC_CAMERAMANAGER) == C.pcm) {
-            *(u64*)((u8*)C.pcm + OFF_PCM_CAMERASTYLE) = C.restoreStyle;
-            *(float*)((u8*)C.pcm + OFF_PCM_LOCKEDFOV) = C.gameLockedFov;
-            // Never give back the controller itself: viewing the controller is the first-person view stuck
-            // inside the ship (seen 2026-12-21). Use the controller's pawn (the ship) instead.
-            void* target = C.restoreTarget;
-            if (!looks_alive(target) || target == pc) target = rd(pc, OFF_CONTROLLER_PAWN);
-            if (!looks_alive(target)) target = pc;
-            set_view_target(pc, target);
-            if (C.hiddenHud && rd(pc, OFF_PC_MYHUD) == C.hiddenHud) ((u8*)C.hiddenHud)[OFF_HUD_FLAGS] |= HUD_SHOW_BIT;
-            if (C.wePaused && g_setPaused) g_setPaused(pc, false);
-            // opened from the pause menu and unpaused since: the menu is still there, so the pause comes back too
-            bool repause = C.wasPaused && g_isPaused && g_setPaused && !g_isPaused(pc);
-            if (repause) g_setPaused(pc, true);
-            fx_blur_destroy(true);
-            logf("free camera off (%s): view target %p, camera style restored%s%s", why, target,
-                 C.hiddenHud ? ", HUD shown" : "", C.wePaused ? ", unpaused" : repause ? ", paused again" : "");
-        } else {
-            logf("free camera off (%s): controller / level changed, nothing to restore", why);
-            fx_blur_destroy(false);  // went with the old level
-        }
-        FX.avail = false;
-        FX.comp = nullptr;
-        FX.mid = nullptr;
-        FX.klWrote = false;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logf("exception 0x%08lx switching the free camera off", GetExceptionCode());
-    }
-    fc::panelUpdate(g_hwnd, false);
+    if (vp && rd(vp, OFF_VIEWPORT_WORLD) == C.world) ship_hud_show(pc);
+    else ship_hud_forget();
+    fx_blur_destroy(here);   // here = false: went with the old level
+    FX.avail = FX.klWrote = false;
+    FX.comp = FX.mid = nullptr;
 }
 
-static void freecam_on(bool afterLevelChange) {
-    // Opened by the player: everything starts from the files (or the game's own look). Back by itself after a level
-    // change: the player's values stay (a changed field of view too).
-    float keptFov = afterLevelChange && C.fov != C.startFov ? C.fov : 0;
-    if (!afterLevelChange) {
-        fc::reloadSettings();
-        memset(P.set, 0, sizeof P.set);
-        C.speed = RS.speed;
-    }
-    if (!g_nameFixed || !g_slotSetViewTarget) { logf("F5: free camera unavailable (code not found)"); return; }
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp);
-        if (!pc) return;
-        void* pcm = rd(pc, OFF_PC_CAMERAMANAGER);
-        if (!pcm) { logf("F5: controller %p has no camera manager", pc); return; }
-        void* target = rd(pcm, OFF_PCM_VIEWTARGET);
-        void* pending = rd(pcm, OFF_PCM_PENDINGVIEWTARGET);
-        C.pc = pc;
-        C.pcm = pcm;
-        C.world = rd(vp, OFF_VIEWPORT_WORLD);
-        C.restoreTarget = pending ? pending : target;
-        C.restoreStyle = *(u64*)((u8*)pcm + OFF_PCM_CAMERASTYLE);
-        MinimalView* cache = (MinimalView*)((u8*)pcm + OFF_PCM_CAMERACACHE + OFF_POV);
-        C.x = cache->x; C.y = cache->y; C.z = cache->z;
-        C.pitch = cache->pitch; C.yaw = cache->yaw;
-        C.fov = C.startFov = (cache->fov > 1 && cache->fov < 179) ? cache->fov : 90.0f;
-        C.gameLockedFov = *(float*)((u8*)pcm + OFF_PCM_LOCKEDFOV);
-        if (C.gameLockedFov > 1 && C.gameLockedFov < 179) {  // what was on screen
-            C.fov = C.startFov = C.gameLockedFov;
-            logf("F5: the game had locked the field of view at %.1f", C.gameLockedFov);
-        }
-        C.ppWeight = *(float*)((u8*)cache + OFF_POV_PPWEIGHT);
-        if (keptFov > 0) C.fov = keptFov;
-        C.keepPP = fc::K.keepLook != 0;
-        fc::P.def.statusMax = C.keepPP ? 0 : 1;   // panel_status
-        pp_snapshot((u8*)cache + OFF_POV_PP, pc);
-        scene_update();
-        P.roll = 0;
-        C.fr = false;
-        if (!afterLevelChange) fc::P.visible = fc::K.panelOnStart != 0;
-        if (C.pitch > 180) C.pitch -= 360;
-        char look[32];
-        snprintf(look, sizeof look, "%s", fc::K.mouseLook);
-        C.lookAlways = _stricmp(look, "hold") != 0;
-        C.retakes = 0;
-        g_blocked = 0;
-        hook_svt(pcm);
-        C.wePaused = false;
-        C.wasPaused = !afterLevelChange && g_isPaused && g_isPaused(pc);
-        if (!afterLevelChange && fc::K.pauseOnOpen != 0 && g_isPaused && g_setPaused && !g_isPaused(pc)) {
-            bool ok = g_setPaused(pc, true);
-            C.wePaused = ok && g_isPaused(pc);
-            logf("F5: pause %s", C.wePaused ? "on" : "refused by the game");
-        }
-        C.hiddenHud = nullptr;
-        u8* hud = (u8*)rd(pc, OFF_PC_MYHUD);
-        if (hud && (hud[OFF_HUD_FLAGS] & HUD_SHOW_BIT)) {
-            hud[OFF_HUD_FLAGS] &= ~HUD_SHOW_BIT;
-            C.hiddenHud = hud;
-        }
-        widgets_hide(vp);
-        ship_hud_hide(pc);
-        QueryPerformanceCounter(&C.last);
-        set_view_target(pc, pc);
-        apply_fixed_style(pcm);
-        fx_update_safe(pc);
-        write_view(pcm);
-        C.on = true;
-        ignore_camera_cuts(true);
-        g_paused = g_isPaused && g_isPaused(pc);
-        fc::panelUpdate(g_hwnd, true);
-        logf("F5: free camera on; controller %p, camera manager %p, was viewing %p%s, style 0x%llx, "
-             "at (%.0f %.0f %.0f) pitch %.1f yaw %.1f fov %.1f, NAME_Fixed 0x%llx",
-             pc, pcm, target, pending ? " (blending)" : "", C.restoreStyle, C.x, C.y, C.z, C.pitch, C.yaw, C.fov,
-             *g_nameFixed);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logf("exception 0x%08lx switching the free camera on", GetExceptionCode());
-        C.on = false;
-    }
-}
+#include "fc_unreal_fly.h"
 
 // Diagnostics (build 5), every frame whether the camera is on or not: Redout 2's AT4CameraManager (vtable
 // exe+0x47FE1B0 in the current exe) keeps the ship's `CameraRoot` component at +0x2A88; a restart with it null
@@ -897,111 +748,9 @@ static void cm_watch() {
     } __except (EXCEPTION_EXECUTE_HANDLER) { lastPcm = nullptr; }
 }
 
-// Once per frame on the game thread, before the world tick.
-static void freecam_frame() {
-    cm_watch();
-    fc::Controls in = read_controls();
-    if (!C.on) { if (C.rearm) freecam_rearm(); return; }
-    __try {
-        void* vp = nullptr;
-        void* pc = local_controller(&vp, true);
-        if (!pc || pc != C.pc || rd(vp, OFF_VIEWPORT_WORLD) != C.world || rd(pc, OFF_PC_CAMERAMANAGER) != C.pcm) {
-            freecam_off("level or controller changed");
-            if (fc::K.keepOnLevelChange != 0) {
-                C.rearm = true;
-                C.rearmPc = nullptr;
-                C.rearmFrames = 0;
-            }
-            return;
-        }
-        void* pcm = C.pcm;
-        void* target = rd(pcm, OFF_PCM_VIEWTARGET);
-        void* pending = rd(pcm, OFF_PCM_PENDINGVIEWTARGET);
-        if (target != pc || pending) {
-            void* wanted = pending ? pending : target;
-            if (wanted != pc) C.restoreTarget = wanted;
-            if (C.retakes++ < 20) logf("game set the view target to %p%s: taking it back", wanted, pending ? " (blend)" : "");
-            set_view_target(pc, pc);
-        }
-        apply_fixed_style(pcm);
-        if (C.hiddenHud && rd(pc, OFF_PC_MYHUD) == C.hiddenHud) ((u8*)C.hiddenHud)[OFF_HUD_FLAGS] &= ~HUD_SHOW_BIT;
-        ship_hud_hide(pc);
-
-        LARGE_INTEGER now, freq;
-        QueryPerformanceCounter(&now);
-        QueryPerformanceFrequency(&freq);
-        float dt = (float)(now.QuadPart - C.last.QuadPart) / (float)freq.QuadPart;
-        C.last = now;
-        if (dt > 0.1f) dt = 0.1f;
-
-        if (!fc::K.freeRotation) {   // level mode: roll within 90 degrees, also just after free rotation
-            P.roll = (float)fc::capRoll(P.roll);
-            C.fr = false;
-        }
-        if (GetForegroundWindow() == g_hwnd) {
-            const float rad = 3.14159265f / 180.0f;
-            float lookR = in.lookRight * dt, lookU = in.lookUp * dt, roll = in.roll * dt;   // degrees: right, up, clockwise
-            C.fov += in.zoom * dt;
-            bool wantLook = C.lookAlways || key(VK_RBUTTON);
-            if (wantLook && !C.looking) start_looking();
-            if (!wantLook && C.looking) stop_looking();
-            if (C.looking) {
-                fc::rawMouseKeep(g_hwnd);  // the engine may have removed it since the last frame (Alt+Tab)
-                fc::Look mouse = fc::mouseLook((float)C.dx, (float)C.dy);
-                lookR += mouse.right;
-                lookU += mouse.up;
-                SetCursorPos(C.anchor.x, C.anchor.y);
-            }
-            if (fc::K.freeRotation) {   // about the camera's own axes; the rotator is written from the frame
-                if (!C.fr || C.pitch != C.frP || C.yaw != C.frY || P.roll != C.frR) { C.F = fc::ueFrame(C.pitch, C.yaw, P.roll); C.fr = true; }
-                C.F.look(lookR, lookU, roll);
-                double pt, yw, rl;
-                fc::ueRotator(C.F, &pt, &yw, &rl);
-                C.pitch = C.frP = (float)pt; C.yaw = C.frY = (float)yw; P.roll = C.frR = (float)rl;
-            } else {
-                C.yaw += lookR;
-                C.pitch += lookU;
-                P.roll = (float)fc::capRoll(P.roll + roll);
-            }
-            float step = C.speed * in.speed * dt;
-            float f = in.fwd, r = in.right, u = in.up;
-            if (C.fr) {   // Space / Ctrl along the screen's up
-                fc::D3 d = C.F.f * f + C.F.r * r + C.F.u * u;
-                C.x += (float)d.x * step; C.y += (float)d.y * step; C.z += (float)d.z * step;
-            } else {
-                float cp = cosf(C.pitch * rad), sp = sinf(C.pitch * rad), cy = cosf(C.yaw * rad), sy = sinf(C.yaw * rad);
-                C.x += (cp * cy * f - sy * r) * step;
-                C.y += (cp * sy * f + cy * r) * step;
-                C.z += (sp * f + u) * step;
-            }
-        } else {
-            stop_looking();
-        }
-        C.dx = C.dy = 0;
-        if (C.pitch > 89 && !fc::K.freeRotation) C.pitch = 89;
-        if (C.pitch < -89 && !fc::K.freeRotation) C.pitch = -89;
-        if (C.yaw > 180) C.yaw -= 360;
-        if (C.yaw < -180) C.yaw += 360;
-        if (C.fov < 1) C.fov = 1;
-        if (C.fov > 179) C.fov = 179;
-        fx_update_safe(pc);
-        scene_update();
-        write_view(pcm);
-        static float shownFov, shownRoll;
-        if (C.fov != shownFov || P.roll != shownRoll) { shownFov = C.fov; shownRoll = P.roll; fc::panelRedraw(); }
-        static float shownDist;  // autofocus distance shown in the panel: redrawn on a 1% change
-        if (af_on() && fabsf(AF.dist - shownDist) > shownDist * 0.01f) { shownDist = AF.dist; fc::panelRedraw(); }
-        g_paused = g_isPaused && g_isPaused(pc);
-        fc::panelUpdate(g_hwnd, true);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        logf("exception 0x%08lx in the free camera's frame update; switching it off", GetExceptionCode());
-        freecam_off("error in the frame update");  // puts view target, style, pause, HUD, widgets back
-    }
-}
-
 static BOOL WINAPI peek_hook(LPMSG m, HWND h, UINT lo, UINT hi, UINT rm) {
     BOOL got = g_realPeek(m, h, lo, hi, rm);
-    if (!got && GetCurrentThreadId() == g_gameThread) freecam_frame();  // also when off: cm_watch()
+    if (!got && GetCurrentThreadId() == g_gameThread) { cm_watch(); freecam_frame(); }
     return got;
 }
 
@@ -1056,7 +805,7 @@ static DWORD WINAPI worker(void*) {
     bool found = find_freecam_code();
     fc::blurLimitFind();
     panel_init();
-    if (found) hook_peek();
+    g_ok = found && hook_peek();
     for (;;) {
         HWND h = nullptr;
         EnumWindows(find_window, (LPARAM)&h);
@@ -1080,7 +829,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 65 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 66 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
