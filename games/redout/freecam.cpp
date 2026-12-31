@@ -1147,11 +1147,7 @@ static void freecam_frame() {
         fc::panelUpdate(g_hwnd, true);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         logf("exception 0x%08lx in the free camera's frame update; switching it off", GetExceptionCode());
-        C.on = false;
-        fc::blurLimitRaise(false);
-        ignore_camera_cuts(false);
-        stop_looking();
-        fc::panelUpdate(g_hwnd, false);
+        freecam_off("error in the frame update");  // puts view target, style, pause, HUD, widgets back
     }
 }
 
@@ -1236,7 +1232,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 61 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 62 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
