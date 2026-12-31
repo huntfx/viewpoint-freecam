@@ -6,7 +6,7 @@
 // Finding the game's functions: the game ships bin\x64\cyberpunk2077_addresses.json, which lists every function and
 // global by the SHA-256 of its C++ name. For the exe this was made with the addresses are built in; for any other version
 // they are looked up in that file by the same hashes. Nothing is hooked unless the file belongs to the exe and the
-// game's tables hold the expected functions. No game code is patched: only pointers in tables are swapped.
+// game's tables hold the expected functions. Only pointers in tables are swapped, except for two calls (world detail below).
 //
 // How it works:
 //  - The camera system keeps the view the renderer gets at +0x60 (RenderView below). Each rendered frame the renderer
@@ -31,6 +31,10 @@
 //  - Sound: V's camera tells the sound system where the ears are, through an update function in a table. While the camera
 //    is on, that function sends the camera's place instead.
 //  - World loading: each frame the game lists up to 5 places to load the world around. The camera is added as another.
+//  - World detail: what that finds is then thinned out by two more distance checks, measured from V alone. The first drops
+//    objects V is too far from, the second drops the coarse stand-ins V is close to. Far from V the camera would lose the
+//    fine objects and keep the stand-ins. The two calls that make these checks go to a function of ours, which runs the
+//    game's own check for several places with V's place and the camera's.
 //  - Input: the game reads keyboard and mouse as raw input. GetRawInputData and PeekMessageW are replaced in the exe's
 //    import table: while the camera is on, presses and mouse movement don't get through.
 //  - Depth of field: the hand-off copies the game's into the frame; ours is written over that copy, worked out from distance
@@ -61,14 +65,14 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 15;
+static const int BUILD = 16;
 
 // ---- addresses ----
 enum Sym { HANDOFF, RECOMPUTE, FRUSTUM, TICK, TICK_TABLE, CAMERA_VT, TIME_VT, SLOW_VT, SLOW_SET, SLOW_UNSET,
            STREAM_VT, STREAM_UPDATE, CAM_POS, CAM_TRANSFORM, PLAYER_VT, PLAYER_GET, CROWD_AREAS, CROWD_AREA, CROWD_FAR_1,
            CROWD_FAR_2, CROWD_FAR_3, CROWD_UPDATE, CROWD_REUSE_1, CROWD_REUSE_2, ENGINE, LISTENER, LISTENER_SEND, SOUND_PAUSE,
            SOUND_RESUME, CAM_ACTIVE, CAM_BLEND, CAM_FRUSTUM, DETAIL_VT, DETAIL_ATTACH, DETAIL_VIEW, ANIM_VIEW, FADE_VT, FADE_STEP,
-           PICTURE_VT, PICTURE, FOCUS_VALUES,
+           PICTURE_VT, PICTURE, FOCUS_VALUES, WORLD_PICK, NEAR_ONE, NEAR_MANY,
            L_WATERMARK, L_NOTES, L_MENU, L_VIDEO, L_HUD, L_PHOTO, L_LOADING, SYMS };
 struct Symbol { const char* name; const char* sha; u32 rva; };   // rva: in the exe with the time stamp below
 static Symbol g_sym[SYMS] = {
@@ -113,6 +117,9 @@ static Symbol g_sym[SYMS] = {
     {"scene vtable", "bbc5242ceba58ef31d758eecd43ddaa4c804af9af123dba599267ac7c5ff49cc", 0x4693BA0},
     {"picture values", "bff9400bb3ebe31f7ed6eceb916538597811fb47f8d162e8355e085077a9ac48", 0x1759E50},
     {"depth of field values", "8b635a14d4ff57f221ff55a98873958caf70c92aa0c515c14dbe38e21b02138b", 0x357AC00},   // not needed to run
+    {"world choice", "3cc895794c467fa8c179b321df0dfdda4e43a893884f7c733ad72217dbe8512a", 0xFA4BF0},          // nor are these three
+    {"distance check", "77e27e8d97ecd95291f3c09e2c1912b7dcc49bec60baceaaef5973f90caad25c", 0xFB54C0},
+    {"distance check, several places", "a228cd6dd44296fe469bc1811cb7a6604cef1e0232333f157088241c14b35e38", 0xFB5D70},
     {"watermark layer", "011f6a6d0ab2917a1669220d3f72cb39306de3d00305e09712a4b184cfca4291", 0x45045E8},
     {"notification layer", "6eee418086721393aeb5fd3bcc4d0662574ecd1d9d64db4f445e413bcd5fc7e2", 0x4516818},
     {"menu layer", "97aa4895e8cdf6cd9db3d56083c927a2e69ebad9735f3a985c7e58ade7987912", 0x452F890},
@@ -792,6 +799,66 @@ static u64 stream_hook(void* self, void* a, StreamFrame** ctx, void* d) {
     return g_streamOrig(self, a, ctx, d);
 }
 
+// ---- hook: world detail ----
+// Both checks set a bit in the mask for every object whose own distance (times scale) reaches the place. The first hands
+// the work to the job system through ctx, the second does it on the spot; the game uses either, by the number of places.
+typedef void (*NearOneFn)(void* objects, void* ctx, const float* pos, void* mask, float scale);
+typedef void (*NearManyFn)(void* objects, const float* const* range, void* mask, float scale);   // range: begin, end
+static void near_hook(void* objects, void* ctx, const float* pos, void* mask, float scale) {
+    if (!flying()) { ((NearOneFn)sym(NEAR_ONE))(objects, ctx, pos, mask, scale); return; }
+    AcquireSRWLockShared(&g_lock);
+    V3 p = C.pos;
+    ReleaseSRWLockShared(&g_lock);
+    float places[6] = {pos[0], pos[1], pos[2], (float)p.x, (float)p.y, (float)p.z};
+    const float* range[2] = {places, places + 6};
+    static volatile LONG said;
+    if (!InterlockedExchange(&said, 1)) logf("world detail: measured from the camera too");
+    ((NearManyFn)sym(NEAR_MANY))(objects, range, mask, scale);
+}
+// The two calls: the only ones to the check after V's place is asked for (call [rax+218h]).
+static bool find_near_calls(u8** calls) {
+    if (!g_sym[WORLD_PICK].rva || !g_sym[NEAR_ONE].rva || !g_sym[NEAR_MANY].rva) return false;
+    static const u8 ask[] = {0xFF, 0x90, SLOT_CAM_POS & 0xFF, SLOT_CAM_POS >> 8, 0, 0};
+    const int REACH = 0x100;
+    u8* f = (u8*)sym(WORLD_PICK);
+    u8* at = nullptr;
+    for (int i = 0; i < 0x400 - (int)sizeof ask; i++) {
+        if (memcmp(f + i, ask, sizeof ask) != 0) continue;
+        if (at) return false;
+        at = f + i;
+    }
+    if (!at) return false;
+    int n = 0;
+    for (u8* p = at + sizeof ask; p < at + REACH; p++) {
+        if (*p != 0xE8 || p + 5 + *(int*)(p + 1) != sym(NEAR_ONE)) continue;
+        if (n == 2) return false;
+        calls[n++] = p;
+    }
+    return n == 2;
+}
+// A call reaches 2 GB, so it goes through a jump placed near the exe.
+static bool hook_near_calls() {
+    u8* calls[2];
+    if (!find_near_calls(calls)) return false;
+    u8* jump = nullptr;
+    u8* from = g_base + exe_headers()->OptionalHeader.SizeOfImage;
+    for (u64 a = ((u64)from + 0xFFFF) & ~0xFFFFull; !jump && a < (u64)g_base + 0x70000000; a += 0x10000)
+        jump = (u8*)VirtualAlloc((void*)a, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!jump) return false;
+    jump[0] = 0x48; jump[1] = 0xB8;   // mov rax, near_hook
+    *(void**)(jump + 2) = (void*)&near_hook;
+    jump[10] = 0xFF; jump[11] = 0xE0;   // jmp rax
+    DWORD old;
+    if (!VirtualProtect(jump, 0x1000, PAGE_EXECUTE_READ, &old)) return false;
+    u8* start = calls[0];
+    size_t size = calls[1] + 5 - start;
+    if (!VirtualProtect(start, size, PAGE_EXECUTE_READWRITE, &old)) return false;
+    for (u8* c : calls) InterlockedExchange((volatile LONG*)(c + 1), (LONG)(jump - (c + 5)));
+    VirtualProtect(start, size, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), start, size);
+    return true;
+}
+
 // ---- hooks: people and cars ----
 // The start of the function the address is in (its parts are chained in the unwind data), as an offset in the exe.
 static u32 function_of(void* at) {
@@ -1163,7 +1230,7 @@ static bool scan_addresses(const char* p, size_t size, DWORD stamp) {
         }
         q += 64;
     }
-    for (int i = 0; i < SYMS; i++) if (!found[i] && i != FOCUS_VALUES) { logf("address file: %s not listed", g_sym[i].name); return false; }
+    for (int i = 0; i < SYMS; i++) if (!found[i] && (i < FOCUS_VALUES || i > NEAR_MANY)) { logf("address file: %s not listed", g_sym[i].name); return false; }
     for (int i = 0; i < SYMS; i++) g_sym[i].rva = found[i];
     return true;
 }
@@ -1254,6 +1321,7 @@ static DWORD WINAPI worker(void*) {
               fc::replacePointer(fade, (void*)&fade_hook) && fc::replacePointer(picture, (void*)&picture_hook) &&
               hook_layers(std::make_integer_sequence<int, LAYERS>());
     logf("camera hooks: %s", ok ? "ok" : "failed");
+    if (ok) logf("world detail hook: %s", hook_near_calls() ? "ok" : "not possible, detail stays with the player");
     void** listener = ok ? find_listener_slot() : nullptr;
     if (listener) {
         g_listenerOrig = (ListenerFn)*listener;
