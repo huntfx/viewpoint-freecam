@@ -6,7 +6,7 @@
 //
 // The Unreal headers use the game's names directly (offsets, panel rows, camera state C), which is why they aren't in
 // namespace fc and are included in the middle of freecam.cpp. A missing name is a compile error. Order:
-//   offsets -> fc_unreal.h -> camera state C, panel rows, P -> fc_unreal_417.h or fc_unreal_426.h -> the game's own part
+//   offsets -> fc_unreal.h -> camera state C, panel rows (and P for 417) -> fc_unreal_417.h or fc_unreal_426.h -> the game's own part
 // Which of the last two is a matter of engine version: 417 for 4.17 to 4.21, 426 for 4.26 and 4.27.
 #pragma once
 #include <windows.h>

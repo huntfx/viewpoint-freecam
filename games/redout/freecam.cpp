@@ -356,9 +356,6 @@ static void fx_blur_destroy(bool worldAlive) {
 // camera's settings are snapshotted at switch-on: with "inherit" on (I; F until build 7) its override bits and values are the
 // starting point (F5 from photo mode keeps its look), off = only the rows changed here apply.
 const int OFF_POV_PP = 0x40;
-const int OFF_PP_SENSORWIDTH = 0x480, OFF_PP_MINFSTOP = 0x30C;  // DepthOfFieldSensorWidth (bit 0x16/0x80), MinFstop
-const int PP_BITS = 0x20;  // bOverride_ bits: bytes 0..0x1F (0x20: one other bit, 0x21.. BloomMethod, AutoExposureMethod)
-
 enum RowKind { K_SPEED, K_FOV, K_ROLL, K_FREE, K_LOOK, K_PAUSE, K_DOF, K_PP, K_VEC, K_BLUR, K_AF, K_KL, K_KLI, K_MB, K_MBS };
 struct Row {
     const wchar_t* cat;
@@ -411,123 +408,14 @@ static_assert(ROWS[R_LOOK].kind == K_LOOK && ROWS[R_PAUSE].kind == K_PAUSE && RO
               ROWS[R_CA].off == 0x214 && ROWS[R_CAO].off == 0x218 && ROWS[R_KL].kind == K_KL && ROWS[R_KLI].kind == K_KLI && ROWS[R_MB].kind == K_MB &&
               ROWS[R_MBS].kind == K_MBS, "row indices");
 
-static struct {
-    bool set[NROWS];       // changed here (cleared when the player opens the camera, kept across a level change)
-    float val[NROWS];
-    u8 snapBits[PP_BITS];  // previous camera's override bits and the managed fields, at switch-on
-    float snapF[NROWS][4];
-    float snapMinFstop;    // not rows, but written with the intensity
-    float snapSensor;
-    Blendable snapBlend[16];
-    int snapBlendN;
-    float roll;
-} P;
-
-// autofocus: the controller's pawn (the ship in a race) and the camera's distance to its root, every frame
-static struct { bool avail; float dist; void* pawn; } AF;
-
-// What the level's post-process volumes set here (scene_update).
-static struct {
-    float val[NROWS][4];
-    bool touched[NROWS];  // some volume at this spot overrides the field
-    float sensor;         // the volumes' DepthOfFieldSensorWidth (0 = not read)
-    int volumes, used;
-} SC;
-
 #include "fc_unreal_426.h"
-
-// Scene values (build 13). A row the camera doesn't override shows "(scene)": until build 12 that was the engine
-// default, but the level's post-process volumes are blended in by the renderer too (Redout 1: a volume's
-// exposure +1 showed as "+0.0 (scene)", 2026-12-22). So the volumes are blended here the way
-// UWorld::AddPostProcessingSettings does it (Redout 1 0x1431A6E8C, read from the code):
-//   for each entry of UWorld.PostProcessVolumes (TArray<IInterface_PostProcessVolume*>, sorted by priority):
-//     props = GetProperties() (interface vtable +0x18); skip if !bIsEnabled;
-//     w = clamp(BlendWeight, 0, 1);
-//     if !bIsUnbound: dist = 0; EncompassesPoint(view location, 0, &dist) (+0x10, return value unused);
-//                     skip if dist < 0 or dist > BlendRadius; if BlendRadius >= 1: w *= 1 - dist / BlendRadius;
-//     if w > 0: each overridden field = lerp(field, volume's value, w)  (FSceneView::OverridePostProcessSettings)
-// The list's offset comes from UWorld::InsertPostProcessVolume (PPV_PATTERN; 0x578 in both games).
-static void scene_update_raw() {
-    float val[NROWS][4];
-    bool touched[NROWS] = {};
-    for (int i = 0; i < NROWS; i++) {
-        float d = (ROWS[i].kind == K_DOF || i == R_FD) ? 0.0f : ROWS[i].def;  // engine focal distance default 0 = off
-        val[i][0] = val[i][1] = val[i][2] = d; val[i][3] = 1;
-    }
-    float sensor = fc::BLUR_SENSOR;
-    int used = 0, num = 0;
-    if (g_offPPVolumes && C.world) {
-        void** data = *(void***)((u8*)C.world + g_offPPVolumes);
-        num = *(int*)((u8*)C.world + g_offPPVolumes + 8);
-        if (num < 0 || num > 4096) num = 0;
-        for (int k = 0; k < num && data; k++) {
-            void* v = data[k];
-            if (!v) continue;
-            void** vt = *(void***)v;
-            PPVProps pr = {};
-            ((PPVGetProps_t)vt[3])(v, &pr);
-            if (!pr.enabled || !pr.settings) continue;
-            float w = pr.blendWeight < 0 ? 0 : pr.blendWeight > 1 ? 1 : pr.blendWeight;
-            if (!pr.unbound) {
-                float pt[3] = {C.x, C.y, C.z}, dist = 0;
-                ((PPVEncompasses_t)vt[2])(v, pt, 0.0f, &dist);
-                if (dist < 0 || dist > pr.blendRadius) continue;
-                if (pr.blendRadius >= 1) w *= 1 - dist / pr.blendRadius;
-            }
-            if (w <= 0) continue;
-            used++;
-            if (pr.settings[0x16] & 0x80) sensor += (*(const float*)(pr.settings + OFF_PP_SENSORWIDTH) - sensor) * w;
-            for (int i = 0; i < NROWS; i++) {
-                const Row& r = ROWS[i];
-                if (!is_pp_row(i) || !(pr.settings[r.bitByte] & r.bitMask)) continue;
-                const float* s = (const float*)(pr.settings + r.off);
-                for (int c = 0; c < (r.kind == K_VEC ? 4 : 1); c++) val[i][c] += (s[c] - val[i][c]) * w;
-                touched[i] = true;
-            }
-        }
-    }
-    memcpy(SC.val, val, sizeof val);
-    memcpy(SC.touched, touched, sizeof touched);
-    SC.sensor = sensor;
-    if (num != SC.volumes || used != SC.used) logf("scene post-process: %d volume(s) in the world, %d apply here", num, used);
-    SC.volumes = num; SC.used = used;
-}
-
-static void scene_update() {
-    static int fails;
-    float before[NROWS];
-    for (int i = 0; i < NROWS; i++) before[i] = SC.touched[i] ? SC.val[i][0] : -1e30f;
-    __try { scene_update_raw(); }
-    __except (EXCEPTION_EXECUTE_HANDLER) {
-        memset(SC.touched, 0, sizeof SC.touched);
-        SC.sensor = 0;
-        if (fails++ < 5) logf("exception 0x%08lx reading the scene's post-process volumes", GetExceptionCode());
-    }
-    for (int i = 0; i < NROWS; i++)
-        if ((SC.touched[i] ? SC.val[i][0] : -1e30f) != before[i]) { fc::panelRedraw(); break; }
-}
 
 static bool is_fx_row(int i) { return ROWS[i].kind >= K_KL; }
 // Rows left out of the panel: photo mode's effects where they can't work at all (Redout 1 has no photo mode,
 // or the exe's functions don't match). In Redout 2 outside races they stay, but can't be used (row_off).
 static bool row_shown(int i) { return !(is_fx_row(i) && !FX.ok); }
 
-// Value shown / used when the row hasn't been changed here: the inherited one if inheriting and the previous
-// camera overrode it, else the engine default.
-static float base_value(int i) {
-    const Row& r = ROWS[i];
-    if (r.kind == K_SPEED) return C.speed;
-    if (r.kind == K_FOV) return C.fov;
-    if (r.kind == K_ROLL) return P.roll;
-    if (r.kind == K_FREE) return fc::K.freeRotation ? 1.0f : 0.0f;
-    if (is_fx_row(i)) return r.def;
-    if (r.kind == K_BLUR)   // the game's own focus and field of view: the shown value doesn't follow the other rows
-        return base_value(R_DOF) != 0 ? fc::blurOf(game_fstop(), base_value(R_FD), C.startFov, game_sensor()) : fc::BLUR_START;
-    if (r.kind == K_DOF) return ((C.keepPP && snap_bit(i) && P.snapF[i][0] > 0) || (SC.touched[i] && SC.val[i][0] > 0)) ? 1.0f : 0.0f;
-    if (C.keepPP && snap_bit(i)) return P.snapF[i][0];
-    if (SC.touched[i] && !(i == R_FD && SC.val[i][0] <= 0)) return SC.val[i][0];  // the level's volumes (build 13)
-    return r.def;
-}
+static float own_row_start(int i) { return ROWS[i].def; }
 // Rows that can't do anything right now (fc_panel.h, PanelDef::off): photo mode's effects outside a race, the
 // autofocus without a ship, the aberration's offset without aberration.
 static bool row_off(int i) {
@@ -554,13 +442,7 @@ static bool photo_blendable(void* pc, void* obj) {
 }
 
 static void pp_snapshot(u8* pp, void* pc) {
-    memcpy(P.snapBits, pp, PP_BITS);
-    logf("previous camera's depth of field: override bits 0x%02x, focal distance %.0f, f/%.2f, min f/%.2f, sensor width %.2f mm",
-         pp[0x16], *(float*)(pp + 0x484), *(float*)(pp + 0x308), *(float*)(pp + OFF_PP_MINFSTOP), *(float*)(pp + OFF_PP_SENSORWIDTH));
-    for (int i = 0; i < NROWS; i++)
-        if (is_pp_row(i)) memcpy(P.snapF[i], pp + ROWS[i].off, ROWS[i].kind == K_VEC ? 16 : 4);
-    P.snapMinFstop = *(float*)(pp + OFF_PP_MINFSTOP);
-    P.snapSensor = *(float*)(pp + OFF_PP_SENSORWIDTH);
+    pp_snapshot_rows(pp);
     // previous camera's blendables (photo-mode filter / kinetic lines ...): their weights are put back with
     // inherit on and set to 0 with inherit off (only matters once the view's post-process weight is 1)
     BlendArray* a = (BlendArray*)(pp + OFF_PP_BLENDABLES);
@@ -582,41 +464,7 @@ static bool any_set() {
 // Rebuild the managed part of a view's post-process from the snapshot + the rows changed here.
 static void pp_apply(u8* pov) {
     u8* pp = pov + OFF_POV_PP;
-    for (int i = 0; i < NROWS; i++)
-        if (is_pp_row(i)) memcpy(pp + ROWS[i].off, P.snapF[i], ROWS[i].kind == K_VEC ? 16 : 4);
-    *(float*)(pp + OFF_PP_MINFSTOP) = P.snapMinFstop;
-    *(float*)(pp + OFF_PP_SENSORWIDTH) = P.snapSensor;
-    if (C.keepPP) memcpy(pp, P.snapBits, PP_BITS);
-    else memset(pp, 0, PP_BITS);
-    for (int i = 0; i < NROWS; i++) {
-        const Row& r = ROWS[i];
-        if (!P.set[i] || !is_pp_row(i)) continue;
-        float v = P.val[i];
-        if (r.kind == K_DOF) {
-            if (v == 0) *(float*)(pp + r.off) = 0;  // focal distance 0 = depth of field off
-            else {
-                int fd = R_FD;                      // on: the focal distance row's value (or autofocus)
-                *(float*)(pp + ROWS[fd].off) = row_value(fd);
-            }
-        } else if (r.kind == K_BLUR) {
-            continue;                               // write_blur, below
-        } else if (r.kind == K_VEC) {
-            float* f = (float*)(pp + r.off);
-            f[0] = f[1] = f[2] = v; f[3] = 1;
-        } else {
-            *(float*)(pp + r.off) = v;
-        }
-        pp[r.bitByte] |= r.bitMask;
-    }
-    if (blur_ours()) write_blur(pp);
-    // A switched-off depth of field must stay off even when its distance / intensity rows were changed after.
-    if (P.set[R_DOF] && P.val[R_DOF] == 0) *(float*)(pp + ROWS[R_DOF].off) = 0;
-    // autofocus last, so it wins over an inherited depth of field and a hand-set focal distance (build 10 fix:
-    // with the game's depth of field already on, the auto distance was shown but never written)
-    else if (af_on() && row_value(R_DOF) != 0) {
-        *(float*)(pp + ROWS[R_FD].off) = AF.dist;
-        pp[ROWS[R_FD].bitByte] |= ROWS[R_FD].bitMask;
-    }
+    pp_write_rows(pp);
     *(float*)(pov + OFF_POV_PPWEIGHT) = any_set() ? 1.0f : (C.keepPP ? C.ppWeight : 0.0f);
     // blendables: the previous camera's keep their weight only with inherit on; ours follows the panel
     // (left alone while the Kinetic lines row hasn't been touched)
@@ -1232,7 +1080,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 63 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 64 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
