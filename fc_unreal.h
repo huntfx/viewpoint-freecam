@@ -8,7 +8,7 @@
 // namespace fc and are included in the middle of freecam.cpp. A missing name is a compile error. Order:
 //   offsets -> fc_unreal.h -> panel rows (and P for 417) -> fc_unreal_417.h or fc_unreal_426.h -> the game's own part, ending with
 //   its steps for fc_unreal_fly.h (game_opening, game_frame, ...) -> fc_unreal_fly.h -> window hook, start-up
-// 417 is for 4.17 to 4.21, 426 for 4.26 and 4.27. Games that hold the view through the view target (all but Fallen Order) also
+// 417 is for 4.17 to 4.21 and Jedi: Survivor's 4.26, 426 for 4.26 and 4.27. Games that hold the view through the view target (all but the two Jedi games) also
 // use fc_unreal_target.h: 426 includes it, a 417 game does so itself.
 #pragma once
 #include <windows.h>

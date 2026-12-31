@@ -386,6 +386,18 @@ inline bool patch(void** slot, void* hook, void** orig) {
     return true;
 }
 
+// Nvidia Streamline (DLSS frame generation, Reflex) wraps every swap chain in an object of its own, which doesn't hold the
+// Direct3D 12 queue. The real one behind it presents every frame, generated ones too: that's the one to hook.
+inline IDXGISwapChain* unwrapped(IDXGISwapChain* sc) {   // takes over the reference
+    HMODULE sl = GetModuleHandleW(L"sl.interposer.dll");
+    auto native = sl ? (int (*)(void*, void**))GetProcAddress(sl, "slGetNativeInterface") : nullptr;
+    IDXGISwapChain* real = nullptr;
+    if (!native || native(sc, (void**)&real) != 0 || !real) return sc;
+    if (real != sc) logf("settings panel: Streamline's swap chain unwrapped");
+    sc->Release();                                       // `real` has a reference of its own, also when it is `sc`
+    return real;
+}
+
 // Finds the swap chain's methods with a throw-away device + swap chain on a hidden window, then points the shared
 // method table's Present / Present1 at the hooks (every swap chain of the process uses that table). Own thread, so the
 // game doesn't wait for the device to be made.
@@ -424,6 +436,7 @@ inline DWORD WINAPI installThread(void*) {
     }
     bool ok = false;
     if (SUCCEEDED(hr) && sc) {
+        sc = unwrapped(sc);
         void** vt = *(void***)sc;
         ok = patch(&vt[8], (void*)hookPresent, (void**)&O.present);
         IDXGISwapChain1* sc1 = nullptr;

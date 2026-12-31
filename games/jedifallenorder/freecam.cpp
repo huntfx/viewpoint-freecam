@@ -222,6 +222,7 @@ static struct {
 // GetProperties of the engine's two volume classes in this exe: APostProcessVolume exe+0x1C60AB0 (interface at actor
 // +0x398) and UPostProcessComponent exe+0x1957DC0 (interface +0x2C8). Props struct: Settings* +0, Priority +8,
 // BlendRadius +0xC, BlendWeight +0x10, bIsEnabled +0x14, bIsUnbound +0x15, and in this game one more dword at +0x18.
+const int OFF_WORLD_PPVOLUMES = 0;   // not known, looked for
 const u32 RVA_PPV_GETPROPS_A = 0x1C60AB0, RVA_PPV_GETPROPS_B = 0x1957DC0;
 
 // ---- hiding the UMG widgets (menus, HUD) ----

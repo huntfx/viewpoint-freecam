@@ -22,6 +22,7 @@ on:
           - "Redout / Redout 2"
           - "Severed Steel"
           - "Star Wars Jedi: Fallen Order"
+          - "Star Wars Jedi: Survivor"
           - "Titan Quest"
           - All games
       test_run:
@@ -64,6 +65,7 @@ jobs:
             Redout / Redout 2|redout|Redout
             Severed Steel|severedsteel|SeveredSteel
             Star Wars Jedi: Fallen Order|jedifallenorder|JediFallenOrder
+            Star Wars Jedi: Survivor|jedisurvivor|JediSurvivor
             Titan Quest|titanquest|TitanQuest
         run: |
           if [ "$(cut -d'|' -f2 <<< "$GAMES" | sed '/^$/d' | sort)" != "$(ls games | sort)" ]; then

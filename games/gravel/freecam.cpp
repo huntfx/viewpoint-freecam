@@ -262,6 +262,7 @@ static struct {
 // and a second volume actor exe+0x1776180 (interface +0x3C8, Settings +0x3D0). Props struct: Settings* +0,
 // Priority +8, BlendRadius +0xC, BlendWeight +0x10, bIsEnabled +0x14, bIsUnbound +0x15.
 // UWorld.PostProcessVolumes' offset wasn't found in the code (the 4.26 pattern doesn't match), so it is looked for.
+const int OFF_WORLD_PPVOLUMES = 0;   // not known, looked for
 const u32 RVA_PPV_GETPROPS_A = 0x14CAA60, RVA_PPV_GETPROPS_B = 0x1776180;
 
 // ---- hiding the UMG widgets (menus, race HUD) ----

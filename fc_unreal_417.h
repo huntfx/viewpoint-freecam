@@ -1,8 +1,10 @@
-// Shared free-camera code for Unreal Engine 4.17 to 4.21 (Gravel, Jedi: Fallen Order): console variables, the game's
-// look, the panel's rows, camera fades, on-screen widgets, input. See fc_unreal.h for how the Unreal headers are included.
+// Shared free-camera code for Unreal Engine 4.17 to 4.21 (Gravel, Jedi: Fallen Order) and Respawn's 4.26 (Jedi: Survivor):
+// console variables, the game's look, the panel's rows, camera fades, on-screen widgets, input. See fc_unreal.h for how the
+// Unreal headers are included.
 //
 // The game's freecam.cpp has before it: its offsets, slots (SLOT_*) and addresses (RVA_*); g_consoleManager; settings RS;
-// LENS; Row, ROWS and the R_* row numbers; the panel's state P; VisValue (fc_unreal_widgets.h).
+// LENS; Row, ROWS and the R_* row numbers; the panel's state P; VisValue (fc_unreal_widgets.h);
+// OFF_WORLD_PPVOLUMES (0 = not known, looked for in each world).
 #pragma once
 #include "fc_unreal_camera.h"
 #include "fc_unreal_widgets.h"
@@ -37,7 +39,11 @@ static void run_cmd(const wchar_t* cmd) {
     }
 }
 
-static int pp_size(int i) { return ROWS[i].kind == K_VEC ? 16 : (ROWS[i].kind == K_DOF ? 1 : 4); }
+// Up to 4.21 the depth of field has a method, a one-byte setting (the row's field), and Off is a console variable (the row's
+// cvar). 4.26 has neither: it is on while the focal distance (the row's field) is above 0.
+constexpr bool DOF_METHOD = ROWS[R_DOF].cvar != nullptr;
+
+static int pp_size(int i) { return ROWS[i].kind == K_VEC ? 16 : (ROWS[i].kind == K_DOF && DOF_METHOD ? 1 : 4); }
 
 // ---- the game's look ----
 // Rows the panel hasn't changed show, and start from, what the game draws: its camera's own post-process when that is
@@ -66,6 +72,7 @@ static bool is_ppv(void* v) {
         void** vt = *(void***)v;
         if (!in_image(vt)) return false;
         void* gp = vt[3];
+        if (OFF_WORLD_PPVOLUMES) return in_image(gp);   // the list is known: any kind of volume
         return gp == g_imageLo + RVA_PPV_GETPROPS_A || gp == g_imageLo + RVA_PPV_GETPROPS_B;
     } __except (EXCEPTION_EXECUTE_HANDLER) {  // a candidate that isn't a pointer to an object
         return false;
@@ -75,7 +82,8 @@ static bool is_ppv(void* v) {
 static void scene_find_list() {
     static int logged;
     SC.world = C.world;
-    SC.off = 0;
+    SC.off = OFF_WORLD_PPVOLUMES;
+    if (SC.off) return;
     for (int off = 0x100; off < 0x1000; off += 8) {
         void** data = *(void***)((u8*)C.world + off);
         int num = *(int*)((u8*)C.world + off + 8), max = *(int*)((u8*)C.world + off + 12);
@@ -121,7 +129,7 @@ static void scene_update_raw() {
             for (int i = 0; i < NROWS; i++) {
                 const Row& r = ROWS[i];
                 if (!is_pp_row(i) || !(pr.settings[r.bitByte] & r.bitMask)) continue;
-                if (r.kind == K_DOF) val[i][0] = pr.settings[r.off];  // enum: taken as it is
+                if (r.kind == K_DOF && DOF_METHOD) val[i][0] = pr.settings[r.off];  // enum: taken as it is
                 else {
                     const float* f = (const float*)(pr.settings + r.off);
                     for (int c = 0; c < (r.kind == K_VEC ? 4 : 1); c++) val[i][c] += (f[c] - val[i][c]) * w;
@@ -157,19 +165,21 @@ static bool inherited(int i) { return look_kept() && snap_bit(i); }
 
 // The game's value for a post-process row (not changed here).
 static float game_field(int i) {
-    if (inherited(i)) return ROWS[i].kind == K_DOF ? (float)*(u8*)P.snapF[i] : P.snapF[i][0];
+    if (inherited(i)) return ROWS[i].kind == K_DOF && DOF_METHOD ? (float)*(u8*)P.snapF[i] : P.snapF[i][0];
     if (SC.touched[i]) return SC.val[i][0];
     return ROWS[i].kind == K_DOF ? -1.0f : ROWS[i].def;  // K_DOF: -1 = method not set by the game
 }
 // Whether the game draws a depth of field: some part of the game's look sets the method or the focus.
 // (Not the renderer's exact rule, which also depends on the method's own sizes; the engine default is none.)
 static bool game_dof() {
+    if (!DOF_METHOD) return (inherited(R_FD) || SC.touched[R_FD]) && game_field(R_FD) > 0;
     static const int dofRows[] = {R_DOF, R_FD, R_BLUR};
     for (int i : dofRows)
         if (inherited(i) || SC.touched[i]) return true;
     return false;
 }
 static float game_value(int i) {
+    if (!DOF_METHOD && i == R_FD && !game_dof()) return ROWS[i].def;   // 0 = off, no distance
     if (ROWS[i].kind != K_BLUR) return game_field(i);
     return game_dof() ? fc::blurOf(game_fstop(), game_field(R_FD), C.startFov, game_lens(L_SENSOR)) : fc::BLUR_START;
 }
@@ -205,6 +215,7 @@ static void cvar_put_back(int i) {
 // Depth of field Off = r.DepthOfFieldQuality 0 ("0: Off" in its help text; covers whatever method the game's
 // look uses). Put back at F5 off and whenever the row leaves Off.
 static void dof_quality_apply() {
+    if (!DOF_METHOD) return;   // pp_apply
     if (P.set[R_DOF] && P.val[R_DOF] == 0) {
         if (!P.cvarSent[R_DOF]) {
             cvar_remember(R_DOF);
@@ -274,7 +285,7 @@ static void row_change(int i, int dir, float n) {
         // game's depth of field <-> Off; with none in the game's look: Off <-> the panel's own (CircleDOF)
         if (P.set[i]) row_reset(i);
         else row_set(i, game_dof() ? 0.0f : 1.0f);
-        logf("depth of field: %s", !P.set[i] ? "the game's" : P.val[i] != 0 ? "the panel's own (CircleDOF)" : "off (r.DepthOfFieldQuality 0)");
+        logf("depth of field: %s", !P.set[i] ? "the game's" : P.val[i] != 0 ? "the panel's own" : "off");
         return;
     }
     if (r.mul) v *= powf(r.kind == K_SPEED ? fc::K.wheelStep : r.step, dir * n);
@@ -354,8 +365,8 @@ static void pp_apply(u8* pov) {
         const Row& r = ROWS[i];
         if (!P.set[i] || !is_pp_row(i)) continue;
         if (r.kind == K_DOF) {
-            if (P.val[i] == 0) continue;  // off: r.DepthOfFieldQuality 0 (dof_quality_apply)
-            pp[r.off] = 2;                // the panel's own: EDepthOfFieldMethod::DOFM_CircleDOF
+            if (P.val[i] == 0) continue;  // off: r.DepthOfFieldQuality 0 (dof_quality_apply), or below
+            if (DOF_METHOD) pp[r.off] = 2;   // the panel's own: EDepthOfFieldMethod::DOFM_CircleDOF
             pp[r.bitByte] |= r.bitMask;
             *(float*)(pp + ROWS[R_FD].off) = row_value(R_FD);   // set, or the game's / default
             pp[ROWS[R_FD].bitByte] |= ROWS[R_FD].bitMask;
@@ -368,6 +379,10 @@ static void pp_apply(u8* pov) {
         pp[r.bitByte] |= r.bitMask;
     }
     if (blur_ours()) write_blur(pp);
+    if (!DOF_METHOD && P.set[R_DOF] && P.val[R_DOF] == 0) {   // off
+        *(float*)(pp + ROWS[R_FD].off) = 0;
+        pp[ROWS[R_FD].bitByte] |= ROWS[R_FD].bitMask;
+    }
 }
 
 static void row_text(int i, wchar_t* v, int n) {
@@ -501,9 +516,11 @@ static PeekMessageWFn g_realPeek;
 // Only the main loop's pump counts: PumpMessages(true) peeks with PM_REMOVE from inside RVA_PUMPMESSAGES. The same
 // function also runs from FlushRenderingCommands etc. (PumpMessages(false), PM_QS_SENDMESSAGE), e.g. in the middle of
 // garbage collection or level loading, where calling into the engine is illegal (a fatal error in Gravel).
+// Jedi: Survivor empties the queue in two goes, messages up to 0xFE and from 0x100 (raw input, 0xFF, is read apart): only the
+// end of the second counts. Its PM_REMOVE comes with PM_NOYIELD.
 static BOOL WINAPI peek_hook(LPMSG m, HWND h, UINT lo, UINT hi, UINT rm) {
     BOOL got = g_realPeek(m, h, lo, hi, rm);
-    if (!got && rm == PM_REMOVE && GetCurrentThreadId() == g_gameThread) {
+    if (!got && (rm & ~PM_NOYIELD) == PM_REMOVE && hi != 0xFE && GetCurrentThreadId() == g_gameThread) {
         u8* ret = (u8*)_ReturnAddress();
         if (ret >= g_imageLo + RVA_PUMPMESSAGES && ret < g_imageLo + RVA_PUMPMESSAGES + PUMPMESSAGES_SIZE) freecam_frame();
     }

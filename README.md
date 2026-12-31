@@ -24,6 +24,7 @@ Each game's page covers where to install it, anything that works differently the
 | [Redout / Redout 2](games/redout/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=Redout-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Redout+%2F+Redout+2%22) |
 | [Severed Steel](games/severedsteel/README.md) | `dsound.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=SeveredSteel-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Severed+Steel%22) |
 | [Star Wars Jedi: Fallen Order](games/jedifallenorder/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=JediFallenOrder-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Star+Wars+Jedi%3A+Fallen+Order%22) |
+| [Star Wars Jedi: Survivor](games/jedisurvivor/README.md) | `xinput1_3.dll` (64-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=JediSurvivor-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Star+Wars+Jedi%3A+Survivor%22) |
 | [Titan Quest Anniversary Edition](games/titanquest/README.md) | `dinput8.dll` (32-bit) | [![Newest release](https://img.shields.io/github/v/release/huntfx/viewpoint-freecam?filter=TitanQuest-*&label=)](https://github.com/huntfx/viewpoint-freecam/releases?q=%22Titan+Quest%22) |
 
 ## Installing
@@ -166,11 +167,11 @@ The settings panel, painted with GDI and shown by `fc_overlay.h`. Handles rows, 
 ### Unreal Engine games
 Code the Unreal cameras share. It uses names each game defines itself (offsets, camera state, panel rows), so these files are included in the middle of `freecam.cpp`, and each lists at its top what has to come before it.
 - `fc_unreal.h`: finding engine code, and the way to the player's controller. Include it after the offsets.
-- `fc_unreal_417.h`: Unreal 4.17 to 4.21 (Gravel, Fallen Order). Include it after the panel's rows and state.
+- `fc_unreal_417.h`: Unreal 4.17 to 4.21 (Gravel, Fallen Order) and Respawn's version of 4.26 (Jedi: Survivor). Include it after the panel's rows and state.
 - `fc_unreal_426.h`: Unreal 4.26 and 4.27 (Redout, Severed Steel), in the same place.
 - `fc_unreal_camera.h`: mouse look and keys. Included by the last two.
 - `fc_unreal_fly.h`: opening the camera, flying, closing it. Include it after the game's own parts; its top lists the few steps each game writes itself (`game_opening`, `game_frame`, ...).
-- `fc_unreal_target.h`: holds the view through the game's view target. All but Fallen Order, which only writes the view.
+- `fc_unreal_target.h`: holds the view through the game's view target. All but the two Jedi games, which only write the view.
 - `fc_unreal_widgets.h`: hides the on-screen widgets (menus, HUD). Included by the 417 and 426 files.
 - `fc_unreal_dof.h`: the depth of field's Intensity row: its formula, and the renderer's limits on the blur's size.
 - `fc_unreal_lens.h`: writes that row's lens, and keeps the brightness the same. Included by the 417 and 426 files; each game or engine version has a small table (`LENS`) of where its settings are.

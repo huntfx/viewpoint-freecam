@@ -4,7 +4,7 @@
 //      everything else), set with APlayerController::SetViewTargetWithBlend;
 //   2. its CameraStyle is the engine's NAME_Fixed: UpdateViewTarget then puts the view target's previous view back unchanged
 //      every frame, and write_view (fc_unreal_fly.h) writes ours into it.
-// A game whose own camera code doesn't take that (Fallen Order) writes view_note / _take / _keep / _give_back and VIEWS itself.
+// A game whose own camera code doesn't take that (the two Jedi games) writes view_note / _take / _keep / _give_back and VIEWS itself.
 //
 // Before it: OFF_PCM_VIEWTARGET, OFF_PCM_PENDINGVIEWTARGET, OFF_PCM_CAMERASTYLE, OFF_CONTROLLER_PAWN, the camera manager's vtable
 // slot SLOT_PCM_SETVIEWTARGET, the controller's g_slotSetViewTarget and the engine's name g_nameFixed.
