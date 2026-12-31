@@ -275,6 +275,9 @@ static_assert(ROWS[R_SPEED].kind == K_SPEED && ROWS[R_FOV].kind == K_FOV && ROWS
               ROWS[R_LOOK].kind == K_LOOK && ROWS[R_PAUSE].kind == K_PAUSE && ROWS[R_DOF].kind == K_DOF &&
               ROWS[R_FD].off == 0x438 && ROWS[R_BLUR].off == 0x430, "row indices");
 
+// fc_unreal_lens.h: sensor width only, 4.17 has neither a lowest f-number nor a shutter speed (bit: exe+0x17C8B30)
+constexpr LensField LENS[NLENS] = {{0x434, 0x0F, 0x20}, {}, {}};
+
 static struct {
     bool set[NROWS];      // changed here (post-process / console rows; cleared when the player opens the camera, kept across a level change)
     float val[NROWS];
@@ -346,19 +349,6 @@ static void toggle_pause() {
 }
 
 static bool stream_on() { return P.streamIni; }
-
-static void pp_snapshot(u8* pov) {
-    u8* pp = pov + OFF_POV_PP;
-    P.snapW = *(float*)(pov + OFF_POV_PPWEIGHT);
-    memcpy(P.snapBits, pp, PP_BITS);
-    for (int i = 0; i < NROWS; i++)
-        if (is_pp_row(i)) memcpy(P.snapF[i], pp + ROWS[i].off, pp_size(i));
-    BlendArray* a = (BlendArray*)(pp + OFF_PP_BLENDABLES);
-    P.snapBlendN = 0;
-    for (int i = 0; a->data && i < a->num && P.snapBlendN < 16; i++) P.snapBlend[P.snapBlendN++] = a->data[i].w;
-    logf("previous camera's post-process: weight %.2f, override bits %02x %02x %02x %02x .. %02x, %d blendable(s)",
-         P.snapW, pp[0], pp[1], pp[2], pp[3], pp[0x10], P.snapBlendN);
-}
 
 // ---- the panel (fc_panel.h) ----
 // KeepLook=0: a line saying so (statusMax, set when the camera goes on).
@@ -664,7 +654,7 @@ static void freecam_on(bool afterLevelChange) {
         C.streamed = false;
         g_blocked = 0;
         hook_pcm(pcm);
-        pp_snapshot((u8*)cache);
+        pp_snapshot((u8*)cache, true);
         if (!afterLevelChange) fc::P.visible = fc::K.panelOnStart != 0;
         P.streamIni = RS.streamTiles != 0;
         P.fadeIni = RS.hideFades != 0;
@@ -916,7 +906,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 45 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 46 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

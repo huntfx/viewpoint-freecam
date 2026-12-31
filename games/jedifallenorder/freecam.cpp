@@ -234,6 +234,9 @@ static_assert(ROWS[R_SPEED].kind == K_SPEED && ROWS[R_FOV].kind == K_FOV && ROWS
               ROWS[R_LOOK].kind == K_LOOK && ROWS[R_PAUSE].kind == K_PAUSE && ROWS[R_DOF].kind == K_DOF &&
               ROWS[R_FD].off == 0x45C && ROWS[R_BLUR].off == 0x310, "row indices");
 
+// fc_unreal_lens.h; the renderer's use of them: brightness exe+0x11FDC1D, sensor width exe+0x11FDF4A
+constexpr LensField LENS[NLENS] = {{0x458, 0x18, 0x10}, {0x314, 0x18, 0x04}, {0x308, 0x11, 0x02}};
+
 static struct {
     bool set[NROWS];      // changed here (post-process / console rows; cleared when the player opens the camera, kept across a level change)
     float val[NROWS];
@@ -301,19 +304,6 @@ static void toggle_pause() {
     }
 }
 
-static void pp_snapshot(u8* pov, bool log) {
-    u8* pp = pov + OFF_POV_PP;
-    P.snapW = *(float*)(pov + OFF_POV_PPWEIGHT);
-    memcpy(P.snapBits, pp, PP_BITS);
-    for (int i = 0; i < NROWS; i++)
-        if (is_pp_row(i)) memcpy(P.snapF[i], pp + ROWS[i].off, pp_size(i));
-    BlendArray* a = (BlendArray*)(pp + OFF_PP_BLENDABLES);
-    P.snapBlendN = 0;
-    for (int i = 0; a->data && i < a->num && P.snapBlendN < 16; i++) P.snapBlend[P.snapBlendN++] = a->data[i].w;
-    if (log) logf("previous camera's post-process: weight %.2f, override bits %02x %02x %02x %02x .. %02x, %d blendable(s)",
-         P.snapW, pp[0], pp[1], pp[2], pp[3], pp[0x10], P.snapBlendN);
-}
-
 // The game's own post-process back into the view (before its next camera update, and when the camera goes off).
 static void pp_restore(u8* pov) {
     u8* pp = pov + OFF_POV_PP;
@@ -321,6 +311,7 @@ static void pp_restore(u8* pov) {
     memcpy(pp, P.snapBits, PP_BITS);
     for (int i = 0; i < NROWS; i++)
         if (is_pp_row(i)) memcpy(pp + ROWS[i].off, P.snapF[i], pp_size(i));
+    lens_restore(pp);
     BlendArray* a = (BlendArray*)(pp + OFF_PP_BLENDABLES);
     if (a->data && a->num == P.snapBlendN) for (int i = 0; i < a->num; i++) a->data[i].w = P.snapBlend[i];
 }
@@ -901,7 +892,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 16 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 17 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

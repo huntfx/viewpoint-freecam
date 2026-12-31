@@ -169,7 +169,8 @@ Code the Unreal cameras share. It uses names each game defines itself (offsets, 
 - `fc_unreal_417.h`: Unreal 4.17 to 4.21 (Gravel, Fallen Order). Include it after the panel's rows and state.
 - `fc_unreal_426.h`: Unreal 4.26 and 4.27 (Redout, Severed Steel), in the same place.
 - `fc_unreal_camera.h`: mouse look, opening and closing. Included by the last two.
-- `fc_unreal_dof.h`: the depth of field's Intensity row.
+- `fc_unreal_dof.h`: the depth of field's Intensity row: its formula, and the renderer's limits on the blur's size.
+- `fc_unreal_lens.h`: writes that row's lens, and keeps the brightness the same. Included by the 417 and 426 files; each game or engine version has a small table (`LENS`) of where its settings are.
 
 ### `fc_overlay.h`
 Puts the panel on screen. It's drawn into the game's frame from a `Present` hook in a Direct3D 11 or 12 game, which works in exclusive fullscreen, or by `fc_overlay_vk.h` in a Vulkan game. With other renderers, or `PanelInFrame=0`, it's a click-through window over the game.

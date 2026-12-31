@@ -5,17 +5,11 @@
 // g_slotSetViewTarget and g_cutMask; Row, ROWS and the R_* row numbers (RowKind: the game's own kinds after K_AF).
 #pragma once
 #include "fc_unreal.h"
-#include "fc_unreal_dof.h"
 #include <intrin.h>
 
 // ---- the panel's state ----
 // In FPostProcessSettings, the same in every game here:
-const int OFF_PP_SENSORWIDTH = 0x480, OFF_PP_MINFSTOP = 0x30C;  // DepthOfFieldSensorWidth (bit 0x16/0x80), MinFstop
-// CameraShutterSpeed (1/s, bit 0x09/0x20, engine default 60). With manual exposure the picture's brightness follows
-// f-number^2 * shutter * 100 / ISO, and the renderer uses the shutter for nothing else: scaled along with the f-number, so
-// Intensity changes only the depth of field.
-const int OFF_PP_SHUTTER = 0x300;
-const float SHUTTER_DEF = 60;
+constexpr LensField LENS[NLENS] = {{0x480, 0x16, 0x80}, {0x30C, 0x16, 0x20}, {0x300, 0x09, 0x20}};
 const int PP_BITS = 0x20;  // bOverride_ bits: bytes 0..0x1F (0x20: one other bit, 0x21.. BloomMethod, AutoExposureMethod)
 
 static struct {
@@ -23,9 +17,6 @@ static struct {
     float val[NROWS];
     u8 snapBits[PP_BITS];  // previous camera's override bits and the managed fields, at switch-on
     float snapF[NROWS][4];
-    float snapMinFstop;    // not rows, but written with the intensity
-    float snapSensor;
-    float snapShutter;     // not a row, but scaled with the f-number
     Blendable snapBlend[16];   // its post-process materials (kept or dropped by the game's own part)
     int snapBlendN;
     float roll;
@@ -38,12 +29,11 @@ static struct { bool avail; float dist; void* pawn; } AF;
 static struct {
     float val[NROWS][4];
     bool touched[NROWS];  // some volume at this spot overrides the field
-    float shutter;        // the volumes' CameraShutterSpeed (0 = not read)
-    float sensor;         // the volumes' DepthOfFieldSensorWidth (0 = not read)
     int volumes, used;
 } SC;
 
 #include "fc_unreal_camera.h"
+#include "fc_unreal_lens.h"
 
 // Written by each game:
 static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res);   // true if kept from the game
@@ -170,14 +160,7 @@ static void apply_fixed_style(void* pcm) {
 // ---- the panel's rows (fc_panel.h) ----
 static bool af_on() { return AF.avail && P.set[R_AF] && P.val[R_AF] != 0; }
 
-static float game_fstop() {
-    if (C.keepPP && snap_bit(R_BLUR)) return P.snapF[R_BLUR][0];
-    return SC.touched[R_BLUR] ? SC.val[R_BLUR][0] : fc::BLUR_FSTOP;
-}
-static float game_sensor() {
-    if (C.keepPP && (P.snapBits[0x16] & 0x80)) return P.snapSensor;
-    return SC.sensor > 0 ? SC.sensor : fc::BLUR_SENSOR;
-}
+static bool look_kept() { return C.keepPP; }
 
 // Value shown / used when the row hasn't been changed here: the inherited one if inheriting and the previous
 // camera overrode it, else the engine default.
@@ -189,7 +172,7 @@ static float base_value(int i) {
     if (r.kind == K_FREE) return fc::K.freeRotation ? 1.0f : 0.0f;
     if (r.kind > K_AF) return own_row_start(i);
     if (r.kind == K_BLUR)   // the game's own focus and field of view: the shown value doesn't follow the other rows
-        return base_value(R_DOF) != 0 ? fc::blurOf(game_fstop(), base_value(R_FD), C.startFov, game_sensor()) : fc::BLUR_START;
+        return base_value(R_DOF) != 0 ? fc::blurOf(game_fstop(), base_value(R_FD), C.startFov, game_lens(L_SENSOR)) : fc::BLUR_START;
     if (r.kind == K_DOF) return ((C.keepPP && snap_bit(i) && P.snapF[i][0] > 0) || (SC.touched[i] && SC.val[i][0] > 0)) ? 1.0f : 0.0f;
     if (C.keepPP && snap_bit(i)) return P.snapF[i][0];
     if (SC.touched[i] && !(i == R_FD && SC.val[i][0] <= 0)) return SC.val[i][0];  // the level's volumes
@@ -221,43 +204,21 @@ static void row_reset(int i) {
 
 // Any row changed that the lens depends on: from then on the blur is the Intensity row's, whatever the focus.
 static bool blur_ours() { return row_value(R_DOF) != 0 && (P.set[R_DOF] || P.set[R_FD] || P.set[R_BLUR] || af_on()); }
-// The Intensity row's lens: its f-number on the engine's default sensor.
-static void write_blur(u8* pp) {
-    float f = fc::blurFstop(row_value(R_BLUR), row_value(R_FD), C.fov), &minF = *(float*)(pp + OFF_PP_MINFSTOP);
-    *(float*)(pp + ROWS[R_BLUR].off) = f;
-    pp[ROWS[R_BLUR].bitByte] |= ROWS[R_BLUR].bitMask;
-    // DepthOfFieldMinFstop (engine default 1.2) is the widest the lens opens: lowered along, so f isn't cut off
-    if (f < minF || !(pp[0x16] & 0x20)) { minF = fminf(f, 1.2f); pp[0x16] |= 0x20; }
-    *(float*)(pp + OFF_PP_SENSORWIDTH) = fc::BLUR_SENSOR;
-    pp[0x16] |= 0x80;
-    // Same brightness as with the scene's own lens.
-    float was = game_fstop();
-    if (was > 0 && was != f) {
-        float shutter = C.keepPP && (P.snapBits[0x09] & 0x20) ? P.snapShutter : SC.shutter > 0 ? SC.shutter : SHUTTER_DEF;
-        *(float*)(pp + OFF_PP_SHUTTER) = shutter * (was / f) * (was / f);
-        pp[0x09] |= 0x20;
-    }
-}
-
 // The previous camera's picture settings, noted when the camera goes on.
 static void pp_snapshot_rows(u8* pp) {
     memcpy(P.snapBits, pp, PP_BITS);
     logf("previous camera's depth of field: override bits 0x%02x, focal distance %.0f, f/%.2f, min f/%.2f, sensor width %.2f mm",
-         pp[0x16], *(float*)(pp + 0x484), *(float*)(pp + 0x308), *(float*)(pp + OFF_PP_MINFSTOP), *(float*)(pp + OFF_PP_SENSORWIDTH));
+         pp[0x16], *(float*)(pp + 0x484), *(float*)(pp + 0x308), *(float*)(pp + LENS[L_MINFSTOP].off), *(float*)(pp + LENS[L_SENSOR].off));
     for (int i = 0; i < NROWS; i++)
         if (is_pp_row(i)) memcpy(P.snapF[i], pp + ROWS[i].off, ROWS[i].kind == K_VEC ? 16 : 4);
-    P.snapMinFstop = *(float*)(pp + OFF_PP_MINFSTOP);
-    P.snapSensor = *(float*)(pp + OFF_PP_SENSORWIDTH);
-    P.snapShutter = *(float*)(pp + OFF_PP_SHUTTER);
+    lens_snapshot(pp);
 }
 
 // The rows' part of a view's post-process: what was noted, then the rows changed here.
 static void pp_write_rows(u8* pp) {
     for (int i = 0; i < NROWS; i++)
         if (is_pp_row(i)) memcpy(pp + ROWS[i].off, P.snapF[i], ROWS[i].kind == K_VEC ? 16 : 4);
-    *(float*)(pp + OFF_PP_MINFSTOP) = P.snapMinFstop;
-    *(float*)(pp + OFF_PP_SENSORWIDTH) = P.snapSensor;
-    *(float*)(pp + OFF_PP_SHUTTER) = P.snapShutter;
+    lens_restore(pp);
     if (C.keepPP) memcpy(pp, P.snapBits, PP_BITS);
     else memset(pp, 0, PP_BITS);
     for (int i = 0; i < NROWS; i++) {
@@ -307,8 +268,8 @@ static void scene_update_raw() {
         float d = (ROWS[i].kind == K_DOF || i == R_FD) ? 0.0f : ROWS[i].def;  // engine focal distance default 0 = off
         val[i][0] = val[i][1] = val[i][2] = d; val[i][3] = 1;
     }
-    float shutter = SHUTTER_DEF;
-    float sensor = fc::BLUR_SENSOR;
+    float lens[NLENS];
+    memcpy(lens, LENS_DEF, sizeof lens);
     int used = 0, num = 0;
     if (g_offPPVolumes && C.world) {
         void** data = *(void***)((u8*)C.world + g_offPPVolumes);
@@ -330,8 +291,7 @@ static void scene_update_raw() {
             }
             if (w <= 0) continue;
             used++;
-            if (pr.settings[0x16] & 0x80) sensor += (*(const float*)(pr.settings + OFF_PP_SENSORWIDTH) - sensor) * w;
-            if (pr.settings[0x09] & 0x20) shutter += (*(const float*)(pr.settings + OFF_PP_SHUTTER) - shutter) * w;
+            lens_blend(lens, pr.settings, w);
             for (int i = 0; i < NROWS; i++) {
                 const Row& r = ROWS[i];
                 if (!is_pp_row(i) || !(pr.settings[r.bitByte] & r.bitMask)) continue;
@@ -343,8 +303,7 @@ static void scene_update_raw() {
     }
     memcpy(SC.val, val, sizeof val);
     memcpy(SC.touched, touched, sizeof touched);
-    SC.sensor = sensor;
-    SC.shutter = shutter;
+    memcpy(L.level, lens, sizeof lens);
     if (num != SC.volumes || used != SC.used) logf("scene post-process: %d volume(s) in the world, %d apply here", num, used);
     SC.volumes = num; SC.used = used;
 }
@@ -356,8 +315,7 @@ static void scene_update() {
     __try { scene_update_raw(); }
     __except (EXCEPTION_EXECUTE_HANDLER) {
         memset(SC.touched, 0, sizeof SC.touched);
-        SC.sensor = 0;
-        SC.shutter = 0;
+        memcpy(L.level, LENS_DEF, sizeof L.level);
         if (fails++ < 5) logf("exception 0x%08lx reading the scene's post-process volumes", GetExceptionCode());
     }
     for (int i = 0; i < NROWS; i++)

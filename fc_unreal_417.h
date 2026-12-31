@@ -2,10 +2,9 @@
 // look, the panel's rows, camera fades, on-screen widgets, input. See fc_unreal.h for how the Unreal headers are included.
 //
 // The game's freecam.cpp has before it: its offsets, slots (SLOT_*) and addresses (RVA_*); g_consoleManager; settings RS; camera state C;
-// Row, ROWS and the R_* row numbers; the panel's state P; the widget state W with slate_set_vis.
+// LENS; Row, ROWS and the R_* row numbers; the panel's state P; the widget state W with slate_set_vis.
 #pragma once
 #include "fc_unreal_camera.h"
-#include "fc_unreal_dof.h"
 #include <intrin.h>
 
 // What the DLL was doing (for the log when something goes wrong).
@@ -72,6 +71,8 @@ static struct {
     int volumes, used;
 } SC;
 
+#include "fc_unreal_lens.h"
+
 static bool is_ppv(void* v) {
     if (!v) return false;
     __try {
@@ -106,6 +107,8 @@ static void scene_update_raw() {
     float val[NROWS][4];
     bool touched[NROWS] = {};
     for (int i = 0; i < NROWS; i++) { val[i][0] = val[i][1] = val[i][2] = ROWS[i].def; val[i][3] = 1; }
+    float lens[NLENS];
+    memcpy(lens, LENS_DEF, sizeof lens);
     int used = 0, num = 0;
     if (SC.off) {
         void** data = *(void***)((u8*)C.world + SC.off);
@@ -127,6 +130,7 @@ static void scene_update_raw() {
             }
             if (w <= 0) continue;
             used++;
+            lens_blend(lens, pr.settings, w);
             for (int i = 0; i < NROWS; i++) {
                 const Row& r = ROWS[i];
                 if (!is_pp_row(i) || !(pr.settings[r.bitByte] & r.bitMask)) continue;
@@ -141,6 +145,7 @@ static void scene_update_raw() {
     }
     memcpy(SC.val, val, sizeof val);
     memcpy(SC.touched, touched, sizeof touched);
+    memcpy(L.level, lens, sizeof lens);
     if (num != SC.volumes || used != SC.used) logf("game's look: %d post-process volume(s) in the world, %d apply here", num, used);
     SC.volumes = num; SC.used = used;
 }
@@ -152,6 +157,7 @@ static void scene_update() {
     __try { scene_update_raw(); }
     __except (ex_filter(GetExceptionCode())) {
         memset(SC.touched, 0, sizeof SC.touched);
+        memcpy(L.level, LENS_DEF, sizeof L.level);
         SC.off = 0;
         if (fails++ < 5) logf("exception 0x%08lx reading the level's post-process volumes", GetExceptionCode());
     }
@@ -159,7 +165,8 @@ static void scene_update() {
         if ((SC.touched[i] ? SC.val[i][0] : -1e30f) != before[i]) { fc::panelRedraw(); break; }
 }
 
-static bool inherited(int i) { return C.keepPP && P.snapW > 0 && snap_bit(i); }
+static bool look_kept() { return C.keepPP && P.snapW > 0; }
+static bool inherited(int i) { return look_kept() && snap_bit(i); }
 
 // The game's value for a post-process row (not changed here).
 static float game_field(int i) {
@@ -177,7 +184,7 @@ static bool game_dof() {
 }
 static float game_value(int i) {
     if (ROWS[i].kind != K_BLUR) return game_field(i);
-    return game_dof() ? fc::blurOf(game_field(i), game_field(R_FD), C.startFov) : fc::BLUR_START;
+    return game_dof() ? fc::blurOf(game_fstop(), game_field(R_FD), C.startFov, game_lens(L_SENSOR)) : fc::BLUR_START;
 }
 
 // ---- console variables changed by a row ----
@@ -316,6 +323,21 @@ static bool any_pp_set() {
     return false;
 }
 
+// The previous camera's picture settings, noted: when the camera goes on, or whenever the game has just written its own.
+static void pp_snapshot(u8* pov, bool log) {
+    u8* pp = pov + OFF_POV_PP;
+    P.snapW = *(float*)(pov + OFF_POV_PPWEIGHT);
+    memcpy(P.snapBits, pp, PP_BITS);
+    for (int i = 0; i < NROWS; i++)
+        if (is_pp_row(i)) memcpy(P.snapF[i], pp + ROWS[i].off, pp_size(i));
+    lens_snapshot(pp);
+    BlendArray* a = (BlendArray*)(pp + OFF_PP_BLENDABLES);
+    P.snapBlendN = 0;
+    for (int i = 0; a->data && i < a->num && P.snapBlendN < 16; i++) P.snapBlend[P.snapBlendN++] = a->data[i].w;
+    if (log) logf("previous camera's post-process: weight %.2f, override bits %02x %02x %02x %02x .. %02x, %d blendable(s)",
+                  P.snapW, pp[0], pp[1], pp[2], pp[3], pp[0x10], P.snapBlendN);
+}
+
 // The view's post-process: the game's (KeepLook) and / or the panel's rows.
 static void pp_apply(u8* pov) {
     u8* pp = pov + OFF_POV_PP;
@@ -323,6 +345,7 @@ static void pp_apply(u8* pov) {
     bool ours = any_pp_set();
     for (int i = 0; i < NROWS; i++)  // managed fields back to the previous camera's values
         if (is_pp_row(i)) memcpy(pp + ROWS[i].off, P.snapF[i], pp_size(i));
+    lens_restore(pp);
     BlendArray* a = (BlendArray*)(pp + OFF_PP_BLENDABLES);
     bool sameBlend = a->data && a->num == P.snapBlendN;
     if (C.keepPP) {
@@ -357,10 +380,7 @@ static void pp_apply(u8* pov) {
         else *f = P.val[i];
         pp[r.bitByte] |= r.bitMask;
     }
-    if (blur_ours()) {
-        *(float*)(pp + ROWS[R_BLUR].off) = fc::blurFstop(row_value(R_BLUR), row_value(R_FD), C.fov);
-        pp[ROWS[R_BLUR].bitByte] |= ROWS[R_BLUR].bitMask;
-    }
+    if (blur_ours()) write_blur(pp);
 }
 
 static void row_text(int i, wchar_t* v, int n) {

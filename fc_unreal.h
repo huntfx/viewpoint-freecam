@@ -35,6 +35,10 @@ static WNDPROC g_orig;    // the game's window procedure
 struct Blendable { float w; u32 pad; void* obj; };
 struct BlendArray { Blendable* data; int num, max; };
 
+// Where fc_unreal_lens.h's settings are in FPostProcessSettings, one table per engine version: LENS[NLENS].
+enum { L_SENSOR, L_MINFSTOP, L_SHUTTER, NLENS };   // DepthOfFieldSensorWidth, DepthOfFieldMinFstop, CameraShutterSpeed
+struct LensField { int off, bitByte; u8 bitMask; };
+
 // The post-process volumes' interface, IInterface_PostProcessVolume: GetProperties is vtable +0x18, EncompassesPoint +0x10.
 // 0x18 bytes are written, 0x1C in Fallen Order; room to spare.
 struct PPVProps { u8* settings; float priority, blendRadius, blendWeight; u8 enabled, unbound, pad[2]; u32 extra[4]; };
