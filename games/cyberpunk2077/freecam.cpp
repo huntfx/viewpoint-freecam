@@ -6,7 +6,8 @@
 // Finding the game's functions: the game ships bin\x64\cyberpunk2077_addresses.json, which lists every function and
 // global by the SHA-256 of its C++ name. For the exe this was made with the addresses are built in; for any other version
 // they are looked up in that file by the same hashes. Nothing is hooked unless the file belongs to the exe and the
-// game's tables hold the expected functions. Only pointers in tables are swapped, except for two calls (world detail below).
+// game's tables hold the expected functions. Only pointers in tables are swapped, except for four calls
+// (world detail and wide field of view below).
 //
 // How it works:
 //  - The camera system keeps the view the renderer gets at +0x60 (RenderView below). Each rendered frame the renderer
@@ -35,11 +36,16 @@
 //    objects V is too far from, the second drops the coarse stand-ins V is close to. Far from V the camera would lose the
 //    fine objects and keep the stand-ins. The two calls that make these checks go to a function of ours, which runs the
 //    game's own check for V's place and for the camera's, and keeps what either finds.
+//  - Wide field of view: each view made for the renderer carries a factor (+0x24) of max(1, 1.7 tan^2(fov / 2)), and an
+//    object is left out once its squared distance times that factor passes its limit. The game's own fields of view stay
+//    near 1; at 152 degrees it is 27 and hardly anything is left. The two calls that make a frame's views go to a function
+//    of ours, which sets the factor to 1 while the camera is on.
 //  - Graphics buffers: the renderer has room for 32768, and the game crashes when they run out, which loading around two
 //    places can do. So the free ones are counted: when they get few, the camera's distances for world detail shrink, and if
 //    that isn't enough, the world isn't loaded around the camera until there are more again.
 //  - Input: the game reads keyboard and mouse as raw input. GetRawInputData and PeekMessageW are replaced in the exe's
-//    import table: while the camera is on, presses and mouse movement don't get through.
+//    import table: while the camera is on, presses and mouse movement don't get through. Key-down messages do: the game
+//    does nothing with them, and Steam's overlay looks for its keys (F12, Shift+Tab) when they are dispatched.
 //  - Depth of field: the hand-off copies the game's into the frame; ours is written over that copy, worked out from distance
 //    and intensity (photo mode's f-number) as photo mode does.
 //  - Picture and effects: for every frame the game works out all its picture values (the areas' and weather's, blended) and
@@ -68,14 +74,14 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 17;
+static const int BUILD = 18;
 
 // ---- addresses ----
 enum Sym { HANDOFF, RECOMPUTE, FRUSTUM, TICK, TICK_TABLE, CAMERA_VT, TIME_VT, SLOW_VT, SLOW_SET, SLOW_UNSET,
            STREAM_VT, STREAM_UPDATE, CAM_POS, CAM_TRANSFORM, PLAYER_VT, PLAYER_GET, CROWD_AREAS, CROWD_AREA, CROWD_FAR_1,
            CROWD_FAR_2, CROWD_FAR_3, CROWD_UPDATE, CROWD_REUSE_1, CROWD_REUSE_2, ENGINE, LISTENER, LISTENER_SEND, SOUND_PAUSE,
            SOUND_RESUME, CAM_ACTIVE, CAM_BLEND, CAM_FRUSTUM, DETAIL_VT, DETAIL_ATTACH, DETAIL_VIEW, ANIM_VIEW, FADE_VT, FADE_STEP,
-           PICTURE_VT, PICTURE, FOCUS_VALUES, WORLD_PICK, NEAR_ONE, NEAR_MANY, MAKE_BUFFER,
+           PICTURE_VT, PICTURE, FOCUS_VALUES, WORLD_PICK, NEAR_ONE, NEAR_MANY, MAKE_VIEW, FRAME_VIEWS, MAKE_BUFFER,
            L_WATERMARK, L_NOTES, L_MENU, L_VIDEO, L_HUD, L_PHOTO, L_LOADING, SYMS };
 struct Symbol { const char* name; const char* sha; u32 rva; };   // rva: in the exe with the time stamp below
 static Symbol g_sym[SYMS] = {
@@ -120,9 +126,11 @@ static Symbol g_sym[SYMS] = {
     {"scene vtable", "bbc5242ceba58ef31d758eecd43ddaa4c804af9af123dba599267ac7c5ff49cc", 0x4693BA0},
     {"picture values", "bff9400bb3ebe31f7ed6eceb916538597811fb47f8d162e8355e085077a9ac48", 0x1759E50},
     {"depth of field values", "8b635a14d4ff57f221ff55a98873958caf70c92aa0c515c14dbe38e21b02138b", 0x357AC00},   // not needed to run
-    {"world choice", "3cc895794c467fa8c179b321df0dfdda4e43a893884f7c733ad72217dbe8512a", 0xFA4BF0},          // nor are these four
+    {"world choice", "3cc895794c467fa8c179b321df0dfdda4e43a893884f7c733ad72217dbe8512a", 0xFA4BF0},          // nor are these six
     {"distance check", "77e27e8d97ecd95291f3c09e2c1912b7dcc49bec60baceaaef5973f90caad25c", 0xFB54C0},
     {"distance check, several places", "a228cd6dd44296fe469bc1811cb7a6604cef1e0232333f157088241c14b35e38", 0xFB5D70},
+    {"make a view", "ae1433e7cd46086106fb682b55b72fadcd913641535457881c1846e523caf03a", 0x5E2CD0},
+    {"views of a frame", "c40c46b96bc749f72ffafc81e2937811e280e5c73652be1708ee9add8fabcda6", 0x34642E0},
     {"make a graphics buffer", "ef833929b4954f69424c3daadd72b292119d8731d2772bcce45fbe983dc5b8d9", 0x38E7720},
     {"watermark layer", "011f6a6d0ab2917a1669220d3f72cb39306de3d00305e09712a4b184cfca4291", 0x45045E8},
     {"notification layer", "6eee418086721393aeb5fd3bcc4d0662574ecd1d9d64db4f445e413bcd5fc7e2", 0x4516818},
@@ -143,10 +151,10 @@ struct RenderView {          // camera system +0x60
     int pos[3]; int pad0;    // 131072 = 1 m
     float quat[4];           // x, y, z, w
     float fov;               // degrees, vertical
-    float unk24;
+    float hideScale;         // squared distances count this many times when objects are left out (1 or more)
     float aspect, zoom;      // zoom: the picture's scale on top of the field of view (aiming)
 };
-static_assert(offsetof(RenderView, fov) == 0x20 && offsetof(RenderView, zoom) == 0x2C, "RenderView layout");
+static_assert(offsetof(RenderView, fov) == 0x20 && offsetof(RenderView, hideScale) == 0x24 && offsetof(RenderView, zoom) == 0x2C, "RenderView layout");
 const int CS_GAME = 0x40, CS_VIEW = 0x60, CS_VIEWPROJ = 0x230, CS_FRUSTUM = 0x440, CS_COUNT = 0x54;
 const int SLOT_HANDOFF = 0x1D0, SLOT_CAM_POS = 0x218, SLOT_CAM_TRANSFORM = 0x238, SLOT_PLAYER = 0x1E0, SLOT_STREAM = 0x10;
 const int SLOT_CAM_ACTIVE = 0x210, SLOT_CAM_BLEND = 0x240, SLOT_CAM_FRUSTUM = 0x258, SLOT_DETAIL_ATTACH = 0x178, SLOT_FADE = 0x08;
@@ -909,17 +917,15 @@ static bool find_near_calls(u8** calls) {
     }
     return n == 2;
 }
-// A call reaches 2 GB, so it goes through a jump placed near the exe.
-static bool hook_near_calls() {
-    u8* calls[2];
-    if (!find_near_calls(calls)) return false;
+// Sends two calls to a function of ours. A call reaches 2 GB, so it goes through a jump placed near the exe.
+static bool redirect_calls(u8* const (&calls)[2], void* hook) {
     u8* jump = nullptr;
     u8* from = g_base + exe_headers()->OptionalHeader.SizeOfImage;
     for (u64 a = ((u64)from + 0xFFFF) & ~0xFFFFull; !jump && a < (u64)g_base + 0x70000000; a += 0x10000)
         jump = (u8*)VirtualAlloc((void*)a, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!jump) return false;
-    jump[0] = 0x48; jump[1] = 0xB8;   // mov rax, near_hook
-    *(void**)(jump + 2) = (void*)&near_hook;
+    jump[0] = 0x48; jump[1] = 0xB8;   // mov rax, hook
+    *(void**)(jump + 2) = hook;
     jump[10] = 0xFF; jump[11] = 0xE0;   // jmp rax
     DWORD old;
     if (!VirtualProtect(jump, 0x1000, PAGE_EXECUTE_READ, &old)) return false;
@@ -930,6 +936,34 @@ static bool hook_near_calls() {
     VirtualProtect(start, size, old, &old);
     FlushInstructionCache(GetCurrentProcess(), start, size);
     return true;
+}
+static bool hook_near_calls() {
+    u8* calls[2];
+    return find_near_calls(calls) && redirect_calls(calls, (void*)&near_hook);
+}
+
+// ---- hook: wide field of view ----
+typedef RenderView* (*MakeViewFn)(void* out, void* from, void* c);
+static RenderView* view_hook(void* out, void* from, void* c) {
+    RenderView* v = ((MakeViewFn)sym(MAKE_VIEW))(out, from, c);
+    if (v && v->hideScale > 1 && flying()) v->hideScale = 1;
+    return v;
+}
+static bool find_view_calls(u8** calls) {
+    if (!g_sym[MAKE_VIEW].rva || !g_sym[FRAME_VIEWS].rva) return false;
+    u8* f = (u8*)sym(FRAME_VIEWS);
+    u8* end = g_base + exe_headers()->OptionalHeader.SizeOfImage - 5;
+    int n = 0;
+    for (u8* p = f; p < f + 0xE00 && p < end; p++) {
+        if (*p != 0xE8 || p + 5 + *(int*)(p + 1) != sym(MAKE_VIEW)) continue;
+        if (n == 2) return false;
+        calls[n++] = p;
+    }
+    return n == 2;
+}
+static bool hook_view_calls() {
+    u8* calls[2];
+    return find_view_calls(calls) && redirect_calls(calls, (void*)&view_hook);
 }
 
 // ---- hooks: people and cars ----
@@ -1162,11 +1196,7 @@ static BOOL WINAPI peek_hook(LPMSG m, HWND h, UINT lo, UINT hi, UINT remove) {
     BOOL r = g_peekOrig(m, h, lo, hi, remove);
     if (!r || !m || !g_ready || !(remove & PM_REMOVE)) return r;
     switch (m->message) {
-    case WM_SYSKEYDOWN: if (m->wParam == VK_F4) break;   // Alt+F4 still closes the game
-    case WM_KEYDOWN:
-        // raw input keeps g_keyHeld up to date; here it is only asked
-        if (m->wParam < 256 && (flying() || (int)m->wParam == fc::K.open || g_keyHeld[m->wParam])) m->message = WM_NULL;
-        break;
+    // not WM_KEYDOWN and WM_SYSKEYDOWN: Steam's overlay reads its keys from them later on, and the game ignores them
     case WM_CHAR: case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN: case WM_XBUTTONDOWN: case WM_LBUTTONDBLCLK:
     case WM_RBUTTONDBLCLK: case WM_MBUTTONDBLCLK: case WM_MOUSEWHEEL: case WM_MOUSEMOVE:
         if (flying()) m->message = WM_NULL;
@@ -1395,6 +1425,7 @@ static DWORD WINAPI worker(void*) {
               hook_layers(std::make_integer_sequence<int, LAYERS>());
     logf("camera hooks: %s", ok ? "ok" : "failed");
     if (ok) logf("world detail hook: %s", find_buffers() && hook_near_calls() ? "ok" : "not possible, detail stays with the player");
+    if (ok) logf("wide field of view hook: %s", hook_view_calls() ? "ok" : "not possible, wide views leave out objects");
     void** listener = ok ? find_listener_slot() : nullptr;
     if (listener) {
         g_listenerOrig = (ListenerFn)*listener;
