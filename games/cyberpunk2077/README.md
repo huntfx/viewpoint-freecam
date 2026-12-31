@@ -28,6 +28,7 @@ These shared settings have no effect here: `KeepOnLevelChange` (the camera close
 - The game stops time itself in some places, such as the phone menu. The Game row is greyed out there and the Pause key does nothing.
 - Sound is heard from the camera, and stops while the game is paused.
 - People and cars appear around the camera instead of V while it is open.
+- The world is loaded around V and the camera. In crowded places the game can run out of room for both; the detailed area around the camera then gets smaller.
 - Pausing slows time to a millionth, as the game's own menu does, so nothing stands completely still.
 - An effect that is switched off in the game's graphics options stays off, whatever its row says.
 - The depth of field blurs with few samples, so a high Intensity shows a pattern instead of a smooth blur. It therefore starts at 0.25%, with a Focus range of ±100% (sharp from the camera to twice the focal distance).

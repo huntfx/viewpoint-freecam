@@ -34,7 +34,10 @@
 //  - World detail: what that finds is then thinned out by two more distance checks, measured from V alone. The first drops
 //    objects V is too far from, the second drops the coarse stand-ins V is close to. Far from V the camera would lose the
 //    fine objects and keep the stand-ins. The two calls that make these checks go to a function of ours, which runs the
-//    game's own check for several places with V's place and the camera's.
+//    game's own check for V's place and for the camera's, and keeps what either finds.
+//  - Graphics buffers: the renderer has room for 32768, and the game crashes when they run out, which loading around two
+//    places can do. So the free ones are counted: when they get few, the camera's distances for world detail shrink, and if
+//    that isn't enough, the world isn't loaded around the camera until there are more again.
 //  - Input: the game reads keyboard and mouse as raw input. GetRawInputData and PeekMessageW are replaced in the exe's
 //    import table: while the camera is on, presses and mouse movement don't get through.
 //  - Depth of field: the hand-off copies the game's into the frame; ours is written over that copy, worked out from distance
@@ -65,14 +68,14 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 16;
+static const int BUILD = 17;
 
 // ---- addresses ----
 enum Sym { HANDOFF, RECOMPUTE, FRUSTUM, TICK, TICK_TABLE, CAMERA_VT, TIME_VT, SLOW_VT, SLOW_SET, SLOW_UNSET,
            STREAM_VT, STREAM_UPDATE, CAM_POS, CAM_TRANSFORM, PLAYER_VT, PLAYER_GET, CROWD_AREAS, CROWD_AREA, CROWD_FAR_1,
            CROWD_FAR_2, CROWD_FAR_3, CROWD_UPDATE, CROWD_REUSE_1, CROWD_REUSE_2, ENGINE, LISTENER, LISTENER_SEND, SOUND_PAUSE,
            SOUND_RESUME, CAM_ACTIVE, CAM_BLEND, CAM_FRUSTUM, DETAIL_VT, DETAIL_ATTACH, DETAIL_VIEW, ANIM_VIEW, FADE_VT, FADE_STEP,
-           PICTURE_VT, PICTURE, FOCUS_VALUES, WORLD_PICK, NEAR_ONE, NEAR_MANY,
+           PICTURE_VT, PICTURE, FOCUS_VALUES, WORLD_PICK, NEAR_ONE, NEAR_MANY, MAKE_BUFFER,
            L_WATERMARK, L_NOTES, L_MENU, L_VIDEO, L_HUD, L_PHOTO, L_LOADING, SYMS };
 struct Symbol { const char* name; const char* sha; u32 rva; };   // rva: in the exe with the time stamp below
 static Symbol g_sym[SYMS] = {
@@ -117,9 +120,10 @@ static Symbol g_sym[SYMS] = {
     {"scene vtable", "bbc5242ceba58ef31d758eecd43ddaa4c804af9af123dba599267ac7c5ff49cc", 0x4693BA0},
     {"picture values", "bff9400bb3ebe31f7ed6eceb916538597811fb47f8d162e8355e085077a9ac48", 0x1759E50},
     {"depth of field values", "8b635a14d4ff57f221ff55a98873958caf70c92aa0c515c14dbe38e21b02138b", 0x357AC00},   // not needed to run
-    {"world choice", "3cc895794c467fa8c179b321df0dfdda4e43a893884f7c733ad72217dbe8512a", 0xFA4BF0},          // nor are these three
+    {"world choice", "3cc895794c467fa8c179b321df0dfdda4e43a893884f7c733ad72217dbe8512a", 0xFA4BF0},          // nor are these four
     {"distance check", "77e27e8d97ecd95291f3c09e2c1912b7dcc49bec60baceaaef5973f90caad25c", 0xFB54C0},
     {"distance check, several places", "a228cd6dd44296fe469bc1811cb7a6604cef1e0232333f157088241c14b35e38", 0xFB5D70},
+    {"make a graphics buffer", "ef833929b4954f69424c3daadd72b292119d8731d2772bcce45fbe983dc5b8d9", 0x38E7720},
     {"watermark layer", "011f6a6d0ab2917a1669220d3f72cb39306de3d00305e09712a4b184cfca4291", 0x45045E8},
     {"notification layer", "6eee418086721393aeb5fd3bcc4d0662574ecd1d9d64db4f445e413bcd5fc7e2", 0x4516818},
     {"menu layer", "97aa4895e8cdf6cd9db3d56083c927a2e69ebad9735f3a985c7e58ade7987912", 0x452F890},
@@ -770,11 +774,59 @@ static u64 tick_hook(void* a, void* b, void* c, void* d) {   // *a = the camera 
     return r;
 }
 
+// ---- free graphics buffers ----
+// The renderer keeps its buffers in one table of a fixed size, with a list of the free places in front.
+const int BUFFERS = 0x8000, BUFFERS_FREE = 0x08;
+const int FEW = 4096, PLENTY = 8192, NONE_TO_SPARE = 1024;
+static u8** g_renderer;
+static int g_buffers;          // offset of the table in the renderer
+static float g_reach = 1;      // the camera's distances for world detail, as a share of the game's
+static bool g_noRoom;          // don't load around the camera at all
+static bool find_buffers() {   // from the start of the function that takes a place: mov r13, [renderer] and lea r12, [r13+table]
+    if (!g_sym[MAKE_BUFFER].rva) return false;
+    u8* f = (u8*)sym(MAKE_BUFFER);
+    static const u8 load[] = {0x4C, 0x8B, 0x2D}, table[] = {0x4D, 0x8D, 0xA5};
+    int l = -1, t = -1;
+    for (int i = 0; i < 0x60 && t < 0; i++) {
+        if (l < 0 && !memcmp(f + i, load, 3)) l = i;
+        else if (l >= 0 && !memcmp(f + i, table, 3)) t = i;
+    }
+    if (t < 0) return false;
+    g_renderer = (u8**)(f + l + 7 + *(int*)(f + l + 3));
+    g_buffers = *(int*)(f + t + 3);
+    return true;
+}
+static int free_buffers() { return g_renderer && *g_renderer ? *(volatile int*)(*g_renderer + g_buffers + BUFFERS_FREE) : BUFFERS; }
+// Between few and plenty nothing changes, so that objects don't come and go.
+static void watch_buffers(int left, float secs) {
+    secs = fminf(secs, 0.1f);
+    if (left < FEW) g_reach = fmaxf(0, g_reach - secs);
+    else if (left > PLENTY) g_reach = fminf(1, g_reach + secs / 20);
+    bool none = g_noRoom ? left < FEW : left < NONE_TO_SPARE;
+    if (none != g_noRoom) logf("graphics buffers: %d of %d free, the world is %s around the camera", left, BUFFERS, none ? "no longer loaded" : "loaded again");
+    g_noRoom = none;
+    static int lowest = BUFFERS;
+    static int saidReach = 10;
+    int r = (int)ceilf(g_reach * 10);
+    if (left < lowest - 2048 || r != saidReach) {
+        if (left < lowest) lowest = left;
+        saidReach = r;
+        logf("graphics buffers: %d of %d free, world detail around the camera at %.0f%% of its distances", left, BUFFERS, g_reach * 100);
+    }
+}
+
 // ---- hook: world loading ----
 static void add_observer(StreamFrame* s) {
     AcquireSRWLockShared(&g_lock);
     V3 p = C.pos;
     ReleaseSRWLockShared(&g_lock);
+    static LARGE_INTEGER freq, last;
+    LARGE_INTEGER now;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    watch_buffers(free_buffers(), (float)((double)(now.QuadPart - last.QuadPart) / freq.QuadPart));
+    last = now;
+    if (g_noRoom) return;
     int n = s->count;
     static bool said;
     if (!said) {
@@ -809,11 +861,32 @@ static void near_hook(void* objects, void* ctx, const float* pos, void* mask, fl
     AcquireSRWLockShared(&g_lock);
     V3 p = C.pos;
     ReleaseSRWLockShared(&g_lock);
-    float places[6] = {pos[0], pos[1], pos[2], (float)p.x, (float)p.y, (float)p.z};
-    const float* range[2] = {places, places + 6};
-    static volatile LONG said;
-    if (!InterlockedExchange(&said, 1)) logf("world detail: measured from the camera too");
-    ((NearManyFn)sym(NEAR_MANY))(objects, range, mask, scale);
+    NearManyFn near_ = (NearManyFn)sym(NEAR_MANY);
+    const float* player[2] = {pos, pos + 3};
+    near_(objects, player, mask, scale);
+    float reach = g_noRoom ? 0 : g_reach;
+    if (reach <= 0) return;
+    float at[3] = {(float)p.x, (float)p.y, (float)p.z};
+    const float* camera[2] = {at, at + 3};
+    static SRWLOCK own = SRWLOCK_INIT;
+    static u64* bits;
+    static size_t room;
+    AcquireSRWLockExclusive(&own);
+    size_t words = ((size_t)*(u32*)((u8*)objects + 0x0C) + 63) / 64;   // the number of objects
+    if (words > room) {
+        if (bits) HeapFree(GetProcessHeap(), 0, bits);
+        bits = (u64*)HeapAlloc(GetProcessHeap(), 0, words * 2 * sizeof *bits);
+        room = bits ? words * 2 : 0;
+    }
+    if (bits) {
+        memset(bits, 0, words * sizeof *bits);
+        near_(objects, camera, &bits, scale * reach);
+        u64* to = *(u64**)mask;
+        for (size_t i = 0; i < words; i++) to[i] |= bits[i];
+        static bool said;
+        if (!said) { said = true; logf("world detail: measured from the camera too, %d graphics buffers free", free_buffers()); }
+    }
+    ReleaseSRWLockExclusive(&own);
 }
 // The two calls: the only ones to the check after V's place is asked for (call [rax+218h]).
 static bool find_near_calls(u8** calls) {
@@ -1230,7 +1303,7 @@ static bool scan_addresses(const char* p, size_t size, DWORD stamp) {
         }
         q += 64;
     }
-    for (int i = 0; i < SYMS; i++) if (!found[i] && (i < FOCUS_VALUES || i > NEAR_MANY)) { logf("address file: %s not listed", g_sym[i].name); return false; }
+    for (int i = 0; i < SYMS; i++) if (!found[i] && (i < FOCUS_VALUES || i > MAKE_BUFFER)) { logf("address file: %s not listed", g_sym[i].name); return false; }
     for (int i = 0; i < SYMS; i++) g_sym[i].rva = found[i];
     return true;
 }
@@ -1321,7 +1394,7 @@ static DWORD WINAPI worker(void*) {
               fc::replacePointer(fade, (void*)&fade_hook) && fc::replacePointer(picture, (void*)&picture_hook) &&
               hook_layers(std::make_integer_sequence<int, LAYERS>());
     logf("camera hooks: %s", ok ? "ok" : "failed");
-    if (ok) logf("world detail hook: %s", hook_near_calls() ? "ok" : "not possible, detail stays with the player");
+    if (ok) logf("world detail hook: %s", find_buffers() && hook_near_calls() ? "ok" : "not possible, detail stays with the player");
     void** listener = ok ? find_listener_slot() : nullptr;
     if (listener) {
         g_listenerOrig = (ListenerFn)*listener;
