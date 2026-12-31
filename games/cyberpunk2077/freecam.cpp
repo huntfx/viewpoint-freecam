@@ -61,7 +61,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 14;
+static const int BUILD = 15;
 
 // ---- addresses ----
 enum Sym { HANDOFF, RECOMPUTE, FRUSTUM, TICK, TICK_TABLE, CAMERA_VT, TIME_VT, SLOW_VT, SLOW_SET, SLOW_UNSET,
@@ -1217,7 +1217,6 @@ static bool find_addresses() {
 }
 
 static DWORD WINAPI worker(void*) {
-    fc::gameDefault(&fc::K.panelInFrame, "0");   // hooking the frame's Present locked the game up at startup (with Steam's overlay)
     fc::loadSettings("Cyberpunk2077", "Cyberpunk 2077", kSettings, kSettingCount);
     fc::pad::start();
     panel_setup();

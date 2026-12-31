@@ -11,7 +11,7 @@
 //                         present through Direct3D 11 / 12 or Vulkan (Direct3D 9) or with PanelInFrame=0.
 // Both are driven from the game thread: surfaceUpdate once a frame, surfaceRedraw when the content changed. The game's
 // own message pump dispatches the window's paint messages; the Present hook runs on the game's render thread and only
-// copies the last painted picture.
+// copies the last painted picture. The hook is only in place while the panel shows (see setHook).
 #pragma once
 #include "fc_log.h"
 #include "fc_settings.h"
@@ -45,6 +45,9 @@ struct State {
     bool vulkan = false;                               // fc_overlay_vk.h's layer draws instead of the Present hook
     PresentFn present = nullptr;
     Present1Fn present1 = nullptr;
+    void **slot = nullptr, **slot1 = nullptr;          // where the swap chains' method table holds Present / Present1
+    bool hooked = false;                               // game thread only
+    volatile LONG again = 0;                           // hooked again: the swap chain may be another one at the same address
     CRITICAL_SECTION cs;
     // shared, under cs (game thread writes, render thread reads)
     HWND volatile game = nullptr;
@@ -239,6 +242,7 @@ inline void restore(ID3D11DeviceContext* c, Saved& s) {
 
 // The same for a Direct3D 12 swap chain. Takes over the reference to `dev`.
 inline void onPresent12(IDXGISwapChain* sc, const DXGI_SWAP_CHAIN_DESC& scd, ID3D12Device* dev) {
+    if (InterlockedExchange(&O.again, 0)) d12::D.sc = nullptr;   // look its queue up again
     if (!d12::prepare(sc, dev, scd.BufferDesc.Format, kAlpha)) { giveUp("Direct3D 12 setup failed"); return; }
     if (InterlockedCompareExchange(&O.status, Drawing, Waiting) == Waiting)
         logf("settings panel: drawn in the game's frame (Direct3D 12, %ux%u, format %d)", scd.BufferDesc.Width,
@@ -386,6 +390,29 @@ inline bool patch(void** slot, void* hook, void** orig) {
     return true;
 }
 
+// Puts the hooks into the swap chains' method table, or takes them out. Game thread.
+// They must not stay in while the game makes a swap chain: Steam's overlay then patches the start of whatever function the
+// table holds, so it would patch ours as well as the real one behind it, and the two would call each other without end (a
+// crash in the panel test, a black screen in Cyberpunk 2077). So they are in only while the panel shows.
+inline void setHook(bool on) {
+    if (on == O.hooked || !O.slot) return;
+    if (on) {
+        InterlockedExchange(&O.again, 1);
+        O.waitSince = GetTickCount();
+        O.waitUpdates = 0;
+        if (!patch(O.slot, (void*)hookPresent, (void**)&O.present)) { giveUp("hooking Present failed"); return; }
+        if (O.slot1 && !patch(O.slot1, (void*)hookPresent1, (void**)&O.present1)) O.slot1 = nullptr;
+        O.hooked = true;
+        return;
+    }
+    // Someone else's hook on top of ours: left in, or theirs would be lost. Hidden, it draws nothing.
+    if (*O.slot != (void*)hookPresent || (O.slot1 && *O.slot1 != (void*)hookPresent1)) return;
+    void* was;
+    if (!patch(O.slot, (void*)O.present, &was)) return;
+    if (O.slot1) patch(O.slot1, (void*)O.present1, &was);
+    O.hooked = false;
+}
+
 // Nvidia Streamline (DLSS frame generation, Reflex) wraps every swap chain in an object of its own, which doesn't hold the
 // Direct3D 12 queue. The real one behind it presents every frame, generated ones too: that's the one to hook.
 inline IDXGISwapChain* unwrapped(IDXGISwapChain* sc) {   // takes over the reference
@@ -398,9 +425,9 @@ inline IDXGISwapChain* unwrapped(IDXGISwapChain* sc) {   // takes over the refer
     return real;
 }
 
-// Finds the swap chain's methods with a throw-away device + swap chain on a hidden window, then points the shared
-// method table's Present / Present1 at the hooks (every swap chain of the process uses that table). Own thread, so the
-// game doesn't wait for the device to be made.
+// Finds the swap chain's methods with a throw-away device + swap chain on a hidden window: where Present / Present1 are in
+// the shared method table (every swap chain of the process uses it), for setHook. Own thread, so the game doesn't wait
+// for the device to be made.
 inline DWORD WINAPI installThread(void*) {
     HMODULE d3d = GetModuleHandleW(L"d3d11.dll");
     if (!d3d && GetModuleHandleW(L"d3d12.dll")) {        // a Direct3D 12 game's swap chain has the same method table
@@ -438,18 +465,18 @@ inline DWORD WINAPI installThread(void*) {
     if (SUCCEEDED(hr) && sc) {
         sc = unwrapped(sc);
         void** vt = *(void***)sc;
-        ok = patch(&vt[8], (void*)hookPresent, (void**)&O.present);
+        O.slot = &vt[8];
         IDXGISwapChain1* sc1 = nullptr;
-        if (ok && SUCCEEDED(sc->QueryInterface(__uuidof(IDXGISwapChain1), (void**)&sc1)) && sc1) {
-            void** vt1 = *(void***)sc1;
-            if (!patch(&vt1[22], (void*)hookPresent1, (void**)&O.present1)) O.present1 = nullptr;
+        if (SUCCEEDED(sc->QueryInterface(__uuidof(IDXGISwapChain1), (void**)&sc1)) && sc1) {
+            O.slot1 = &(*(void***)sc1)[22];
             sc1->Release();
         }
-        logf("settings panel: Present hook in place (dxgi table %p%s)", vt, O.present1 ? ", Present1 too" : "");
+        ok = true;
+        logf("settings panel: Present found (dxgi table %p%s)", vt, O.slot1 ? ", Present1 too" : "");
     }
     rel(sc); rel(dev);
     if (wnd) DestroyWindow(wnd);
-    if (!ok) { giveUp("hooking Present failed"); return 0; }
+    if (!ok) { giveUp("Present not found"); return 0; }
     O.waitSince = GetTickCount();
     InterlockedExchange(&O.status, Waiting);
     return 0;
@@ -567,13 +594,17 @@ inline void surfaceUpdate(HWND game, bool show, int x, int y, int w, int h, Surf
     S.paint = paint;
     show = show && game && !IsIconic(game) && w > 0 && h > 0;
     LONG st = ov::O.status;
-    if (K.panelInFrame && game && st == ov::NotInstalled) { ov::install(); st = ov::O.status; }
-    if (st == ov::Waiting && ++ov::O.waitUpdates > ov::kWaitUpdates && GetTickCount() - ov::O.waitSince > ov::kWaitMs)
+    if (K.panelInFrame && game && (show || ov::O.vulkan) && st == ov::NotInstalled) { ov::install(); st = ov::O.status; }
+    if (st == ov::Waiting || st == ov::Drawing || ov::O.hooked) {
+        ov::setHook(show && K.panelInFrame && st != ov::Unavailable);
+        st = ov::O.status;
+    }
+    if (st == ov::Waiting && (show || ov::O.vulkan) && ++ov::O.waitUpdates > ov::kWaitUpdates && GetTickCount() - ov::O.waitSince > ov::kWaitMs)
         ov::giveUp(ov::O.vulkan ? "no Vulkan frame for the game window" : "no Direct3D 11 / 12 frame for the game window"),
             st = ov::O.status;
     bool frame = K.panelInFrame && st == ov::Drawing;
     bool waiting = K.panelInFrame && (st == ov::Installing || st == ov::Waiting);
-    if (st == ov::Waiting || st == ov::Drawing) {        // the Present hook needs the window even while hidden
+    if (st == ov::Waiting || st == ov::Drawing) {        // the Vulkan layer needs the window even while hidden
         ov::O.game = game;
         surfaceToFrame(game, show && frame, x, y, w, h);
     }

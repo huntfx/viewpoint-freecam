@@ -24,7 +24,6 @@ This game's own settings are described in `%APPDATA%\viewpoint-freecam\Cyberpunk
 These shared settings have no effect here: `KeepOnLevelChange` (the camera closes when another world is loaded), `KeepLook`.
 
 ## Limits
-- The panel is a window on top of the game, so it needs windowed or borderless mode. `PanelInFrame=1` draws it into the picture instead, but made the game hang at startup with Steam's overlay on.
 - F5 does nothing while a menu, a loading screen or a start-up video is showing.
 - The game stops time itself in some places, such as the phone menu. The Game row is greyed out there and the Pause key does nothing.
 - Sound is heard from the camera, and stops while the game is paused.
