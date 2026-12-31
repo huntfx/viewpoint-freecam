@@ -63,7 +63,7 @@ typedef unsigned int u32;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 14;
+static const int BUILD = 15;
 
 // ---- places in the game's code and data (offsets from the exe's base) ----
 // Functions F_, calls CALL_, pause checks GATE_ and so on are in the code, G_ in the data: values in places.h.
