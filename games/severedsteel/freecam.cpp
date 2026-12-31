@@ -777,8 +777,8 @@ static void row_change(int i, int dir, float n) {
     default:
         if (r.mul) v *= powf(r.kind == K_SPEED ? fc::K.wheelStep : r.step, (float)(dir * n));
         else {
-            float grid = r.step * fminf(n, 1);   // values stay on multiples of the step (of its fifth, for small steps)
-            v = roundf((v + r.step * dir * n) / grid) * grid + 0.0f;   // + 0: no "-0.0"
+            v += r.step * dir * n;
+            if (fabsf(v) < r.step * 0.01f) v = 0;   // rounding: no "-0.0"
         }
         if (r.kind == K_ROLL) v = fc::K.freeRotation ? remainderf(v, 360) : (float)fc::capRoll(v);   // free: on round past 180
         if (v < r.lo) v = r.lo;
@@ -1123,7 +1123,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(GAME_ID);
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", SeveredSteel dsound.dll build 17 loaded (common code v%d)", FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", SeveredSteel dsound.dll build 18 loaded (common code v%d)", FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("dsound");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
