@@ -43,7 +43,8 @@ const int OFF_LOCALPLAYER_VIEWPORTCLIENT = 0x70;  // ULocalPlayer.ViewportClient
 const int OFF_PC_MYHUD = 0x2E0;                   // APlayerController.MyHUD
 const int OFF_PC_CAMERAMANAGER = 0x2E8;           // APlayerController.PlayerCameraManager
 const int OFF_CONTROLLER_PAWN = 0x280;            // AController.Pawn (K2_GetPawn, exe+0x133E340)
-const int OFF_ACTOR_CINEMATIC = 0x88, OFF_ACTOR_SUBCINEMATICS = 0x8A;   // see "sound"
+const int OFF_ACTOR_CINEMATIC = 0x88, OFF_ACTOR_SUBCINEMATICS = 0x8A;   // see fc_unreal_sound.h
+const unsigned char CINEMATIC_BIT = 0x01;
 const int OFF_PCM_LOCKEDFOV = 0x26C;              // APlayerCameraManager.LockedFOV (GetFOVAngle exe+0x37DCB70)
 const int OFF_PCM_FADEAMOUNT = 0x28C;             // .FadeAmount (SetManualCameraFade exe+0x37E3EC0)
 const int OFF_PCM_FADEFLAGS = 0x3000;             // bitfield dword with bEnableFading = 0x4 (same function)
@@ -352,43 +353,8 @@ static void view_after_update(void* pcm) {
 static u8* rip_target(u32 rva) { u8* p = g_imageLo + rva; return p + 7 + *(int*)(p + 3); }
 
 // ---- sound ----
-// Pausing stops the world but not the sound (Wwise), so a cutscene's speech and music ran ahead of its picture. While the camera
-// is on and the game paused in a cutscene, the sound is stopped with the switch the game itself uses when its window loses the
-// focus. Anywhere else the place's sounds go on, and so does everything during a pause of the game's own (F5 from its pause menu).
-// A cutscene: the sequence marks everyone and every camera it holds (bit 0 = the main sequence is a cinematic, count = parts of it
-// that are). The player isn't in all of them, so the camera the game looks through counts as well.
 const u32 RVA_SOUND = 0xC345F0, RVA_SOUND_SUSPEND = 0x3E55130, RVA_SOUND_STATE = 0x3E88D7C;
-typedef void (*SoundSwitchFn)(bool off);
-static struct { bool off, menu, told; int asked; } Q;   // off: stopped by us; menu: paused by the game before we came; told: logged
-
-static bool in_cinematic(void* actor) {
-    const u8* a = (const u8*)actor;
-    return a && ((a[OFF_ACTOR_CINEMATIC] & 1) || a[OFF_ACTOR_SUBCINEMATICS]);
-}
-static bool sound_there() { return *(void**)rip_target(RVA_SOUND_SUSPEND + 7) != nullptr; }
-static void sound_on() {
-    if (!Q.off) return;
-    Q.off = false;
-    // with another window in front the sound is off anyway; the game turns it on when it gets the focus back
-    if (sound_there() && GetForegroundWindow() == g_hwnd) ((SoundSwitchFn)(g_imageLo + RVA_SOUND))(false);
-    logf("sound on again");
-}
-static void sound_frame(void* pc) {
-    if (!is_paused(pc)) { Q.menu = Q.told = false; sound_on(); return; }
-    if (Q.menu) return;
-    bool player = in_cinematic(rd(pc, OFF_CONTROLLER_PAWN)), camera = in_cinematic(rd(C.pcm, OFF_PCM_VIEWTARGET));
-    if (!Q.told) logf("paused %s (in a sequence: player %s, camera %s)", player || camera ? "in a cutscene" : "outside a cutscene, the sound goes on",
-                      player ? "yes" : "no", camera ? "yes" : "no");
-    Q.told = true;
-    if (!player && !camera) { sound_on(); return; }
-    if (!sound_there() || GetForegroundWindow() != g_hwnd) return;
-    // the switch works a little later, on the sound's own thread; after Alt+Tab the game has turned the sound on itself
-    if (Q.off && (*(int*)rip_target(RVA_SOUND_STATE) || ++Q.asked < 10)) return;
-    if (!Q.off) logf("sound off");
-    Q.off = true;
-    Q.asked = 0;
-    ((SoundSwitchFn)(g_imageLo + RVA_SOUND))(true);
-}
+#include "fc_unreal_sound.h"
 
 // ---- areas around the camera ----
 // A planet is cut into named areas, each a list of pieces (sublevels), with low-detail "vista" pieces standing in for the ones
@@ -584,8 +550,7 @@ const int STATUS_LINES = 1;   // Areas loaded
 
 static void game_opening(void* pc, u8*) {
     fades_opening();
-    Q.menu = is_paused(pc);
-    Q.told = false;
+    sound_opening(pc);
     S = {};
     A.frame = 0;
     A.broken = false;

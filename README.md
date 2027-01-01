@@ -174,6 +174,7 @@ Code the Unreal cameras share. It uses names each game defines itself (offsets, 
 - `fc_unreal_target.h`: holds the view through the game's view target. All but the two Jedi games, which only write the view.
 - `fc_unreal_widgets.h`: hides the on-screen widgets (menus, HUD). Included by the 417 and 426 files.
 - `fc_unreal_dof.h`: the depth of field's Intensity row: its formula, and the renderer's limits on the blur's size.
+- `fc_unreal_sound.h`: stops the sound (Wwise) while the camera has a cutscene paused (Fallen Order, Survivor).
 - `fc_unreal_lens.h`: writes that row's lens, and keeps the brightness the same. Included by the 417 and 426 files; each game or engine version has a small table (`LENS`) of where its settings are.
 
 ### `fc_overlay.h`

@@ -31,3 +31,4 @@ If the game runs slowly while the camera is open, lower `DetailDistance`. It set
 
 ## Limits
 - With less than 500 MB of memory free, no more areas load.
+- In a cutscene the sound stops while the camera has the game paused, so the two stay in step. Anywhere else the sound goes on.

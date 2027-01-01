@@ -44,11 +44,14 @@ const int OFF_PLAYER_PLAYERCONTROLLER = 0x30;     // UPlayer.PlayerController
 const int OFF_LOCALPLAYER_VIEWPORTCLIENT = 0x70;  // ULocalPlayer.ViewportClient (sanity check == GameViewport)
 const int OFF_PC_MYHUD = 0x3F8;                   // APlayerController.MyHUD
 const int OFF_PC_CAMERAMANAGER = 0x400;           // APlayerController.PlayerCameraManager
+const int OFF_CONTROLLER_PAWN = 0x390;            // AController.Pawn (K2_GetPawn, exe+0x70F520)
+const int OFF_ACTOR_CINEMATIC = 0xB6, OFF_ACTOR_SUBCINEMATICS = 0xB8;   // see fc_unreal_sound.h
+const u8 CINEMATIC_BIT = 0x80;
 const int OFF_PCM_LOCKEDFOV = 0x37C;              // APlayerCameraManager.LockedFOV (GetFOVAngle exe+0x1C5E250)
 const int OFF_PCM_FADEAMOUNT = 0x39C;             // .FadeAmount (SetManualCameraFade exe+0x1C6BF50)
 const int OFF_PCM_FADEFLAGS = 0x25B0;             // bitfield dword with bEnableFading = 0x4 (same function)
 const u32 FADE_ENABLED = 0x4;
-const int OFF_PCM_VIEWTARGET = 0xEC0;             // .ViewTarget.Target (only logged)
+const int OFF_PCM_VIEWTARGET = 0xEC0;             // .ViewTarget.Target
 const int OFF_PCM_CAMERACACHE = 0x19E0;           // .CameraCachePrivate (FCameraCacheEntry: TimeStamp, POV +0x10)
 const int OFF_POV = 0x10;
 const int SLOT_PCM_UPDATECAMERA = 0x6A8;          // vtable; ARsCameraManager's exe+0x61F330, the engine's exe+0x1C70010
@@ -91,6 +94,11 @@ static const struct { const char* name; u32 rva; const char* bytes; } CHECKS[] =
     {"level piece: what its references add up to", 0x1CBD6A0, "40 53 41 56 48 83 EC 68 48 89 6C 24 60 4C 8B F1 33 ED"},
     {"GetCachedScalabilityCVars", 0x1DEBF40, "48 8D 05 F1 1E 70 01 C3"},
     {"r.StaticMeshLODDistanceScale read", 0x133EEEE, "48 8B 05 E3 E2 5C 02 F3 0F 59 48 04"},
+    {"the game's sound switch", 0x533BF0, "84 C9 74 07 33 C9 E9 E5 D0 C2 01 E9 D0 DD C2 01"},
+    {"sound: suspend", 0x2160CE0, "44 0F B6 C1 45 33 C9 48 8B 0D 6A 16 83 01 B2 01"},
+    {"sound: suspended or not", 0x21A875B, "0F B6 15 54 B1 7E 01 3A CA"},
+    {"in a cutscene or not (AActor::IsInAnyCinematic)", 0x1E4E5F5, "80 B9 B6 00 00 00 00 7C 0E 80 B9 B8 00 00 00 00 77 05"},
+    {"the controller's pawn", 0x70F520, "48 8B 81 90 03 00 00 C3"},
     {"FName(text)", 0xC0CF50, "40 53 48 83 EC 30 48 8B D9 48 85 D2 74 21 45 8B C8"},
 };
 const u32 RVA_CONSOLEMANAGER_LOAD = 0x1CCB600;  // mov rcx,[rip+disp32] (IConsoleManager::Singleton)
@@ -494,20 +502,27 @@ static void detail_off() {
     D.on = false;
 }
 
+// ---- sound ----
+const u32 RVA_SOUND = 0x533BF0, RVA_SOUND_SUSPEND = 0x2160CE0, RVA_SOUND_STATE = 0x21A875B;
+#include "fc_unreal_sound.h"
+
 // ---- opening, flying, closing (fc_unreal_fly.h) ----
 const bool PAUSE_AFTER_LEVEL_CHANGE = true;
 const int STATUS_LINES = 1;   // Areas loaded
 
-static void game_opening(void*, u8*) {
+static void game_opening(void* pc, u8*) {
     fades_opening();
+    sound_opening(pc);
     cvars_reapply();
 }
 static void game_frame(void*) {}
-static void game_after_view(void*) {
+static void game_after_view(void* pc) {
+    sound_frame(pc);
     detail_on();
     scenery_frame();
 }
 static void game_closing(void* vp, void*, bool here) {
+    sound_on();
     detail_off();
     if (here) { fade_unhide(C.pcm); cvars_restore(); }
     if (vp && rd(vp, OFF_VIEWPORT_WORLD) == C.world) scenery_release();   // before unpausing
@@ -582,7 +597,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 20 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 21 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);
