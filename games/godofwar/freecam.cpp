@@ -18,6 +18,8 @@
 //  - Input: the game reads keyboard and mouse as raw input (WM_INPUT) in its window procedure. The window is
 //    subclassed: while the camera is on, the camera's keys and all mouse input don't reach the game, and the mouse
 //    movement and wheel are read from the same messages.
+//  - Picture rows: the numbers behind photo mode's own menu, written straight in every frame. Photo mode hands them to
+//    the renderer itself. Each starts at the game's value, which is put back when the camera goes off.
 //  - FreeRotation (shared setting, panel row): turns about the camera's own axes (fc_frame.h); yaw / pitch / roll
 //    follow it.
 // Settings: %APPDATA%\viewpoint-freecam\settings.ini + GodOfWar.ini; log: %LOCALAPPDATA%\viewpoint-freecam\logs\GodOfWar.log.
@@ -37,11 +39,12 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 34;
+static const int BUILD = 35;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
-          F_SET_FOCAL = 0x4CB9B0, F_LISTENER = 0x5CF910, F_CAM_UPDATE = 0x48BD50, F_FIND_OBJECT = 0x423190;
+          F_SET_FOCAL = 0x4CB9B0, F_LISTENER = 0x5CF910, F_CAM_UPDATE = 0x48BD50, F_FIND_OBJECT = 0x423190,
+          F_FOCUS = 0x48B2A0;       // sets the focal distance to the nearest part of the chosen character (G_DOF_MODE >= 2)
 const u32 G_STATE = 0x2D28B04,      // u16: 0 off, 1 starting, 2 on
           G_COUNTER = 0x118E05C,    // int: 0 = start photo mode at the controller's next run
           G_CAM = 0x2D4E338,        // photo camera object
@@ -56,6 +59,22 @@ const u32 G_STATE = 0x2D28B04,      // u16: 0 off, 1 starting, 2 on
           G_HANDLES = 0x22A98C0,    // 64 pointers: object tables that handles are looked up in
           G_SKIP_UI2D = 0x123B769,  // u8: developer switch, 1 = the UIOrthoHUD pass (menus, HUD) is not queued (0x140427799)
           G_SKIP_UI3D = 0x123B75F;  // u8: the same for the UIPerspCam pass (UI placed in the world) (0x14042775F)
+// Photo mode's picture numbers (its menu's functions: 0x140940AF0 to 0x140940E10, SetLutIndex 0x140762AB0, SetLutWeight 0x140762A70).
+const u32 G_DOF_MODE = 0x2D28AA4,   // int: 0 off, 1 focal distance set by hand, 2 + n: focus on character n of the list
+          G_TARGETS = 0x4FC49A0,    // 0x28 bytes each, starting with the name: "Hero", "Son", "Monster 1", ...
+          G_TARGET_COUNT = 0x2D27ACC,
+          G_EXPOSURE = 0x2D28984,   // float, added to the level's own exposure; the menu allows -1 to 1, the renderer anything
+          G_FILTER = 0x118DFD8,     // int: number of the colour table, -1 = none (loaded by name at 0x1404DDF30)
+          G_FILTER_W = 0x105EEC8, G_FILTER_W2 = 0x2D28AE4,   // float: its weight, 0 to 1; the second is the script's copy
+          G_FILTER_TABLE = 0x22A9850,   // pointer: the loaded colour table
+          G_VIG_ON = 0x2D27BF7,     // u8
+          G_VIG_LIGHT = 0x118DD38, G_VIG_FALLOFF = 0x118DD40, G_VIG_SIZE = 0x118DD48,   // float, then u8 "use the level's";
+                                    // light: what is left of the picture's brightness at the edge, 1 = no vignette
+          G_GRAIN_ON = 0x2D286C4,   // u8
+          G_GRAIN = 0x118E2E8;      // float, then u8 as above; the menu shows 5 times this number
+// Photo camera's lens, at [camera + 0x180]:
+const int LENS_FOCUS = 0x98,        // float: focal distance in metres; u8 at +4 and after the f-number: 1 = use the value from elsewhere
+          LENS_FSTOP = 0xA0, LENS_DOF = 0xAD, LENS_DOF2 = 0xAE;   // float; u8 depth of field on; u8 the menu clears with it
 
 struct Sig { const char* name; u32 rva; u8 bytes[16]; };
 static const Sig kSigs[] = {
@@ -67,6 +86,7 @@ static const Sig kSigs[] = {
     {"listener", F_LISTENER, {0x40, 0x55, 0x48, 0x8D, 0x6C, 0x24, 0xD0, 0x48, 0x81, 0xEC, 0x30, 0x01, 0x00, 0x00, 0x48, 0x8B}},
     {"camUpdate", F_CAM_UPDATE, {0x40, 0x55, 0x48, 0x8D, 0xAC, 0x24, 0x50, 0xFF, 0xFF, 0xFF, 0x48, 0x81, 0xEC, 0xB0, 0x01, 0x00}},
     {"findObject", F_FIND_OBJECT, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x05, 0x1C, 0x8E, 0xE1, 0x00}},
+    {"focus", F_FOCUS, {0x4C, 0x8B, 0xDC, 0x48, 0x81, 0xEC, 0xF8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05, 0x57, 0xEF, 0xBC}},
 };
 const int PROLOGUE = 15;   // controller bytes moved to the trampoline: mov rax,rsp / push rdi / push r14 / push r15 / sub rsp,2A0h
 
@@ -237,6 +257,131 @@ static void level_from_frame() {
     C.roll = roll;
 }
 
+// ---- depth of field, picture and effects ----
+// A row follows the game's value until it is changed; every opening of the camera starts there again.
+enum Pic { P_DOF, P_TARGET, P_FOCUS, P_BLUR, P_EXPOSURE, P_FILTER, P_FILTER_W, P_VIGNETTE, P_VIG_FALLOFF, P_VIG_SIZE, P_GRAIN, PICS };
+static struct { float game, own; bool set, written; } g_pic[PICS];
+static float pic(int i) { return g_pic[i].set ? g_pic[i].own : g_pic[i].game; }
+static void pic_set(int i, float v) { g_pic[i].own = v; g_pic[i].set = true; }
+static const wchar_t* const kFilter[] = {L"None", L"Atreus", L"Black and white", L"Cool", L"Cross", L"Kratos", L"Sepia", L"Vibrant",
+                                         L"Warm", L"Blurange", L"Old", L"Pastel", L"Silhouette"};   // the game's number + 1
+const int FILTERS = sizeof kFilter / sizeof *kFilter;
+const float FOCUS_START = 5;        // metres; where the game has no depth of field of its own
+const float GRAIN_SHOWN = 5;
+static float g_focusNow = FOCUS_START;   // the focal distance in use, also while it follows a character
+static struct { bool ours; int mode; float focus, fstop; u8 focusFrom, fstopFrom, on, on2; } g_lensGame;   // the game's, while ours is used
+
+static int targets() { int n = *at<int>(G_TARGET_COUNT); return n < 0 ? 0 : n > 32 ? 32 : n; }
+static void target_name(int i, wchar_t* v, int n) {   // i: 0 = nobody, then the game's list
+    if (i < 1 || i > targets()) { swprintf(v, n, L"Off"); return; }
+    const char* name = (const char*)at<u8>(G_TARGETS) + 0x28 * (i - 1);
+    if (!strncmp(name, "Hero", 16)) swprintf(v, n, L"Kratos");
+    else if (!strncmp(name, "Son", 16)) swprintf(v, n, L"Atreus");
+    else if (!strncmp(name, "Monster ", 8)) swprintf(v, n, L"Enemy %.8hs", name + 8);
+    else swprintf(v, n, L"%.16hs", name);
+}
+
+// f-number <-> intensity (radius of the blur far behind the focus, in % of the picture's width), the same formula both ways.
+// The renderer (0x140411719): radius in pixels = F^2 / (f-number (distance - F)) / 2 x picture height / sensor height, in mm.
+static float lens_swap(float v, float metres) {
+    u8* s = *at<u8*>(G_SETTINGS);
+    float sensor = s ? 25.4f * *(float*)(s + 0x154) : 0;   // its height
+    RECT rc = {};
+    if (g_hwnd) GetClientRect(g_hwnd, &rc);
+    float shape = rc.right > 0 && rc.bottom > 0 ? (float)rc.bottom / rc.right : 9 / 16.f;
+    double F = *at<float>(G_FOCAL), gap = metres * 1000.0 - F;
+    if (!(sensor > 0) || !(v > 0)) return 0;
+    return (float)(50 * F * F / (v * (gap > 1 ? gap : 1)) * shape / sensor);
+}
+
+static void write_focus(u8* lens) {
+    auto num = [lens](int off) -> float& { return *(float*)(lens + off); };
+    auto& G = g_lensGame;
+    int* mode = at<int>(G_DOF_MODE);
+    bool ours = g_pic[P_DOF].set || g_pic[P_TARGET].set || g_pic[P_FOCUS].set || g_pic[P_BLUR].set;
+    if (!ours) {
+        if (G.ours) {
+            *mode = G.mode;
+            num(LENS_FOCUS) = G.focus; lens[LENS_FOCUS + 4] = G.focusFrom;
+            num(LENS_FSTOP) = G.fstop; lens[LENS_FSTOP + 4] = G.fstopFrom;
+            lens[LENS_DOF] = G.on; lens[LENS_DOF2] = G.on2;
+            G.ours = false;
+        }
+        bool usable = lens[LENS_DOF] && num(LENS_FOCUS) > 0;
+        float blur = usable ? lens_swap(num(LENS_FSTOP), num(LENS_FOCUS)) : 0;
+        g_pic[P_DOF].game = lens[LENS_DOF] != 0;
+        g_pic[P_TARGET].game = (float)(*mode >= 2 ? *mode - 1 : 0);
+        g_pic[P_FOCUS].game = g_focusNow = usable ? num(LENS_FOCUS) : FOCUS_START;
+        g_pic[P_BLUR].game = blur > 0 ? blur : fc::BLUR_START;
+        return;
+    }
+    if (!G.ours) G = {true, *mode, num(LENS_FOCUS), num(LENS_FSTOP), lens[LENS_FOCUS + 4], lens[LENS_FSTOP + 4], lens[LENS_DOF], lens[LENS_DOF2]};
+    bool on = pic(P_DOF) != 0;
+    int target = (int)pic(P_TARGET);
+    if (target > targets()) target = 0;
+    *mode = !on ? 0 : target ? target + 1 : 1;
+    lens[LENS_DOF] = on;
+    lens[LENS_DOF2] = 0;
+    if (!on) return;
+    lens[LENS_FOCUS + 4] = lens[LENS_FSTOP + 4] = 0;
+    if (target) ((VoidFn)(g_base + F_FOCUS))();   // from the view just written
+    else num(LENS_FOCUS) = fmaxf(pic(P_FOCUS), (*at<float>(G_FOCAL) + 1) / 1000);   // closer than the lens is long: no picture
+    g_focusNow = num(LENS_FOCUS);
+    float fstop = lens_swap(pic(P_BLUR), g_focusNow);
+    if (fstop > 0) num(LENS_FSTOP) = fstop;
+}
+
+static float pic_read(int i) {
+    switch (i) {
+    case P_EXPOSURE: return *at<float>(G_EXPOSURE);
+    case P_FILTER: { int f = *at<int>(G_FILTER) + 1; return (float)(f > 0 && f < FILTERS ? f : 0); }
+    case P_FILTER_W: return *at<float>(G_FILTER_W);
+    case P_VIGNETTE: return *at<u8>(G_VIG_ON) ? 1 - *at<float>(G_VIG_LIGHT) : 0;
+    case P_VIG_FALLOFF: return *at<float>(G_VIG_FALLOFF);
+    case P_VIG_SIZE: return *at<float>(G_VIG_SIZE);
+    case P_GRAIN: return *at<u8>(G_GRAIN_ON) ? *at<float>(G_GRAIN) * GRAIN_SHOWN : 0;
+    }
+    return 0;
+}
+static void pic_write(int i, float v) {
+    auto put_own = [](u32 rva, float x) { *at<float>(rva) = x; *at<u8>(rva + 4) = 0; };   // as the menu does
+    switch (i) {
+    case P_EXPOSURE: *at<float>(G_EXPOSURE) = v; break;
+    case P_FILTER: *at<int>(G_FILTER) = (int)v - 1; break;
+    case P_FILTER_W: *at<float>(G_FILTER_W) = *at<float>(G_FILTER_W2) = v; break;
+    case P_VIGNETTE: *at<u8>(G_VIG_ON) = v > 0; put_own(G_VIG_LIGHT, 1 - v); break;
+    case P_VIG_FALLOFF: put_own(G_VIG_FALLOFF, v); break;
+    case P_VIG_SIZE: put_own(G_VIG_SIZE, v); break;
+    case P_GRAIN: *at<u8>(G_GRAIN_ON) = v > 0; put_own(G_GRAIN, v / GRAIN_SHOWN); break;
+    }
+}
+
+// Every frame after the view, and once more with everything unset when the camera goes off. lens: null = the camera is gone.
+static void write_picture(u8* lens) {
+    if (lens) write_focus(lens);
+    for (int i = P_EXPOSURE; i < PICS; i++) {
+        auto& p = g_pic[i];
+        if (p.set) pic_write(i, p.own);
+        else if (p.written) pic_write(i, p.game);
+        else p.game = pic_read(i);
+        p.written = p.set;
+    }
+    static int filter = -1, wait;   // the game loads the colour table a little later
+    int f = *at<int>(G_FILTER);
+    if (f != filter) { filter = f; wait = 10; }
+    else if (wait && !--wait && f >= 0) logf("filter %d: colour table %p", f, *at<void*>(G_FILTER_TABLE));
+}
+static u8* lens_of(void* cam) { return cam ? *(u8**)((u8*)cam + 0x180) : nullptr; }
+
+static void log_picture(u8* lens) {
+    const float* s = (const float*)(*at<u8*>(G_SETTINGS) + 0x150);
+    logf("picture: dof mode %d, on %d, focus %.3f m, f/%.2f, sensor %.4f x %.4f in, sharpness %.5f; exposure %.2f, filter %d (%.2f / %.2f)",
+         *at<int>(G_DOF_MODE), lens[LENS_DOF], *(float*)(lens + LENS_FOCUS), *(float*)(lens + LENS_FSTOP), s[0], s[1], s[2],
+         *at<float>(G_EXPOSURE), *at<int>(G_FILTER), *at<float>(G_FILTER_W), *at<float>(G_FILTER_W2));
+    logf("  vignette %d: light %.2f, falloff %.2f, size %.2f; grain %d: %.3f; %d to focus on", *at<u8>(G_VIG_ON), *at<float>(G_VIG_LIGHT),
+         *at<float>(G_VIG_FALLOFF), *at<float>(G_VIG_SIZE), *at<u8>(G_GRAIN_ON), *at<float>(G_GRAIN), targets());
+}
+
 static void init_from_rows() {
     const float* r = at<float>(G_ROWS);
     V3 R = norm(v3(r)), U = norm(v3(r + 4)), B = norm(v3(r + 8));
@@ -259,6 +404,8 @@ static void init_from_rows() {
     C.speed = S.speed;
     C.tetherSaved = *at<float>(G_TETHER);
     *at<float>(G_TETHER) = 1e7f;
+    memset(g_pic, 0, sizeof g_pic);
+    g_lensGame.ours = false;
     QueryPerformanceCounter(&C.last);
     InterlockedExchange(&C.mx, 0);
     InterlockedExchange(&C.my, 0);
@@ -337,10 +484,51 @@ static void move(float dt, bool focused, const fc::Controls& in) {
 }
 
 // ---- settings panel (Tab) ----
-enum { R_SPEED, R_LOOK, R_FOV, R_ROLL, R_FREE, ROWS };
-static const wchar_t* const kRowName[ROWS] = {L"Speed", fc::LOOK_ROW, L"Field of view", L"Roll", L"Free rotation"};
-static const wchar_t* const kRowCat[ROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera"};
+enum { R_SPEED, R_LOOK, R_FOV, R_ROLL, R_FREE, R_PICTURE, ROWS = R_PICTURE + PICS };   // from R_PICTURE on: enum Pic
+static const wchar_t* const kRowName[ROWS] = {L"Speed", fc::LOOK_ROW, L"Field of view", L"Roll", L"Free rotation",
+    L"Depth of field", L"Focus on", L"Focal distance", fc::BLUR_ROW, L"Exposure", L"Filter", L"Filter strength",
+    L"Vignette", L"Vignette falloff", L"Vignette size", L"Grain"};
+static const wchar_t* const kRowCat[ROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera",
+    L"Depth of field", L"Depth of field", L"Depth of field", L"Depth of field", L"Picture", L"Picture", L"Picture",
+    L"Effects", L"Effects", L"Effects", L"Effects"};
+static void pic_change(int i, int dir, float k) {
+    float v = pic(i);
+    switch (i) {
+    case P_DOF: v = !v; break;
+    case P_TARGET: { int n = targets() + 1; v = (float)(((int)v + dir + n) % n); break; }
+    case P_FOCUS: v = fmaxf(0.01f, g_focusNow * powf(1.1f, dir * k)); pic_set(P_TARGET, 0); break;   // by hand from where it is now
+    case P_BLUR: v = fmaxf(0.01f, fminf(fc::BLUR_MAX, v * powf(fc::BLUR_STEP, dir * k))); break;
+    case P_EXPOSURE: v += 0.1f * dir * k; break;
+    case P_FILTER: v = (float)(((int)v + dir + FILTERS) % FILTERS); break;
+    case P_FILTER_W: case P_VIGNETTE: v = fmaxf(0, fminf(1, v + 0.05f * dir * k)); break;   // shares of the picture
+    case P_VIG_FALLOFF: v = fmaxf(0, v + 0.05f * dir * k); break;
+    case P_VIG_SIZE: v = fmaxf(0, v + 0.5f * dir * k); break;
+    case P_GRAIN: v = fmaxf(0, v + 0.1f * dir * k); break;
+    }
+    pic_set(i, v);
+    if (i >= P_TARGET && i <= P_BLUR && !pic(P_DOF)) pic_set(P_DOF, 1);
+}
+static void pic_text(int i, wchar_t* v, int n) {
+    switch (i) {
+    case P_DOF: swprintf(v, n, L"%ls", pic(i) ? L"On" : L"Off"); break;
+    case P_TARGET: target_name((int)pic(i), v, n); break;
+    case P_FOCUS: swprintf(v, n, L"%.2f m", pic(P_DOF) ? g_focusNow : pic(i)); break;
+    case P_BLUR: swprintf(v, n, fc::blurFmt(pic(i)), pic(i)); break;
+    case P_EXPOSURE: swprintf(v, n, L"%+.2f", pic(i)); break;
+    case P_FILTER: swprintf(v, n, L"%ls", kFilter[(int)pic(i)]); break;
+    default: swprintf(v, n, L"%.2f", pic(i));
+    }
+}
+static bool row_off(int r) {   // changing it would do nothing right now
+    switch (r - R_PICTURE) {
+    case P_TARGET: return !targets();
+    case P_FILTER_W: return !pic(P_FILTER);
+    case P_VIG_FALLOFF: case P_VIG_SIZE: return !(pic(P_VIGNETTE) > 0);
+    }
+    return false;
+}
 static void row_text(int r, wchar_t* v, int n) {
+    if (r >= R_PICTURE) { pic_text(r - R_PICTURE, v, n); return; }
     switch (r) {
     case R_SPEED: swprintf(v, n, L"%.2f m/s", C.speed); break;
     case R_FOV: swprintf(v, n, L"%.1f\u00B0", C.fovSet ? C.fov : C.fovGame); break;
@@ -349,6 +537,7 @@ static void row_text(int r, wchar_t* v, int n) {
     }
 }
 static void row_change(int r, int dir, float k) {   // k: steps (1, 5 or 0.2)
+    if (r >= R_PICTURE) { pic_change(r - R_PICTURE, dir, k); return; }
     switch (r) {
     case R_SPEED: C.speed *= powf(fc::K.wheelStep, dir * k); break;
     case R_FOV: C.fov = fmaxf(1, fminf(179, (C.fovSet ? C.fov : C.fovGame) + dir * k)); C.fovSet = true; break;
@@ -362,6 +551,7 @@ static void reset_fov() {
     C.fovSet = false;
 }
 static void row_reset(int r) {
+    if (r >= R_PICTURE) { g_pic[r - R_PICTURE].set = false; return; }
     switch (r) {
     case R_SPEED: C.speed = S.speed; break;
     case R_FOV: reset_fov(); break;
@@ -370,6 +560,7 @@ static void row_reset(int r) {
     }
 }
 static bool row_edited(int r) {   // the value isn't the starting one (what R gives)
+    if (r >= R_PICTURE) { auto& p = g_pic[r - R_PICTURE]; return p.set && fc::differs(p.own, p.game); }
     switch (r) {
     case R_SPEED: return fc::differs(C.speed, S.speed);
     case R_FOV: return C.fovSet && fc::differs(C.fov, C.fovGame);
@@ -394,6 +585,7 @@ static void panel_setup() {
     d.reset = row_reset;
     d.edited = row_edited;
     d.view = view_info;
+    d.off = row_off;
     d.lookRow = R_LOOK;
 }
 
@@ -414,6 +606,8 @@ static void turn_off(const char* why) {
     if (!C.on) return;
     C.on = false;
     *at<float>(G_TETHER) = C.tetherSaved;
+    for (auto& p : g_pic) p.set = false;
+    if (!C.needInit) write_picture(*at<u16>(G_STATE) ? lens_of(*at<void*>(G_CAM)) : nullptr);   // the game's values again
     bool stop = C.startedByUs && *at<u16>(G_STATE) != 0;
     if (stop) ((VoidFn)(g_base + F_STOP))();
     logf("camera off (%s)%s", why, stop ? "; photo mode closed" : "");
@@ -498,11 +692,17 @@ static void after_controller() {
     }
     bool focused = game_focused();
     if (C.on && state != 0 && cam) {
-        if (C.needInit) { init_from_rows(); C.needInit = false; }
+        u8* lens = lens_of(cam);
+        if (C.needInit) {
+            init_from_rows();
+            C.needInit = false;
+            if (lens && *at<void*>(G_SETTINGS)) log_picture(lens);
+        }
         float dt = frame_dt();
         if (focused) fc::panelPoll(g_in);
         move(dt, focused, g_in);
         write_view(cam);
+        write_picture(lens);
     }
     apply_ui();
     if (g_hwnd) fc::panelUpdate(g_hwnd, C.on);
