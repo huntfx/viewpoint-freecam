@@ -53,7 +53,7 @@
 using fc::logf;
 using fc::down;
 
-#define BUILD 43
+#define BUILD 44
 
 #include <d3d9.h>
 
@@ -573,7 +573,7 @@ static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         }
     }
-    if (msg == WM_KEYDOWN && (int)wp == fc::K.exit && S.blockKeys && fc::exitKeyHidden()) return 0;
+    if (msg == WM_KEYDOWN && fc::sameKey((int)wp, fc::K.exit) && S.blockKeys && fc::exitKeyHidden()) return 0;
     return CallWindowProcA(g_origWndProc, h, msg, wp, lp);
 }
 static void wrapWindow(HWND w) {
@@ -993,8 +993,8 @@ static bool isIn(void* const volatile* list, void* dev) {
     for (int i = 0; i < 4; i++) if (list[i] && list[i] == dev) return true;
     return false;
 }
-static DWORD openScan() { return MapVirtualKeyA(fc::K.open, 0 /*MAPVK_VK_TO_VSC*/); }
-static DWORD exitScan() { return MapVirtualKeyA(fc::K.exit, 0); }
+static DWORD openScan() { return fc::directInputKey(fc::K.open); }
+static DWORD exitScan() { return fc::directInputKey(fc::K.exit); }
 
 static HRESULT WINAPI devGetState(void* self, DWORD cb, void* data) {
     HRESULT hr = g_realGetState(self, cb, data);

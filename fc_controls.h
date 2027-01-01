@@ -20,7 +20,7 @@ struct Controls {
     float fwd = 0, right = 0, up = 0;         // -1..1
     float speed = 1;                          // factor on the flying speed (Fast / Slow held)
     float lookRight = 0, lookUp = 0;          // degrees a second (right stick)
-    float roll = 0;                           // degrees a second, + = E, clockwise; Fast / Slow counted in
+    float roll = 0;                           // degrees a second, + = clockwise; Fast / Slow counted in
     float zoom = 0;                           // degrees of field of view a second, + = wider
     bool fast = false, slow = false;          // held
     bool open = false, exit = false, pause = false, panel = false;   // just pressed
@@ -32,7 +32,7 @@ struct Controls {
 
 // Where a game differs; set before the first frame.
 struct ControlOptions {
-    int slowKey = VK_MENU;                    // 0 = no slow key (the game needs Alt)
+    bool altFliesSlow = true;                 // false = the game needs Alt: as the Slow key it only makes the panel's steps smaller
 };
 inline ControlOptions g_controlOptions;
 
@@ -76,10 +76,18 @@ constexpr float kFast = 4.0f, kSlow = 0.25f;             // flying
 constexpr float kRollFast = 2.0f, kRollSlow = 0.25f;     // rolling
 constexpr float kZoomDegPerSec = 30.0f;
 
-// Steps a press changes a panel row by: Shift / Fast 5, Alt / Slow a fifth. Alt counts here even where the game has no
-// slow key (ControlOptions::slowKey).
+// Every key the camera uses: keep these from the game while it's on.
+inline bool cameraKey(int vk) {
+    const int keys[] = {K.open, K.exit, K.panel, K.pause, K.forward, K.back, K.left, K.right, K.up, K.down, K.zoomIn,
+                        K.zoomOut, K.rollLeft, K.rollRight, K.fast, K.slow, K.reset, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT};
+    if (vk == VK_F4 && down(VK_MENU)) return false;   // Alt+F4 still closes the game
+    for (int k : keys) if (sameKey(vk, k)) return true;
+    return false;
+}
+
+// Steps a press changes a panel row by: Fast 5, Slow a fifth.
 inline float panelSteps(bool fast, bool slow) { return fast ? 5.0f : slow ? 0.2f : 1.0f; }
-inline float panelSteps() { return panelSteps(down(VK_SHIFT), down(VK_MENU)); }   // the keyboard's
+inline float panelSteps() { return panelSteps(down(K.fast), down(K.slow)); }   // the keyboard's
 
 // The Exit key closes the camera as it goes down, so without this the game would see the rest of that press (still held,
 // repeats, or the press itself arriving late) and open its pause menu. True until the key is let go; at least 300 ms, for
@@ -88,7 +96,7 @@ inline volatile LONG g_exitPressed;           // GetTickCount of the press, 0 = 
 inline bool exitKeyHidden() {
     DWORD at = (DWORD)g_exitPressed;
     if (!at) return false;
-    if (GetTickCount() - at < 300 || (K.exit && down(K.exit))) return true;
+    if (GetTickCount() - at < 300 || down(K.exit)) return true;
     InterlockedCompareExchange(&g_exitPressed, 0, (LONG)at);
     return false;
 }
@@ -100,7 +108,7 @@ enum KeySource { KeysPolled, KeysFromMessages };
 inline Controls controls(bool cameraOn, bool focused, KeySource keys = KeysPolled) {
     struct Action {   // a key or a controller button
         Press key, button;
-        bool operator()(int vk, bool buttonDown) { bool k = key.edge(vk && down(vk)), b = button.edge(buttonDown); return k || b; }
+        bool operator()(int vk, bool buttonDown) { bool k = key.edge(down(vk)), b = button.edge(buttonDown); return k || b; }
     };
     static Action open, exit, pause, panel, reset;
     static Repeat arrows, dpad;
@@ -117,7 +125,7 @@ inline Controls controls(bool cameraOn, bool focused, KeySource keys = KeysPolle
     // Presses are followed even when they don't count, so something held meanwhile isn't a press later.
     bool pOpen = open(polled ? K.open : 0, held(K.padOpen)), pExit = exit(polled ? K.exit : 0, held(K.padExit)),
          pPause = pause(polled ? K.pause : 0, held(K.padPause)), pPanel = panel(polled ? K.panel : 0, held(K.padPanel)),
-         pReset = reset(polled ? 'R' : 0, held(K.padReset));
+         pReset = reset(polled ? K.reset : 0, held(K.padReset));
     if (polled) {
         exitKeyHidden();                      // ends it once the key is up, even if the game doesn't ask
         if (pExit && cameraOn && focused && down(K.exit)) InterlockedExchange(&g_exitPressed, (LONG)(GetTickCount() | 1));
@@ -132,23 +140,23 @@ inline Controls controls(bool cameraOn, bool focused, KeySource keys = KeysPolle
     c.open = pOpen;
     if (!cameraOn) return c;
     c.exit = pExit; c.pause = pPause; c.panel = pPanel && !(K.panel == VK_TAB && down(VK_MENU)); c.reset = pReset;
-    c.fast = down(VK_SHIFT) || held(K.padFast);
-    c.slow = !c.fast && ((o.slowKey && down(o.slowKey)) || held(K.padSlow));
+    c.fast = down(K.fast) || held(K.padFast);
+    c.slow = !c.fast && ((down(K.slow) && (o.altFliesSlow || plainKey(K.slow) != VK_MENU)) || held(K.padSlow));
 
     float sx, sy, rx, ry;
     pad::stick(p.lx, p.ly, &sx, &sy);
     pad::stick(p.rx, p.ry, &rx, &ry);
-    c.fwd = clamp1(keyPair('W', 'S') + sy);
-    c.right = clamp1(keyPair('D', 'A') + sx);
-    c.up = clamp1(keyPair(VK_SPACE, VK_CONTROL) + amount(K.padUp) - amount(K.padDown));
+    c.fwd = clamp1(keyPair(K.forward, K.back) + sy);
+    c.right = clamp1(keyPair(K.right, K.left) + sx);
+    c.up = clamp1(keyPair(K.up, K.down) + amount(K.padUp) - amount(K.padDown));
     c.speed = c.fast ? kFast : c.slow ? kSlow : 1.0f;
     c.lookRight = rx * K.padLookSpeed;
     c.lookUp = (K.padInvertY ? -ry : ry) * K.padLookSpeed;
-    c.roll = clamp1(keyPair('E', 'Q') + amount(K.padRollRight) - amount(K.padRollLeft)) * K.rollSpeed *
+    c.roll = clamp1(keyPair(K.rollRight, K.rollLeft) + amount(K.padRollRight) - amount(K.padRollLeft)) * K.rollSpeed *
              (c.fast ? kRollFast : c.slow ? kRollSlow : 1.0f);
-    c.zoom = clamp1(keyPair('X', 'Z') + amount(K.padZoomOut) - amount(K.padZoomIn)) * kZoomDegPerSec;
+    c.zoom = clamp1(keyPair(K.zoomOut, K.zoomIn) + amount(K.padZoomOut) - amount(K.padZoomIn)) * kZoomDegPerSec;
     c.panelKey = padDir ? padDir : keyDir;
-    c.steps = panelSteps(c.fast, c.slow || down(VK_MENU));
+    c.steps = panelSteps(c.fast, c.slow || down(K.slow));
     c.panelRepeat = padDir ? !dpad.first : keyDir && !arrows.first;
     return c;
 }

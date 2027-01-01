@@ -129,10 +129,12 @@ The settings files.
 Keyboard and controller together. The keys, the buttons and the rules around them (faster / slower, what the panel takes over) are only here.
 - `fc::controls(...)`: call once a frame. Returns what the player asks for, as rates (fly, look, roll, zoom) and buttons just pressed.
 - `fc::mouseLook(dx, dy)`: turns mouse counts into degrees.
+- `fc::cameraKey(vk)`: a key the camera uses, to keep from the game while it's on.
 - `fc::g_padInUse`: a controller is being used rather than keyboard / mouse.
 
 ### `fc_input.h`
 - `fc::down(vk)`: a key is held. `Press`: it was just pressed. `Repeat`: held-key repeat (after 0.4 s, then every 60 ms).
+- `fc::keyEvent`: the key or mouse button a window message is about. `fc::sameKey`: compares it with a setting. `fc::directInputKey`: a key's number in DirectInput.
 - `zoom`: keeps the field of view within 1–179°.
 - `wheelSpeed`: changes the speed by wheel notches.
 

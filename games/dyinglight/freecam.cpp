@@ -43,7 +43,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 36;
+static const int BUILD = 37;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -211,10 +211,10 @@ static const DevTable* table_of(void* self) {
     for (const DevTable& t : g_devTables) if (t.vt == vt) return &t;
     return nullptr;
 }
-static DWORD toggleScan() { return MapVirtualKeyA(fc::K.open, 0 /*MAPVK_VK_TO_VSC*/); }
+static DWORD toggleScan() { return fc::directInputKey(fc::K.open); }
 // The Esc press that switched the camera off is kept from the game too (fc::exitKeyHidden): the game may read its keyboard
 // after our tick in the same frame (or a buffered press later), which opened its menu.
-static DWORD exitScan() { return MapVirtualKeyA(fc::K.exit, 0 /*MAPVK_VK_TO_VSC*/); }
+static DWORD exitScan() { return fc::directInputKey(fc::K.exit); }
 
 static HRESULT WINAPI devGetState(void* self, DWORD cb, void* data) {
     const DevTable* t = table_of(self);

@@ -1821,8 +1821,8 @@ static bool isKeyboard(void* dev) {
     return false;
 }
 
-static DWORD toggleScan() { return MapVirtualKeyA(fc::K.open, 0 /*MAPVK_VK_TO_VSC*/); }
-static DWORD exitScan() { return MapVirtualKeyA(fc::K.exit, 0); }
+static DWORD toggleScan() { return fc::directInputKey(fc::K.open); }
+static DWORD exitScan() { return fc::directInputKey(fc::K.exit); }
 
 static HRESULT WINAPI kbGetState(void* self, DWORD cb, void* data) {
     HRESULT hr = g_realGetState(self, cb, data);
@@ -1899,10 +1899,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 97 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 98 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         applySettings();
-        fc::g_controlOptions.slowKey = 0;   // Alt shows item labels in the game
+        fc::g_controlOptions.altFliesSlow = false;   // Alt shows item labels in the game
         fc::pad::hookImports();
         fc::pad::start();
         panelInit();

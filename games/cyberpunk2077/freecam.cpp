@@ -75,7 +75,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 20;
+static const int BUILD = 21;
 
 // ---- addresses ----
 enum Sym { HANDOFF, RECOMPUTE, FRUSTUM, TICK, TICK_TABLE, CAMERA_VT, TIME_VT, SLOW_VT, SLOW_SET, SLOW_UNSET,
@@ -1162,7 +1162,7 @@ static volatile bool g_keyHeld[256];   // pressed while the game wasn't to know:
 static bool hide_key(UINT vk, bool up) {
     if (vk > 255) return false;
     if (up) { g_keyHeld[vk] = false; return false; }
-    if (flying() || (int)vk == fc::K.open || ((int)vk == fc::K.exit && fc::exitKeyHidden())) g_keyHeld[vk] = true;
+    if (flying() || fc::sameKey(vk, fc::K.open) || (fc::sameKey(vk, fc::K.exit) && fc::exitKeyHidden())) g_keyHeld[vk] = true;
     return g_keyHeld[vk];
 }
 

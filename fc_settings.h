@@ -290,12 +290,14 @@ inline bool settingParse(const Setting& s, const char* v) {
 // ---- settings every camera shares (settings.ini). One table, so every game writes the same defaults.
 struct SharedSettings {
     int open = VK_F5, exit = VK_ESCAPE, panel = VK_TAB, pause = 0;   // 0 = no key ("none")
+    int forward = 'W', back = 'S', left = 'A', right = 'D', up = VK_SPACE, down = VK_CONTROL, zoomIn = 'Z', zoomOut = 'X',
+        rollLeft = 'Q', rollRight = 'E', fast = VK_SHIFT, slow = VK_MENU, reset = 'R';
     int panelOnStart = 1, panelInFrame = 1;
     float wheelStep = 1.25f;
     char mouseLook[16] = "always";
     float mouseSens = 0.1f;    // degrees per mouse count
     int invertY = 0;
-    float rollSpeed = 45.0f;   // Q / E, degrees a second (E = clockwise)
+    float rollSpeed = 45.0f;   // degrees a second
     int freeRotation = 0;      // 1 = turns about the camera's own axes (no fixed up)
     int keepOnLevelChange = 1, pauseOnOpen = 1, keepLook = 1;
     int padOn = 1;             // controller (fc_pad.h)
@@ -312,13 +314,26 @@ inline Setting kShared[] = {
     {"Keys", "Exit", ST_KEY, &K.exit, 0, "Return to the game."},
     {"Keys", "Panel", ST_KEY, &K.panel, 0, "Settings panel on / off while the camera is on."},
     {"Keys", "Pause", ST_KEY, &K.pause, 0, "Pause / unpause the game, e.g. F6. none = no key (use the settings panel instead)."},
+    {"Keys", "Forward", ST_KEY, &K.forward, 0, "Hold to fly forward."},
+    {"Keys", "Back", ST_KEY, &K.back, 0, "Hold to fly back."},
+    {"Keys", "Left", ST_KEY, &K.left, 0, "Hold to fly left."},
+    {"Keys", "Right", ST_KEY, &K.right, 0, "Hold to fly right."},
+    {"Keys", "Up", ST_KEY, &K.up, 0, "Hold to move up."},
+    {"Keys", "Down", ST_KEY, &K.down, 0, "Hold to move down."},
+    {"Keys", "ZoomIn", ST_KEY, &K.zoomIn, 0, "Hold to zoom in."},
+    {"Keys", "ZoomOut", ST_KEY, &K.zoomOut, 0, "Hold to zoom out."},
+    {"Keys", "RollLeft", ST_KEY, &K.rollLeft, 0, "Hold to roll left."},
+    {"Keys", "RollRight", ST_KEY, &K.rollRight, 0, "Hold to roll right."},
+    {"Keys", "Fast", ST_KEY, &K.fast, 0, "Hold to fly faster, or to take bigger steps in the settings panel."},
+    {"Keys", "Slow", ST_KEY, &K.slow, 0, "Hold to fly slower, or to take smaller steps in the settings panel."},
+    {"Keys", "Reset", ST_KEY, &K.reset, 0, "Reset the selected row of the settings panel, shown or hidden."},
     {"Camera", "PanelOnStart", ST_INT, &K.panelOnStart, 0, "1 = show the settings panel when the camera is opened."},
     {"Camera", "PanelInFrame", ST_INT, &K.panelInFrame, 0, "1 = draw the settings panel as part of the game's picture, so it also shows in exclusive fullscreen.\n0 = draw it as a window on top of the game (windowed / borderless only)."},
     {"Camera", "WheelSpeedStep", ST_FLOAT, &K.wheelStep, 0, "How much each notch of the mouse wheel changes the flying speed (1.25 = 25% faster)."},
     {"Camera", "MouseLook", ST_STR, K.mouseLook, sizeof K.mouseLook, "always = the mouse looks around without holding a button.\nhold = only while the right button is held, in games that support it."},
     {"Camera", "MouseSensitivity", ST_FLOAT, &K.mouseSens, 0, "Mouse look speed."},
     {"Camera", "InvertY", ST_INT, &K.invertY, 0, "1 = invert mouse up / down."},
-    {"Camera", "RollSpeed", ST_FLOAT, &K.rollSpeed, 0, "Q / E roll speed, in degrees per second."},
+    {"Camera", "RollSpeed", ST_FLOAT, &K.rollSpeed, 0, "Roll speed, in degrees per second."},
     {"Camera", "FreeRotation", ST_INT, &K.freeRotation, 0, "0 = the horizon stays level when you look around.\n1 = turn freely in any direction, like a spaceship."},
     {"Camera", "KeepOnLevelChange", ST_INT, &K.keepOnLevelChange, 0, "1 = reopen the camera after a level change, in games that support it."},
     {"Camera", "PauseOnOpen", ST_INT, &K.pauseOnOpen, 0, "1 = pause the game while the camera is open."},

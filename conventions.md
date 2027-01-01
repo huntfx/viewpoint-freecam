@@ -14,24 +14,36 @@ Keys in **bold** can be changed under `[Keys]` in `%APPDATA%\viewpoint-freecam\s
 |---|---|
 | F5 (**Open**) | Camera on / off |
 | Esc (**Exit**) | Return to the game |
-| W A S D | Fly |
-| Space / Ctrl | Up / down |
-| Shift / Alt (hold) | Fly 4× faster / slower, roll 2× faster / 4× slower |
+| W (**Forward**), S (**Back**), A (**Left**), D (**Right**) | Fly |
+| Space (**Up**) / Ctrl (**Down**) | Up / down |
+| Shift (**Fast**) / Alt (**Slow**), hold | Fly 4× faster / slower, roll 2× faster / 4× slower |
 | Mouse wheel | Change the flying speed |
 | Mouse | Look around |
-| Z / X | Zoom in / out |
-| Q / E | Roll, if the game's camera can |
+| Z (**ZoomIn**) / X (**ZoomOut**) | Zoom in / out |
+| Q (**RollLeft**) / E (**RollRight**) | Roll, if the game's camera can |
 | Tab (**Panel**) | Show / hide the settings panel |
 | Not set (**Pause**) | Pause / unpause the game, if the camera can, for example `Pause=F6`. The panel's Game row does the same |
 | Print Screen | Screenshot, if the game's engine has a command for it |
+
+Two actions can share a key, and both then happen. So on a French keyboard, the keys W, A, Q and Z swap places by setting all four:
+
+```ini
+[Keys]
+Forward=Z
+Left=Q
+RollLeft=A
+ZoomIn=W
+```
 
 These change the panel's rows. They work the same while it's hidden, so you can change something with the panel out of the picture:
 
 | Key | Action |
 |---|---|
 | ↑ / ↓ | Select a row |
-| ← / → | Change it. Hold Shift for steps 5 times as big, Alt for a fifth |
-| R | Reset the row |
+| ← / → | Change it. Hold Shift (**Fast**) for steps 5 times as big, Alt (**Slow**) for a fifth |
+| R (**Reset**) | Reset the row |
+
+The arrow keys are fixed.
 
 To reset everything, close the camera and open it again.
 
@@ -78,13 +90,14 @@ If the game can reopen the camera after a level change (`KeepOnLevelChange`), yo
 Follow the section above and these rules when adding a game. If the game can't follow one, say so in its README.
 
 ## Controls
-- The keys, buttons and speed factors are in `fc_controls.h`. Shift / Alt are ×4 / ×0.25 for flying and ×2 / ×0.25 for rolling, the same as Fast / Slow.
+- The keys and buttons are settings (`fc::K`), and `fc_controls.h` turns them into movement. Never check for a fixed key such as `W` in a game: `fc::cameraKey` says which ones to keep from it, and `fc::sameKey` compares a key with a setting.
+- The default keys are named here and in the READMEs, for example Shift for the Fast key. Shift / Alt are ×4 / ×0.25 for flying and ×2 / ×0.25 for rolling, the same as Fast / Slow.
 - Mouse wheel: the speed is multiplied or divided by `WheelSpeedStep` (1.25) per notch (`fc::wheelSpeed`).
 - Zoom changes the field of view by 30° a second (`fc::zoom`). Roll is `RollSpeed` (45° a second).
 - `MouseSensitivity` is in degrees per mouse count, 0.1 in every game. `MouseLook` is `always`, or `hold` for only while the right button is held. With `always`, the right button does nothing: it must never pause mouse look.
 - The panel's keys and buttons do the same whether it's shown or hidden, so they can't be used for anything else.
 - The Exit press that closes the camera must never reach the game, or its pause menu could open. Hold it back until the key is let go: `fc::exitKeyHidden`, or `esc_rest` in the Unreal cameras.
-- Panel steps come from `fc::panelSteps`, and held keys repeat. Alt works in the panel in every game, even where it doesn't slow the flying.
+- Panel steps come from `fc::panelSteps`, and held keys repeat. Alt works in the panel in every game, even where it doesn't slow the flying (`ControlOptions::altFliesSlow`).
 - Always hide the HUD while the camera is on, and bring it back when it goes off. There's no key or setting for it.
 
 `FreeRotation=1` turns about the camera's own axes (`fc_frame.h`). `0` turns about the world's up and stops just short of straight up / down. Every camera supports it except Titan Quest, which can't roll. The default is 1 in No Man's Sky and Redout / Redout 2. In No Man's Sky, "world up" is the planet's: it only applies inside the atmosphere, and space is always free.
@@ -97,7 +110,7 @@ Follow the section above and these rules when adding a game. If the game can't f
 
 ## Settings files
 - **Shared settings** go in `settings.ini`, and only if they mean the same in at least two games:
-  - `[Keys]`: Open, Exit, Panel, Pause
+  - `[Keys]`: every key in bold in the tables above
   - `[Camera]`: PanelOnStart, PanelInFrame, WheelSpeedStep, MouseLook, MouseSensitivity, InvertY, RollSpeed, FreeRotation, KeepOnLevelChange, PauseOnOpen, KeepLook
   - `[Pad]`: Enabled, the buttons in the controller table, LookSpeed (120° a second), DeadZone, InvertY
 - A game ignores the shared settings it has no use for, and its README says which.

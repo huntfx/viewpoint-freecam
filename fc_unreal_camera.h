@@ -20,28 +20,26 @@ static float cache_time(void* pcm) { return *(float*)((u8*)pcm + OFF_PCM_CAMERAC
 
 static bool key(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
-// Keys the window hook takes from the game (Print Screen: handled apart).
-static bool is_action_key(WPARAM wp) { return (int)wp == fc::K.open || (int)wp == fc::K.pause; }
-
-// Keys the camera uses itself, kept from the game while it is on.
-static bool is_cam_key(WPARAM vk) {
-    if ((int)vk == fc::K.panel) return true;
-    switch (vk) {
-    case 'W': case 'A': case 'S': case 'D': case 'Q': case 'E': case 'Z': case 'X': case 'R':
-    case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_SHIFT: case VK_CONTROL: case VK_SPACE:
-        return true;
-    }
-    return false;
-}
+// Keys the window hook takes from the game, also with the camera off (Print Screen: handled apart).
+static bool is_action_key(int vk) { return fc::sameKey(vk, fc::K.open) || fc::sameKey(vk, fc::K.pause); }
 
 // Esc closes the camera as it goes down: the game must not see that press's repeats or release either, or its pause menu
-// could open. Set escHeld when closing; ask esc_rest first for every message, also with the camera off.
+// could open. key_pressed sets escHeld; ask esc_rest first for every message, also with the camera off.
 static bool escHeld;
-static bool esc_rest(UINT msg, WPARAM wp, LPARAM lp) {
-    if (!escHeld || (int)wp != fc::K.exit || (msg != WM_KEYDOWN && msg != WM_KEYUP)) return false;
-    if (msg == WM_KEYDOWN && (lp & (1 << 30))) return true;
+static bool esc_rest(const fc::KeyEvent& k) {
+    if (!escHeld || !fc::sameKey(k.vk, fc::K.exit)) return false;
+    if (k.down && !k.first) return true;
     escHeld = false;
-    return msg == WM_KEYUP;   // else a new press: the old one's release went elsewhere
+    return !k.down;   // else a new press: the old one's release went elsewhere
+}
+// A key going down with the camera on: Exit, Panel and the panel's own keys.
+static void key_pressed(const fc::KeyEvent& k) {
+    if (fc::sameKey(k.vk, fc::K.exit) && !k.withAlt) {
+        if (k.first) { escHeld = true; freecam_off("Esc"); }
+        return;
+    }
+    if (fc::sameKey(k.vk, fc::K.panel) && k.first && !k.withAlt) fc::panelToggle();
+    fc::panelKeyDown(k.vk, !k.first);
 }
 
 // ---- panel ----
@@ -88,25 +86,19 @@ static fc::Controls read_controls() {
 
 // While the free camera is on: hide its keys and mouse controls from the game. Returns true if swallowed.
 static bool camera_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) {
-    if (esc_rest(msg, wp, lp)) { *res = 0; return true; }
+    static bool kept;   // whether the last key press was: the character Windows makes of it comes right after
+    fc::KeyEvent k = fc::keyEvent(msg, wp, lp);
+    if (esc_rest(k)) { *res = 0; return true; }
     if (!C.on) return false;
     *res = 0;
-    switch (msg) {
-    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: {   // SYS: with Alt held (slow)
-        bool press = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-        if ((int)wp == fc::K.exit && (msg == WM_KEYDOWN || msg == WM_KEYUP)) {
-            if (msg == WM_KEYDOWN && !(lp & (1 << 30))) { escHeld = true; freecam_off("Esc"); }
-            return true;
-        }
-        if (press) {
-            bool first = !(lp & (1 << 30));
-            if ((int)wp == fc::K.panel && first && msg == WM_KEYDOWN) fc::panelToggle();
-            fc::panelKeyDown((int)wp, !first);
-        }
-        return is_cam_key(wp) || wp == VK_MENU;   // Alt+F4 etc. still pass
+    if (k.vk) {
+        bool ours = fc::cameraKey(k.vk);   // Alt+F4 etc. still pass
+        if (k.down) { kept = ours; key_pressed(k); }
+        return ours;
     }
-    case WM_CHAR:
-        return wp && wp < 128 && strchr("wasdqezxrWASDQEZXR \t", (int)wp);
+    switch (msg) {
+    case WM_CHAR: case WM_SYSCHAR:
+        return kept;
     // Right button: hidden from the game (MouseLook=hold looks while it is held).
     case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
         return true;

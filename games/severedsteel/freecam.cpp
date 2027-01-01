@@ -434,25 +434,19 @@ static BOOL WINAPI peek_hook(LPMSG m, HWND h, UINT lo, UINT hi, UINT rm) {
 // button does something to the player. Releases still reach it, so nothing held when the camera opened stays stuck.
 // With MouseLook=hold the left button reaches the game while the right one is up. Returns true if swallowed.
 static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) {
-    if (esc_rest(msg, wp, lp)) { *res = 0; return true; }
+    fc::KeyEvent k = fc::keyEvent(msg, wp, lp);
+    if (esc_rest(k)) { *res = 0; return true; }
     if (!C.on) return false;
     *res = 0;
-    switch (msg) {
-    case WM_KEYDOWN: case WM_SYSKEYDOWN: {   // SYS: with Alt held (slow)
-        bool first = !(lp & (1 << 30));
-        if ((int)wp == fc::K.exit && msg == WM_KEYDOWN) {
-            if (first) { escHeld = true; freecam_off("Esc"); }
-            return true;
-        }
-        if ((int)wp == fc::K.panel && first && msg == WM_KEYDOWN) fc::panelToggle();
-        fc::panelKeyDown((int)wp, !first);
+    if (k.down) {
+        key_pressed(k);
         return !(msg == WM_SYSKEYDOWN && (wp == VK_F4 || wp == VK_RETURN));   // Alt+F4 and Alt+Enter still pass
     }
+    switch (msg) {
     case WM_CHAR: case WM_SYSCHAR:
         return true;
     case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: return true;
-    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: case WM_XBUTTONDOWN: case WM_XBUTTONDBLCLK:
-        return C.looking || msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN;
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: return C.looking;
     case WM_MOUSEMOVE: return C.looking;
     case WM_MOUSEWHEEL: {
         speed_notches((float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
@@ -498,7 +492,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(GAME_ID);
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", SeveredSteel dsound.dll build 23 loaded (common code v%d)", FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", SeveredSteel dsound.dll build 24 loaded (common code v%d)", FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("dsound");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

@@ -63,7 +63,7 @@ typedef unsigned int u32;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 16;
+static const int BUILD = 17;
 
 // ---- places in the game's code and data (offsets from the exe's base) ----
 // Functions F_, calls CALL_, pause checks GATE_ and so on are in the code, G_ in the data: values in places.h.
@@ -146,20 +146,9 @@ static bool game_focused() {
 static HWND g_hwnd;
 static WNDPROC g_origProc;
 
-static bool camera_key(UINT vk) {
-    if ((int)vk == fc::K.open || (int)vk == fc::K.exit || (int)vk == fc::K.panel || (fc::K.pause && (int)vk == fc::K.pause)) return true;
-    switch (vk) {
-    case 'W': case 'A': case 'S': case 'D': case 'Q': case 'E': case 'Z': case 'X': case 'R':
-    case VK_SPACE: case VK_CONTROL: case VK_SHIFT: case VK_MENU:
-    case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN:
-        return true;
-    }
-    return false;
-}
-
 // Whether the game must not see this key press. Key-ups always pass, so nothing stays held down in the game.
 static bool hold_back(UINT vk) {
-    return (int)vk == fc::K.open || (C.on && camera_key(vk)) || ((int)vk == fc::K.exit && fc::exitKeyHidden());
+    return fc::sameKey(vk, fc::K.open) || (C.on && fc::cameraKey(vk)) || (fc::sameKey(vk, fc::K.exit) && fc::exitKeyHidden());
 }
 
 static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {

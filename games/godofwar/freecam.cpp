@@ -37,7 +37,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 32;
+static const int BUILD = 33;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
@@ -144,20 +144,9 @@ static float fov_to_focal(float fov) { return (float)(12.7 * base_for_focal() / 
 static HWND g_hwnd;
 static WNDPROC g_origProc;
 
-static bool camera_key(UINT vk) {
-    if ((int)vk == fc::K.open || (int)vk == fc::K.exit || (int)vk == fc::K.panel) return true;
-    switch (vk) {
-    case 'W': case 'A': case 'S': case 'D': case 'Q': case 'E': case 'Z': case 'X': case 'R':
-    case VK_SPACE: case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL: case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
-    case VK_MENU: case VK_LMENU: case VK_RMENU: case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN:
-        return true;
-    }
-    return false;
-}
-
 // Whether the game must not see this key press. Key-ups always pass, so nothing stays held down in the game.
 static bool hold_back(UINT vk) {
-    return (int)vk == fc::K.open || (C.on && camera_key(vk)) || ((int)vk == fc::K.exit && fc::exitKeyHidden());
+    return fc::sameKey(vk, fc::K.open) || (C.on && fc::cameraKey(vk)) || (fc::sameKey(vk, fc::K.exit) && fc::exitKeyHidden());
 }
 
 static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {

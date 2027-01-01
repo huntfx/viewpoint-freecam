@@ -64,7 +64,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 57;
+static const int BUILD = 58;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -561,16 +561,8 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
     }
     // Camera keys don't reach the game while the camera is on (key-up still passes, so nothing sticks).
-    if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && C.on) {
-        switch (wp) {
-        case 'W': case 'A': case 'S': case 'D': case 'Q': case 'E': case 'Z': case 'X': case 'R':
-        case VK_SPACE: case VK_CONTROL: case VK_SHIFT: case VK_MENU:
-        case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN:
-            return 0;
-        }
-        if ((int)wp == fc::K.panel) return 0;
-    }
-    if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && (int)wp == fc::K.exit && (C.on || fc::exitKeyHidden())) return 0;
+    if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) &&
+        ((C.on && fc::cameraKey((int)wp)) || (fc::sameKey((int)wp, fc::K.exit) && fc::exitKeyHidden()))) return 0;
     return CallWindowProcW(g_origProc, h, msg, wp, lp);
 }
 static BOOL CALLBACK find_window(HWND h, LPARAM) {

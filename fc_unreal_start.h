@@ -53,9 +53,10 @@ static bool hook_peek() {
 }
 
 static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    if ((msg == WM_KEYDOWN || msg == WM_KEYUP) && is_action_key(wp)) {
-        if (msg == WM_KEYDOWN && !(lp & (1 << 30))) {
-            if ((int)wp == fc::K.open) open_pressed("F5");
+    fc::KeyEvent k = fc::keyEvent(msg, wp, lp);
+    if (k.vk && !k.withAlt && is_action_key(k.vk)) {
+        if (k.first) {
+            if (fc::sameKey(k.vk, fc::K.open)) open_pressed("F5");
             else toggle_pause();
         }
         return 0;  // the game does not see the camera's keys (Open, Pause)

@@ -10,7 +10,7 @@ Drives the game's own free-fly camera. Keys and settings not listed here follow 
 ## Keys
 | Key | Does |
 |---|---|
-| Shift, held | flies ×5 faster (`FastMultiplier`; also the controller's Fast); no slow key for flying (Alt shows item labels in the game), only the controller's Slow; Alt's small steps in the panel work |
+| Shift, held | flies ×5 faster (`FastMultiplier`; also the controller's Fast); Alt doesn't slow the flying, because it shows item labels in the game, but its small steps in the panel work. Another `Slow` key, or the controller's Slow, does both |
 | Q / E | not used: the game's camera has no roll |
 | Print Screen | not used: the game's own screenshot key works |
 
