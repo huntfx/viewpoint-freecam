@@ -39,12 +39,13 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 35;
+static const int BUILD = 36;
 
 // ---- addresses (RVAs in the 2022-05-25 GoW.exe) ----
 const u32 F_CONTROLLER = 0x491190, F_START = 0x489700, F_STOP = 0x4895F0, F_SET_TRANSFORM = 0x553B90,
           F_SET_FOCAL = 0x4CB9B0, F_LISTENER = 0x5CF910, F_CAM_UPDATE = 0x48BD50, F_FIND_OBJECT = 0x423190,
-          F_FOCUS = 0x48B2A0;       // sets the focal distance to the nearest part of the chosen character (G_DOF_MODE >= 2)
+          F_FOCUS = 0x48B2A0,       // sets the focal distance to the nearest part of the chosen character (G_DOF_MODE >= 2)
+          F_SHOW_MODEL = 0x48B0B0, F_SHOW_WORN = 0x48AD30;   // show / hide every mesh of a model; of what a character wears
 const u32 G_STATE = 0x2D28B04,      // u16: 0 off, 1 starting, 2 on
           G_COUNTER = 0x118E05C,    // int: 0 = start photo mode at the controller's next run
           G_CAM = 0x2D4E338,        // photo camera object
@@ -71,7 +72,9 @@ const u32 G_DOF_MODE = 0x2D28AA4,   // int: 0 off, 1 focal distance set by hand,
           G_VIG_LIGHT = 0x118DD38, G_VIG_FALLOFF = 0x118DD40, G_VIG_SIZE = 0x118DD48,   // float, then u8 "use the level's";
                                     // light: what is left of the picture's brightness at the edge, 1 = no vignette
           G_GRAIN_ON = 0x2D286C4,   // u8
-          G_GRAIN = 0x118E2E8;      // float, then u8 as above; the menu shows 5 times this number
+          G_GRAIN = 0x118E2E8,      // float, then u8 as above; the menu shows 5 times this number
+          G_SHOW_HERO = 0x118DFDC, G_SHOW_SON = 0x1188B42, G_SHOW_ENEMIES = 0x118C95A,   // u8: 1 = shown
+          G_HAS_HERO = 0x2D286C5, G_HAS_SON = 0x2D27BF6;   // u8: in the list at G_TARGETS, which has Kratos, Atreus, then the rest
 // Photo camera's lens, at [camera + 0x180]:
 const int LENS_FOCUS = 0x98,        // float: focal distance in metres; u8 at +4 and after the f-number: 1 = use the value from elsewhere
           LENS_FSTOP = 0xA0, LENS_DOF = 0xAD, LENS_DOF2 = 0xAE;   // float; u8 depth of field on; u8 the menu clears with it
@@ -87,6 +90,8 @@ static const Sig kSigs[] = {
     {"camUpdate", F_CAM_UPDATE, {0x40, 0x55, 0x48, 0x8D, 0xAC, 0x24, 0x50, 0xFF, 0xFF, 0xFF, 0x48, 0x81, 0xEC, 0xB0, 0x01, 0x00}},
     {"findObject", F_FIND_OBJECT, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x05, 0x1C, 0x8E, 0xE1, 0x00}},
     {"focus", F_FOCUS, {0x4C, 0x8B, 0xDC, 0x48, 0x81, 0xEC, 0xF8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05, 0x57, 0xEF, 0xBC}},
+    {"showModel", F_SHOW_MODEL, {0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10, 0x48, 0x89, 0x68, 0x18, 0x56, 0x57, 0x41, 0x54, 0x41}},
+    {"showWorn", F_SHOW_WORN, {0x40, 0x55, 0x56, 0x48, 0x83, 0xEC, 0x38, 0xF6, 0x81, 0x81, 0x3B, 0x00, 0x00, 0x01, 0x0F, 0xB6}},
 };
 const int PROLOGUE = 15;   // controller bytes moved to the trampoline: mov rax,rsp / push rdi / push r14 / push r15 / sub rsp,2A0h
 
@@ -98,6 +103,7 @@ typedef void (*SetTransformFn)(void* cam, const float* rows);
 typedef void (*SetFocalFn)(void* cam, float focal);
 typedef void (*ListenerFn)(void* obj, const float* rows);
 typedef void* (*FindObjectFn)(const char* name);
+typedef void (*ShowFn)(void* object, bool shown);
 static VoidFn g_controllerOrig;   // trampoline: the moved bytes, then on into the game's controller
 
 // ---- settings (GodOfWar.ini) ----
@@ -259,7 +265,8 @@ static void level_from_frame() {
 
 // ---- depth of field, picture and effects ----
 // A row follows the game's value until it is changed; every opening of the camera starts there again.
-enum Pic { P_DOF, P_TARGET, P_FOCUS, P_BLUR, P_EXPOSURE, P_FILTER, P_FILTER_W, P_VIGNETTE, P_VIG_FALLOFF, P_VIG_SIZE, P_GRAIN, PICS };
+enum Pic { P_DOF, P_TARGET, P_FOCUS, P_BLUR, P_EXPOSURE, P_FILTER, P_FILTER_W, P_VIGNETTE, P_VIG_FALLOFF, P_VIG_SIZE, P_GRAIN,
+           P_HERO, P_SON, P_ENEMIES, PICS };
 static struct { float game, own; bool set, written; } g_pic[PICS];
 static float pic(int i) { return g_pic[i].set ? g_pic[i].own : g_pic[i].game; }
 static void pic_set(int i, float v) { g_pic[i].own = v; g_pic[i].set = true; }
@@ -268,6 +275,7 @@ static const wchar_t* const kFilter[] = {L"None", L"Atreus", L"Black and white",
 const int FILTERS = sizeof kFilter / sizeof *kFilter;
 const float FOCUS_START = 5;        // metres; where the game has no depth of field of its own
 const float GRAIN_SHOWN = 5;
+static bool g_hid;                  // somebody was hidden since the camera opened
 static float g_focusNow = FOCUS_START;   // the focal distance in use, also while it follows a character
 static struct { bool ours; int mode; float focus, fstop; u8 focusFrom, fstopFrom, on, on2; } g_lensGame;   // the game's, while ours is used
 
@@ -340,6 +348,9 @@ static float pic_read(int i) {
     case P_VIG_FALLOFF: return *at<float>(G_VIG_FALLOFF);
     case P_VIG_SIZE: return *at<float>(G_VIG_SIZE);
     case P_GRAIN: return *at<u8>(G_GRAIN_ON) ? *at<float>(G_GRAIN) * GRAIN_SHOWN : 0;
+    case P_HERO: return *at<u8>(G_SHOW_HERO) != 0;
+    case P_SON: return *at<u8>(G_SHOW_SON) != 0;
+    case P_ENEMIES: return *at<u8>(G_SHOW_ENEMIES) != 0;
     }
     return 0;
 }
@@ -353,6 +364,9 @@ static void pic_write(int i, float v) {
     case P_VIG_FALLOFF: put_own(G_VIG_FALLOFF, v); break;
     case P_VIG_SIZE: put_own(G_VIG_SIZE, v); break;
     case P_GRAIN: *at<u8>(G_GRAIN_ON) = v > 0; put_own(G_GRAIN, v / GRAIN_SHOWN); break;
+    case P_HERO: *at<u8>(G_SHOW_HERO) = v != 0; break;
+    case P_SON: *at<u8>(G_SHOW_SON) = v != 0; break;
+    case P_ENEMIES: *at<u8>(G_SHOW_ENEMIES) = v != 0; break;
     }
 }
 
@@ -365,12 +379,36 @@ static void write_picture(u8* lens) {
         else if (p.written) pic_write(i, p.game);
         else p.game = pic_read(i);
         p.written = p.set;
+        if (i >= P_HERO && !pic(i)) g_hid = true;
     }
     static int filter = -1, wait;   // the game loads the colour table a little later
     int f = *at<int>(G_FILTER);
     if (f != filter) { filter = f; wait = 10; }
     else if (wait && !--wait && f >= 0) logf("filter %d: colour table %p", f, *at<void*>(G_FILTER_TABLE));
 }
+// Photo mode marks every mesh of the listed characters as shown or hidden in each of its frames (0x14048A7D0), and nothing
+// does once it is closed: whoever was hidden would stay so. So everybody is shown when the camera closes photo mode, or finds
+// it closed. Cloth, effects and weapons in hand come back by themselves.
+// closed: photo mode ended earlier, so a character may be gone: only those whose model is still theirs.
+static void show_everybody(bool closed) {
+    auto peek = [](const u8* p, int off) -> u8* {   // the pointer at p + off, null if it can't be read
+        u8* v = nullptr;
+        return p && ReadProcessMemory(GetCurrentProcess(), p + off, &v, sizeof v, nullptr) ? v : nullptr;
+    };
+    int shown = 0, n = targets();
+    for (int i = 0; i < n; i++) {
+        u8* entry = at<u8>(G_TARGETS) + 0x28 * i;
+        u8 *who = *(u8**)(entry + 0x10), *model = *(u8**)(entry + 0x18);
+        if (!who || !model || (closed && peek(peek(who, 8), 0x238) != model)) continue;   // where the list got it (0x140490C59)
+        void* root = closed ? peek(model, 0x50) : *(void**)(model + 0x50);
+        if (!root) continue;
+        ((ShowFn)(g_base + F_SHOW_MODEL))(root, true);
+        ((ShowFn)(g_base + F_SHOW_WORN))(who, true);
+        shown++;
+    }
+    logf("shown again: %d of %d characters", shown, n);
+}
+
 static u8* lens_of(void* cam) { return cam ? *(u8**)((u8*)cam + 0x180) : nullptr; }
 
 static void log_picture(u8* lens) {
@@ -405,7 +443,7 @@ static void init_from_rows() {
     C.tetherSaved = *at<float>(G_TETHER);
     *at<float>(G_TETHER) = 1e7f;
     memset(g_pic, 0, sizeof g_pic);
-    g_lensGame.ours = false;
+    g_lensGame.ours = g_hid = false;
     QueryPerformanceCounter(&C.last);
     InterlockedExchange(&C.mx, 0);
     InterlockedExchange(&C.my, 0);
@@ -487,14 +525,14 @@ static void move(float dt, bool focused, const fc::Controls& in) {
 enum { R_SPEED, R_LOOK, R_FOV, R_ROLL, R_FREE, R_PICTURE, ROWS = R_PICTURE + PICS };   // from R_PICTURE on: enum Pic
 static const wchar_t* const kRowName[ROWS] = {L"Speed", fc::LOOK_ROW, L"Field of view", L"Roll", L"Free rotation",
     L"Depth of field", L"Focus on", L"Focal distance", fc::BLUR_ROW, L"Exposure", L"Filter", L"Filter strength",
-    L"Vignette", L"Vignette falloff", L"Vignette size", L"Grain"};
+    L"Vignette", L"Vignette falloff", L"Vignette size", L"Grain", L"Kratos", L"Atreus", L"Enemies"};
 static const wchar_t* const kRowCat[ROWS] = {L"Camera", L"Camera", L"Camera", L"Camera", L"Camera",
     L"Depth of field", L"Depth of field", L"Depth of field", L"Depth of field", L"Picture", L"Picture", L"Picture",
-    L"Effects", L"Effects", L"Effects", L"Effects"};
+    L"Effects", L"Effects", L"Effects", L"Effects", L"Characters", L"Characters", L"Characters"};
 static void pic_change(int i, int dir, float k) {
     float v = pic(i);
     switch (i) {
-    case P_DOF: v = !v; break;
+    case P_DOF: case P_HERO: case P_SON: case P_ENEMIES: v = !v; break;
     case P_TARGET: { int n = targets() + 1; v = (float)(((int)v + dir + n) % n); break; }
     case P_FOCUS: v = fmaxf(0.01f, g_focusNow * powf(1.1f, dir * k)); pic_set(P_TARGET, 0); break;   // by hand from where it is now
     case P_BLUR: v = fmaxf(0.01f, fminf(fc::BLUR_MAX, v * powf(fc::BLUR_STEP, dir * k))); break;
@@ -514,6 +552,7 @@ static void pic_text(int i, wchar_t* v, int n) {
     case P_TARGET: target_name((int)pic(i), v, n); break;
     case P_FOCUS: swprintf(v, n, L"%.2f m", pic(P_DOF) ? g_focusNow : pic(i)); break;
     case P_BLUR: swprintf(v, n, fc::blurFmt(pic(i)), pic(i)); break;
+    case P_HERO: case P_SON: case P_ENEMIES: swprintf(v, n, L"%ls", pic(i) ? L"Shown" : L"Hidden"); break;
     case P_EXPOSURE: swprintf(v, n, L"%+.2f", pic(i)); break;
     case P_FILTER: swprintf(v, n, L"%ls", kFilter[(int)pic(i)]); break;
     default: swprintf(v, n, L"%.2f", pic(i));
@@ -524,6 +563,9 @@ static bool row_off(int r) {   // changing it would do nothing right now
     case P_TARGET: return !targets();
     case P_FILTER_W: return !pic(P_FILTER);
     case P_VIG_FALLOFF: case P_VIG_SIZE: return !(pic(P_VIGNETTE) > 0);
+    case P_HERO: return !*at<u8>(G_HAS_HERO);
+    case P_SON: return !*at<u8>(G_HAS_SON);
+    case P_ENEMIES: return targets() <= (*at<u8>(G_HAS_HERO) != 0) + (*at<u8>(G_HAS_SON) != 0);
     }
     return false;
 }
@@ -609,6 +651,8 @@ static void turn_off(const char* why) {
     for (auto& p : g_pic) p.set = false;
     if (!C.needInit) write_picture(*at<u16>(G_STATE) ? lens_of(*at<void*>(G_CAM)) : nullptr);   // the game's values again
     bool stop = C.startedByUs && *at<u16>(G_STATE) != 0;
+    bool closed = *at<u16>(G_STATE) == 0;
+    if (g_hid && !C.needInit && (stop || closed)) show_everybody(closed);   // else photo mode goes on and does it itself
     if (stop) ((VoidFn)(g_base + F_STOP))();
     logf("camera off (%s)%s", why, stop ? "; photo mode closed" : "");
 }

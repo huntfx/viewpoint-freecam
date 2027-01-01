@@ -21,10 +21,12 @@ Keys and settings not listed here follow [the conventions](../../conventions.md)
 | Depth of field | Depth of field, Focus on, Focal distance, Intensity |
 | Picture | Exposure, Filter, Filter strength |
 | Effects | Vignette, Vignette falloff, Vignette size, Grain |
+| Characters | Kratos, Atreus, Enemies |
 | Status (read-only) | Position, Heading / pitch |
 
 - **Focus on** keeps the focus on Kratos, Atreus or an enemy while you fly. Changing Focal distance takes over from there.
 - **Filter** has photo mode's filters, and **Grain** uses the same numbers as photo mode.
+- **Characters** hides them, with what they wear and carry. They are shown again when the camera closes.
 
 ## Settings
 This game's own settings are described in `%APPDATA%\viewpoint-freecam\GodOfWar.ini`.
