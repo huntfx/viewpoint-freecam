@@ -138,7 +138,7 @@ Some rows are the same in every game:
   - It starts at the game's own blur, or at 0.25% if the game has none.
   - Moving the focus or zooming doesn't change it, and it must not change the brightness.
 - **Focus range** comes after Intensity, in games whose depth of field has a sharp zone. ±20% means sharp from 20% closer than the focal distance to 20% further away.
-- **Game** (`paused` / `running`) is the last row under Camera. ← / → does the same as the Pause key, once per press. R does nothing to it. Leave it out if the camera can't pause the game.
+- **Game** (`paused` / `running`) is the last row under Camera. ← / → does the same as the Pause key, once per press. R does nothing to it. Leave it out if the camera can't pause the game. It shows the game's real state. If the game itself holds the pause and the camera can't end it (a menu, for example), the row is greyed out (`PanelDef::off`) and the Pause key does nothing. If the camera can try but the game may refuse, the row stays usable and simply keeps its value when refused.
 
 ### Colours
 | Name | Value | Meaning |

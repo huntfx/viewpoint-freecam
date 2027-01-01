@@ -64,7 +64,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 59;
+static const int BUILD = 60;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -501,7 +501,12 @@ static void set_pause(bool want) {
     pause_hold();
     logf("pause %s, game is %s", want ? "on" : "off", is_paused() ? "paused" : "running");
 }
-static void toggle_pause() { if (g_menuPause) set_pause(!*g_menuPause); }
+// Held by the game's other pause byte, which isn't ours to clear: changing the menu's byte wouldn't set it running.
+static bool game_holds() { return g_menuPause && *g_otherPause; }
+static void toggle_pause() {
+    if (game_holds()) logf("pause left alone: the game itself is paused");
+    else if (g_menuPause) set_pause(!*g_menuPause);
+}
 static void pause_restore() {
     if (!C.pauseOurs) return;
     C.pauseOurs = false;
@@ -966,7 +971,7 @@ static void viewInfo(fc::ViewInfo& v) {
     v.heading = atan2(dot(C.F, east), dot(C.F, north)) / kRad;
     v.pitch = l.pitch;
 }
-static bool rowOff(int i) { return i == R_PAUSE && !g_canPause; }   // multiplayer, or the game says no
+static bool rowOff(int i) { return i == R_PAUSE && (game_holds() || (!g_canPause && !is_paused())); }   // can't be paused (multiplayer, or the game says no), or can't be ended
 static void panelInit() {
     fc::PanelDef& d = fc::P.def;
     d.game = L"No Man's Sky";

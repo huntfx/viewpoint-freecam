@@ -63,7 +63,7 @@ typedef unsigned int u32;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 18;
+static const int BUILD = 19;
 
 // ---- places in the game's code and data (offsets from the exe's base) ----
 // Functions F_, calls CALL_, pause checks GATE_ and so on are in the code, G_ in the data: values in places.h.
@@ -675,6 +675,8 @@ static bool is_paused() {
     void* s = *at<void*>(G_PAUSE);
     return s && (field<u32>(s, 0) & PAUSE_ANY);
 }
+// Paused by the game itself (its menu): set_pause leaves that alone, so the Game row can't be changed.
+static bool game_holds() { return is_paused() && !C.pausedByUs; }
 static void set_pause(bool on) {
     void* s = *at<void*>(G_PAUSE);
     if (!s) return;
@@ -863,6 +865,7 @@ static void panel_setup() {
     d.view = view_info;
     d.lookRow = R_LOOK;
     d.pauseRow = R_PAUSE;
+    d.off = [](int r) { return r == R_PAUSE && game_holds(); };
     d.paused = is_paused;
     d.togglePause = toggle_pause;
 }
