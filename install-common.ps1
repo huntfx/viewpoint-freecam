@@ -3,7 +3,7 @@
 # A camera is a stand-in for a Windows DLL the game imports (<Name>.dll), copied next to the game's exe. Nothing of the
 # game's is renamed or replaced: "on" copies our DLL in, "off" deletes it. If another mod's <Name>.dll is already
 # there, it is left alone; the player can rename it to <Name>.orig.dll and run "on" again, and the camera then passes
-# every call on to it, so both run. Our DLLs are recognised by the text "viewpoint-freecam" inside them.
+# every call on to it, so both run. Any other <Name>.<anything>.dll there is loaded by the camera as well. Our DLLs are recognised by the text "viewpoint-freecam" inside them.
 
 $Orig = '.orig.dll'   # FC_ORIG_SUFFIX in fc_proxy.h
 
@@ -46,5 +46,7 @@ function Invoke-ProxyInstall {
         $same = (Get-FileHash -LiteralPath $dll).Hash -eq (Get-FileHash -LiteralPath $Ours -ErrorAction SilentlyContinue).Hash
         $line = "viewpoint-freecam $((Get-Item -LiteralPath $dll).VersionInfo.ProductVersion) installed (" + $(if ($same) { 'same build as dist\' } else { 'a different build from the one in dist\' }) + ')'
         $line + $(if (Test-Path -LiteralPath $orig) { "; calls go on to $Name$Orig" } else { "; calls go on to Windows' $Name.dll" })
+        $others = @(Get-ChildItem -LiteralPath $Dir -Filter "$Name.*.dll" | Where-Object { $_.Name -ne "$Name$Orig" -and $_.Name -ne "$Name.dll" })
+        if ($others) { "also loaded: $($others.Name -join ', ')" }
     }
 }

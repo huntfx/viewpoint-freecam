@@ -1908,7 +1908,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 99 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 100 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         applySettings();
         fc::pad::hookImports();

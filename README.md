@@ -36,6 +36,8 @@ To remove the camera, delete the DLL.
 
 **If another mod already uses the same DLL name**, don't replace its file. To use both, rename the other mod's DLL to `<name>.orig.dll` (for example `xinput1_3.orig.dll`), then copy this one in.
 
+For more mods with that DLL name, rename each to `<name>.<anything>.dll` (for example `xinput1_3.mymod.dll`). The camera loads them all. Only `.orig.dll` also gets the game's calls to that DLL, so use that name for a mod that changes them, such as a controller mod. Don't keep a backup DLL under such a name, because it would be loaded too.
+
 ## Settings and logs
 | File | Contents |
 |---|---|
@@ -60,7 +62,7 @@ Open=F6
 The shared code is at the top of this folder. Each game has a folder under `games/` with its source, `build.bat`, `install.ps1` and `README.md`. The rules every camera follows are in [conventions.md](conventions.md#for-developers).
 
 ## How it works
-- The game imports a Windows DLL such as `xinput1_3.dll`. Windows looks in the exe's folder first, so it loads ours, which passes every call on to Windows' copy (or to `<name>.orig.dll` if there is one).
+- The game imports a Windows DLL such as `xinput1_3.dll`. Windows looks in the exe's folder first, so it loads ours, which passes every call on to Windows' copy (or to `<name>.orig.dll` if there is one). It also loads any other `<name>.<anything>.dll` in that folder.
 - Building needs only Visual Studio's C++ tools, no game and no Python. Intermediate files go in `build/<game>/`. Git ignores `build/` and `dist/`.
 - The headers are header-only (C++17 `inline` variables), build as 32-bit and 64-bit with VS 2022 `cl`, and need `user32.lib` and `gdi32.lib`.
 
@@ -108,7 +110,7 @@ The one to include. Raise `FC_COMMON_VERSION` on any change in behaviour; each g
 
 ### `fc_proxy.h`
 Standing in for the Windows DLL.
-- `fc::loadOriginal(name)`: loads Windows' copy, or `<name>.orig.dll` next to ours.
+- `fc::loadOriginal(name)`: loads every `<name>.<anything>.dll` next to ours, except other copies of the camera. Returns `<name>.orig.dll` if it was one of them, otherwise Windows' copy.
 - `fc::fillStubs`: fills the generated jump table.
 
 ### `fc_log.h`
