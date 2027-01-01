@@ -34,14 +34,15 @@
 //  - World loading: each frame the game lists up to 5 places to load the world around. The camera is added as another.
 //  - World detail: what that finds is then thinned out by two more distance checks, measured from V alone. The first drops
 //    objects V is too far from, the second drops the coarse stand-ins V is close to. Far from V the camera would lose the
-//    fine objects and keep the stand-ins. The two calls that make these checks go to a function of ours, which runs the
-//    game's own check for V's place and for the camera's, and keeps what either finds.
+//    fine objects and keep the stand-ins. The two calls that make these checks go to functions of ours, which run the game's
+//    own check: the first for V's place and the camera's, keeping what either finds, the second for the camera's alone.
+//    Fine objects around V aren't drawn from far away, so there the stand-ins are needed.
 //  - Wide field of view: each view made for the renderer carries a factor (+0x24) of max(1, 1.7 tan^2(fov / 2)), and an
 //    object is left out once its squared distance times that factor passes its limit. The game's own fields of view stay
 //    near 1; at 152 degrees it is 27 and hardly anything is left. The two calls that make a frame's views go to a function
 //    of ours, which sets the factor to 1 while the camera is on.
 //  - Graphics buffers: the renderer has room for 32768, and the game crashes when they run out, which loading around two
-//    places can do. So the free ones are counted: when they get few, the camera's distances for world detail shrink, and if
+//    places can do. So the free ones are counted: the fewer there are, the shorter the camera's distances for world detail, and if
 //    that isn't enough, the world isn't loaded around the camera until there are more again.
 //  - Input: the game reads keyboard and mouse as raw input. GetRawInputData and PeekMessageW are replaced in the exe's
 //    import table: while the camera is on, presses and mouse movement don't get through. Key-down messages do: the game
@@ -74,7 +75,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 18;
+static const int BUILD = 20;
 
 // ---- addresses ----
 enum Sym { HANDOFF, RECOMPUTE, FRUSTUM, TICK, TICK_TABLE, CAMERA_VT, TIME_VT, SLOW_VT, SLOW_SET, SLOW_UNSET,
@@ -785,7 +786,8 @@ static u64 tick_hook(void* a, void* b, void* c, void* d) {   // *a = the camera 
 // ---- free graphics buffers ----
 // The renderer keeps its buffers in one table of a fixed size, with a list of the free places in front.
 const int BUFFERS = 0x8000, BUFFERS_FREE = 0x08;
-const int FEW = 4096, PLENTY = 8192, NONE_TO_SPARE = 1024;
+const int FULL_FROM = 6656, NOTHING_AT = 1536;       // free ones: the full distances from here up, none of them from here down
+const int STOP_LOADING = 1024, LOAD_AGAIN = 2560;
 static u8** g_renderer;
 static int g_buffers;          // offset of the table in the renderer
 static float g_reach = 1;      // the camera's distances for world detail, as a share of the game's
@@ -805,12 +807,24 @@ static bool find_buffers() {   // from the start of the function that takes a pl
     return true;
 }
 static int free_buffers() { return g_renderer && *g_renderer ? *(volatile int*)(*g_renderer + g_buffers + BUFFERS_FREE) : BUFFERS; }
-// Between few and plenty nothing changes, so that objects don't come and go.
+// The distances follow the number of free buffers expected shortly, going by how fast they are being used up: a change takes a
+// second or more to show in that number, and going by the number alone overshoots. For the same reason they grow slowly.
+// Small changes are left alone, so that objects don't come and go.
 static void watch_buffers(int left, float secs) {
+    const float AHEAD = 1.5f, SMOOTH = 0.3f;   // seconds
+    const float MOST = 2560;                   // ahead of the count: a short burst with plenty left changes nothing
+    static int before;
+    static float trend;                        // buffers per second
+    if (secs > 0.5f) { before = left; trend = 0; }   // the camera was closed
     secs = fminf(secs, 0.1f);
-    if (left < FEW) g_reach = fmaxf(0, g_reach - secs);
-    else if (left > PLENTY) g_reach = fminf(1, g_reach + secs / 20);
-    bool none = g_noRoom ? left < FEW : left < NONE_TO_SPARE;
+    if (secs > 0) trend += ((left - before) / secs - trend) * fminf(1, secs / SMOOTH);
+    before = left;
+    float soon = left + fmaxf(-MOST, fminf(0, trend) * AHEAD);
+    float want = fminf(1, fmaxf(0, (soon - NOTHING_AT) / (FULL_FROM - NOTHING_AT)));
+    float slack = want > 0 && want < 1 ? 0.05f : 0;
+    if (g_reach > want + slack) g_reach = fmaxf(want + slack, g_reach - secs * 3);
+    else if (g_reach < want - slack) g_reach = fminf(want - slack, g_reach + secs * (1 / 40.f + fmaxf(0, want - slack - g_reach - 0.3f) / 10));   // faster when far off
+    bool none = left < (g_noRoom ? LOAD_AGAIN : STOP_LOADING);
     if (none != g_noRoom) logf("graphics buffers: %d of %d free, the world is %s around the camera", left, BUFFERS, none ? "no longer loaded" : "loaded again");
     g_noRoom = none;
     static int lowest = BUFFERS;
@@ -896,6 +910,16 @@ static void near_hook(void* objects, void* ctx, const float* pos, void* mask, fl
     }
     ReleaseSRWLockExclusive(&own);
 }
+// The coarse stand-ins to drop: only those the camera is close to.
+static void stand_in_hook(void* objects, void* ctx, const float* pos, void* mask, float scale) {
+    if (!flying()) { ((NearOneFn)sym(NEAR_ONE))(objects, ctx, pos, mask, scale); return; }
+    AcquireSRWLockShared(&g_lock);
+    V3 p = C.pos;
+    ReleaseSRWLockShared(&g_lock);
+    float at[3] = {(float)p.x, (float)p.y, (float)p.z};
+    const float* camera[2] = {at, at + 3};
+    ((NearManyFn)sym(NEAR_MANY))(objects, camera, mask, scale * (g_noRoom ? 0 : g_reach));
+}
 // The two calls: the only ones to the check after V's place is asked for (call [rax+218h]).
 static bool find_near_calls(u8** calls) {
     if (!g_sym[WORLD_PICK].rva || !g_sym[NEAR_ONE].rva || !g_sym[NEAR_MANY].rva) return false;
@@ -915,31 +939,40 @@ static bool find_near_calls(u8** calls) {
         if (n == 2) return false;
         calls[n++] = p;
     }
-    return n == 2;
+    static const u8 fine[] = {0x48, 0x8D, 0x8E, 0xB0, 0, 0, 0}, standIns[] = {0x48, 0x8D, 0x4E, 0x60};   // lea rcx, [rsi+list]
+    auto before = [&](u8* call, const u8* what, size_t size) {
+        for (u8* p = call - 0x40; p + size <= call; p++) if (!memcmp(p, what, size)) return true;
+        return false;
+    };
+    return n == 2 && before(calls[0], fine, sizeof fine) && before(calls[1], standIns, sizeof standIns);
 }
-// Sends two calls to a function of ours. A call reaches 2 GB, so it goes through a jump placed near the exe.
-static bool redirect_calls(u8* const (&calls)[2], void* hook) {
+// Sends two calls to functions of ours. A call reaches 2 GB, so it goes through a jump placed near the exe.
+static bool redirect_calls(u8* const (&calls)[2], void* hook0, void* hook1) {
     u8* jump = nullptr;
     u8* from = g_base + exe_headers()->OptionalHeader.SizeOfImage;
     for (u64 a = ((u64)from + 0xFFFF) & ~0xFFFFull; !jump && a < (u64)g_base + 0x70000000; a += 0x10000)
         jump = (u8*)VirtualAlloc((void*)a, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!jump) return false;
-    jump[0] = 0x48; jump[1] = 0xB8;   // mov rax, hook
-    *(void**)(jump + 2) = hook;
-    jump[10] = 0xFF; jump[11] = 0xE0;   // jmp rax
+    void* hooks[2] = {hook0, hook1};
+    for (int i = 0; i < 2; i++) {
+        u8* j = jump + 16 * i;
+        j[0] = 0x48; j[1] = 0xB8;   // mov rax, hook
+        *(void**)(j + 2) = hooks[i];
+        j[10] = 0xFF; j[11] = 0xE0;   // jmp rax
+    }
     DWORD old;
     if (!VirtualProtect(jump, 0x1000, PAGE_EXECUTE_READ, &old)) return false;
     u8* start = calls[0];
     size_t size = calls[1] + 5 - start;
     if (!VirtualProtect(start, size, PAGE_EXECUTE_READWRITE, &old)) return false;
-    for (u8* c : calls) InterlockedExchange((volatile LONG*)(c + 1), (LONG)(jump - (c + 5)));
+    for (int i = 0; i < 2; i++) InterlockedExchange((volatile LONG*)(calls[i] + 1), (LONG)(jump + 16 * i - (calls[i] + 5)));
     VirtualProtect(start, size, old, &old);
     FlushInstructionCache(GetCurrentProcess(), start, size);
     return true;
 }
 static bool hook_near_calls() {
     u8* calls[2];
-    return find_near_calls(calls) && redirect_calls(calls, (void*)&near_hook);
+    return find_near_calls(calls) && redirect_calls(calls, (void*)&near_hook, (void*)&stand_in_hook);
 }
 
 // ---- hook: wide field of view ----
@@ -963,7 +996,7 @@ static bool find_view_calls(u8** calls) {
 }
 static bool hook_view_calls() {
     u8* calls[2];
-    return find_view_calls(calls) && redirect_calls(calls, (void*)&view_hook);
+    return find_view_calls(calls) && redirect_calls(calls, (void*)&view_hook, (void*)&view_hook);
 }
 
 // ---- hooks: people and cars ----
