@@ -8,7 +8,8 @@
 // by name in its native-function table, then subclasses the game window ("UnrealWindow"). Window messages are handled on
 // the game thread, so engine code can be called from there:
 //   PC = GEngine->GameViewport->GameInstance->LocalPlayers[0]->PlayerController
-// Offsets come from the exe's reflection tables, or from the code named next to them.
+// The engine's offsets and code patterns are in fc_unreal_426_engine.h; the ones here come from the exe's reflection tables, or
+// from the code named next to them.
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
@@ -26,23 +27,7 @@ typedef unsigned int u32;
 
 extern "C" void* g_real[];
 
-// ---- engine access ----
-const int OFF_ENGINE_GAMEVIEWPORT = 0x780;
-const int OFF_VIEWPORT_GAMEINSTANCE = 0x80;
-const int OFF_GAMEINSTANCE_LOCALPLAYERS = 0x38;
-const int OFF_PLAYER_PLAYERCONTROLLER = 0x30;
-const int OFF_LOCALPLAYER_VIEWPORTCLIENT = 0x70;
-const int OFF_VIEWPORT_WORLD = 0x78;
-
-#include "fc_unreal.h"
-
-// ExecuteConsoleCommand's start; bytes 0x1b.. are `mov rcx, [rip+disp32]` loading GEngine.
-static const char EXEC_PATTERN[] =
-    "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B FA 49 8B D8 48 8B D1 45 33 C0 "
-    "48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B F0 48 85 DB 75 ?? 48 85 C0 74 ?? 48 8B C8 E8";
-
-const int OFF_PC_MYHUD = 0x2B0;         // APlayerController.MyHUD (reflection)
-const int OFF_CONTROLLER_PAWN = 0x250;  // AController.Pawn (reflection)
+#include "fc_unreal_426_engine.h"
 
 // Pause key / panel row.
 static void toggle_pause() {
@@ -85,84 +70,15 @@ static void load_settings() { fc::loadSettings(GAME_ID, "Severed Steel", kSettin
 //      the DLL writes its own position / rotation / FOV into ViewTarget.POV and the camera cache.
 // Input is read by the DLL (keys polled, mouse deltas from raw input), not through Unreal, so it works
 // in menus too; the keys used are hidden from the game while the camera is on.
-const int OFF_PC_CAMERAMANAGER = 0x2B8;         // APlayerController.PlayerCameraManager (reflection)
-const int OFF_PCM_CAMERASTYLE = 0x230;          // APlayerCameraManager.CameraStyle (FName; from UpdateViewTarget's code)
-const int OFF_PCM_VIEWTARGET = 0xE90;           // APlayerCameraManager.ViewTarget (FTViewTarget: Target +0, POV +0x10)
-const int OFF_PCM_PENDINGVIEWTARGET = 0x14A0;   // .PendingViewTarget (set while a blend is running)
-const int OFF_PCM_CAMERACACHE = 0x1AE0;         // .CameraCachePrivate (FCameraCacheEntry: Timestamp, POV +0x10)
-const int OFF_POV = 0x10;
-// APlayerCameraManager.LockedFOV (not reflected; GetFOVAngle = vtable +0x6D0 reads `[rcx+0x23C]`, right
-// after DefaultFOV 0x238). When > 0 the renderer uses it instead of the view's FOV, so it is kept at 0 while the camera
-// is on and the game's value is given back at switch-off.
-const int OFF_PCM_LOCKEDFOV = 0x23C;
-const int OFF_POV_PPWEIGHT = 0x38;  // FMinimalViewInfo.PostProcessBlendWeight (reflection; settings follow at +0x40)
-
-// UpdateViewTarget: `mov rax,[rbx+0x230]` (CameraStyle); `cmp rax,[rip+NAME_Fixed]`; jne; lea rdx,[rbp+0x5C0] (saved POV)...
-static const char FIXED_PATTERN[] =
-    "48 8B 83 30 02 00 00 48 3B 05 ?? ?? ?? ?? 75 ?? 48 8D 95 C0 05 00 00 48 8D 4F 10 E8";
-// UWorld::InsertPostProcessVolume:
-// movsxd rbx,[rcx+PostProcessVolumes.Num]; ...; call [rax+18h] (the volume interface's GetProperties).
-static const char PPV_PATTERN[] =
-    "48 8B 02 4C 8B F2 48 63 99 ?? ?? ?? ?? 48 8D 54 24 20 4C 8B F9 0F 29 74 24 40 49 8B CE FF 50 18";
-static int g_offPPVolumes;  // UWorld.PostProcessVolumes (TArray of interface pointers)
-
-// Where the player's view is handed to the renderer (ULocalPlayer::CalcSceneViewInitOptions), the camera manager's
-// bGameCameraCutThisFrame (+0x27E0, bit 10) is copied: `mov ecx,[rax+27E0h]; shr ecx,0Ah; and cl,1; mov [rdi+1DCh],cl`.
-// A frame marked as a cut starts temporal anti-aliasing over, so it comes out jagged. The game's own cameras keep
-// running behind ours while the world isn't paused and can set the bit; `and cl,1` is made `and cl,0` while flying.
-static const char CUT_PATTERN[] = "8B 88 ?? ?? ?? ?? C1 E9 0A 80 E1 01 88 8F";
-static u8* g_cutMask;   // the instruction's 1
 static void stunt_find();
 static void outline_find();
 static void squash_find();
 
-static u64* g_nameFixed;        // static FName, filled the first time the engine reaches that code
-static int g_slotSetViewTarget;  // byte offset in the controller's vtable
-const int OFF_HUD_FLAGS = 0x228;  // AHUD.bShowHUD = bit 0x02 of this byte (reflection SetBitFunc: or byte [rcx+0x228],2)
-const u8 HUD_SHOW_BIT = 0x02;
-
 static bool find_freecam_code() {
-    u8* base = (u8*)GetModuleHandleW(nullptr);
-    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
-    g_imageLo = base;
-    g_imageHi = base + nt->OptionalHeader.SizeOfImage;
-    IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
-    bool ok = true;
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, s++) {
-        if (memcmp(s->Name, ".text", 5) != 0) continue;
-        u8* hit = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, FIXED_PATTERN);
-        if (!hit || hit == (u8*)1) { logf("free camera: NAME_Fixed pattern %s", hit ? "not unique" : "not found"); ok = false; }
-        else {
-            g_nameFixed = (u64*)(hit + 14 + *(int*)(hit + 10));
-            logf("free camera: NAME_Fixed static at exe+0x%llx", (u64)((u8*)g_nameFixed - base));
-        }
-        u8* cut = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, CUT_PATTERN);
-        if (!cut || cut == (u8*)1) logf("camera cuts: pattern %s; the game's stay on while flying", cut ? "not unique" : "not found");
-        else { g_cutMask = cut + 11; logf("camera cuts: flag copied to the renderer at exe+0x%llx", (u64)(cut - base)); }
-        u8* pv = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, PPV_PATTERN);
-        if (!pv || pv == (u8*)1) logf("scene post-process: InsertPostProcessVolume pattern %s (panel shows engine defaults)", pv ? "not unique" : "not found");
-        else {
-            g_offPPVolumes = *(int*)(pv + 9) - 8;  // the Num field follows the data pointer
-            logf("scene post-process: UWorld.PostProcessVolumes at +0x%x (InsertPostProcessVolume exe+0x%llx)", g_offPPVolumes, (u64)(pv - base));
-        }
-    }
-    // SetViewTargetWithBlend's exec thunk ends with `call [r8+slot]` (41 FF 90 disp32) into the controller's vtable.
-    u8* thunk = find_thunk("SetViewTargetWithBlend");
-    for (int k = 0; thunk && k < 0x200 && !(thunk[k] == 0xC3 && thunk[k + 1] == 0xCC); k++)
-        if (thunk[k] == 0x41 && thunk[k + 1] == 0xFF && thunk[k + 2] == 0x90) {
-            g_slotSetViewTarget = *(int*)(thunk + k + 3);
-            logf("free camera: SetViewTargetWithBlend thunk exe+0x%llx, vtable slot 0x%x", (u64)(thunk - base), g_slotSetViewTarget);
-            break;
-        }
-    // UGameplayStatics::IsGamePaused / SetGamePaused(WorldContext[, bool]): the last direct call in each thunk.
-    g_isPaused = (IsGamePausedFn)last_call(find_thunk("IsGamePaused"));
-    g_setPaused = (SetGamePausedFn)last_call(find_thunk("SetGamePaused"));
-    logf("free camera: IsGamePaused at exe+0x%llx, SetGamePaused at exe+0x%llx",
-         g_isPaused ? (u64)((u8*)g_isPaused - base) : 0, g_setPaused ? (u64)((u8*)g_setPaused - base) : 0);
+    bool ok = find_camera_code();
     stunt_find();
     outline_find();
     squash_find();
-    if (!g_slotSetViewTarget) { logf("free camera: SetViewTargetWithBlend not found"); ok = false; }
     return ok;
 }
 
@@ -170,22 +86,7 @@ static bool find_freecam_code() {
 // Written into the view's FMinimalViewInfo.PostProcessSettings (+0x40) with their bOverride_ bits every frame. The previous
 // camera's settings are noted when the camera goes on and are the starting point (KeepLook=1), or only the rows changed
 // here apply (KeepLook=0).
-const int OFF_ACTOR_ROOT = 0x130;      // AActor.RootComponent
-const int OFF_SCENE_LOCATION = 0x1D0;  // USceneComponent.ComponentToWorld's translation (as K2_GetActorLocation reads it)
-const int OFF_PP_BLENDABLES = 0x550;   // FPostProcessSettings.WeightedBlendables.Array (16-byte {Weight, Object})
-const int OFF_POV_PP = 0x40;
-enum RowKind { K_SPEED, K_FOV, K_ROLL, K_FREE, K_LOOK, K_PAUSE, K_DOF, K_PP, K_VEC, K_BLUR, K_AF, K_SL, K_SLI };
-struct Row {
-    const wchar_t* cat;
-    const wchar_t* name;
-    RowKind kind;
-    int off;            // field offset in FPostProcessSettings
-    int bitByte; u8 bitMask;
-    float lo, hi, step;  // step: added per press (multiplied for `mul`); Shift = 5 steps
-    float def;           // shown when the field isn't overridden. Picture rows: the engine's own default
-    const wchar_t* fmt;
-    bool mul;
-};
+const RowKind K_SL = K_OWN, K_SLI = RowKind(K_OWN + 1);
 static constexpr Row ROWS[] = {
     {L"Camera", L"Speed", K_SPEED, 0, 0, 0, 1, 100000000, 1.25f, 1000, L"%.1f m/s", true},   // cm/s, shown in m/s
     {L"Camera", fc::LOOK_ROW, K_LOOK, 0, 0, 0, 0, 0, 0, 0, nullptr},
@@ -261,15 +162,11 @@ static struct {
 
 static void stunt_find() {
     u8* base = g_imageLo;
-    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
-    IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
     u8* f[3] = {};
     const char* pat[3] = {MIDCREATE_PATTERN, MIDSCALAR_PATTERN, FNAME_PATTERN};
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, s++)
-        if (memcmp(s->Name, ".text", 5) == 0)
-            for (int k = 0; k < 3; k++) f[k] = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, pat[k]);
-    for (int k = 0; k < 3; k++)
-        if (!f[k] || f[k] == (u8*)1) { logf("stunt lines: function %d %s; rows unavailable", k, f[k] ? "not unique" : "not found"); return; }
+    const char* what[3] = {"stunt lines (rows unavailable): Create", "stunt lines (rows unavailable): SetScalarParameterValue",
+                           "stunt lines (rows unavailable): FName"};
+    for (int k = 0; k < 3; k++) if (!(f[k] = find_code_pattern(pat[k], what[k]))) return;
     SL.create = (MidCreateFn)f[0]; SL.scalar = (MidScalarFn)f[1]; SL.fname = (FNameFn)f[2];
     logf("stunt lines: functions at exe+0x%llx, +0x%llx, +0x%llx", (u64)(f[0] - base), (u64)(f[1] - base), (u64)(f[2] - base));
 }
@@ -351,17 +248,12 @@ static const char MATBLEND_PATTERN[] =      // UMaterialInterface::OverrideBlend
 static struct { u8* fn; struct { u8* mat; void* vt; } moved[16]; int n; } OL;
 
 static void outline_find() {
-    u8* base = g_imageLo;
-    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
-    IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
-    u8* f = nullptr;
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, s++)
-        if (memcmp(s->Name, ".text", 5) == 0) f = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, MATBLEND_PATTERN);
+    u8* f = find_code_pattern(MATBLEND_PATTERN, "outlines");
     // where it reads the location: movzx eax, byte [rdi+20Eh]
     static const u8 READ[] = {0x0F, 0xB6, 0x87, OFF_MAT_LOCATION & 0xFF, OFF_MAT_LOCATION >> 8, 0, 0};
-    if (!f || f == (u8*)1 || memcmp(f + 0xC3, READ, sizeof READ) != 0) { logf("outlines: engine function not found; they stay sharp"); return; }
+    if (!f || memcmp(f + 0xC3, READ, sizeof READ) != 0) { logf("outlines: engine function not found; they stay sharp"); return; }
     OL.fn = f;
-    logf("outlines: engine function at exe+0x%llx", (u64)(f - base));
+    logf("outlines: engine function at exe+0x%llx", (u64)(f - g_imageLo));
 }
 
 static void outline_move(void* obj) {
@@ -423,15 +315,10 @@ typedef bool (*MpcScalarFn)(void* instance, u64 name, float v);   // does nothin
 static struct { MpcScalarFn set; u64 nDepth, nFov; bool on; } SQ;
 
 static void squash_find() {
-    u8* base = g_imageLo;
-    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
-    IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
-    u8* f = nullptr;
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, s++)
-        if (memcmp(s->Name, ".text", 5) == 0) f = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, MPCSCALAR_PATTERN);
-    if (!f || f == (u8*)1 || !SL.fname) { logf("player's depth: engine function %s; the player stays blurred", f == (u8*)1 ? "not unique" : "not found"); return; }
+    u8* f = find_code_pattern(MPCSCALAR_PATTERN, "player's depth");
+    if (!f || !SL.fname) { logf("player's depth: engine function not found; the player stays blurred"); return; }
     SQ.set = (MpcScalarFn)f;
-    logf("player's depth: engine function at exe+0x%llx", (u64)(f - base));
+    logf("player's depth: engine function at exe+0x%llx", (u64)(f - g_imageLo));
 }
 
 // The field of view the picture really has across, in degrees. As in the renderer's FMinimalViewInfo projection: with the game's
@@ -496,107 +383,17 @@ static bool row_off(int i) {
     return false;
 }
 
-static void pp_snapshot(u8* pov) {
-    u8* pp = pov + OFF_POV_PP;
-    P.snapW = *(float*)(pov + OFF_POV_PPWEIGHT);
-    pp_snapshot_rows(pp);
-    // Its post-process materials: dropped (weight 0), since they can be short-lived (damage, slow motion) and would stay
-    // for as long as the camera is on. Only matters once the view's post-process weight is 1.
+// The previous camera's post-process materials are all dropped: they can be short-lived (damage, slow motion).
+static bool keep_blendable(void*, void*) { return false; }
+static bool own_rows_need_weight() { return false; }
+static void write_blendables(u8* pp) {
     BlendArray* a = (BlendArray*)(pp + OFF_PP_BLENDABLES);
-    P.snapBlendN = 0;
-    for (int i = 0; i < a->num && P.snapBlendN < 16; i++, P.snapBlendN++) {
-        P.snapBlend[P.snapBlendN] = a->data[i];
-        logf("previous camera's post-process material %p weight %.2f: dropped", a->data[i].obj, a->data[i].w);
-    }
-}
-
-static bool any_set() {
-    for (int i = 0; i < NROWS; i++) if (P.set[i] && is_pp_row(i)) return true;
-    return false;
-}
-
-// Rebuild the managed part of a view's post-process from the snapshot + the rows changed here.
-static void pp_apply(u8* pov) {
-    u8* pp = pov + OFF_POV_PP;
-    pp_write_rows(pp);
-    *(float*)(pov + OFF_POV_PPWEIGHT) = any_set() ? 1.0f : (C.keepPP ? P.snapW : 0.0f);
-    BlendArray* a = (BlendArray*)(pp + OFF_PP_BLENDABLES);   // the previous camera's materials (pp_snapshot)
     for (int i = 0; i < a->num; i++)
         for (int k = 0; k < P.snapBlendN; k++)
             if (a->data[i].obj == P.snapBlend[k].obj) a->data[i].w = 0;
 }
 
-// Autofocus distance: camera to the pawn's root component (ComponentToWorld translation at +0x10).
-static void af_update(void* pc) {
-    void* pawn = rd(pc, OFF_CONTROLLER_PAWN);
-    void* root = looks_alive(pawn) ? rd(pawn, OFF_ACTOR_ROOT) : nullptr;
-    bool was = AF.avail;
-    AF.avail = looks_alive(root);
-    if (pawn != AF.pawn) { AF.pawn = pawn; logf("autofocus: pawn %p (vtable exe+0x%llx), root %p", pawn, vt_of(pawn), root); }
-    if (AF.avail) {
-        float* t = (float*)((u8*)root + OFF_SCENE_LOCATION);
-        float dx = t[0] - C.x, dy = t[1] - C.y, dz = t[2] - C.z;
-        float d = sqrtf(dx * dx + dy * dy + dz * dz);
-        AF.dist = d < ROWS[R_FD].lo ? ROWS[R_FD].lo : d > ROWS[R_FD].hi ? ROWS[R_FD].hi : d;
-        static ULONGLONG lastLog;
-        if (af_on() && GetTickCount64() - lastLog > 2000) {
-            lastLog = GetTickCount64();
-            logf("autofocus: distance %.0f, camera (%.0f %.0f %.0f) fov %.1f, player (%.0f %.0f %.0f), blur intensity %.2f", d,
-                 C.x, C.y, C.z, C.fov, t[0], t[1], t[2], row_value(R_BLUR));
-        }
-    }
-    if (AF.avail != was) fc::panelRedraw();
-}
-
-// Left / right on the selected row (dir -1 / +1), n steps (1, 5 or 0.2).
-static void row_change(int i, int dir, float n) {
-    const Row& r = ROWS[i];
-    float v = row_value(i);
-    switch (r.kind) {
-    case K_DOF: case K_AF: case K_FREE: case K_SL: v = v ? 0.0f : 1.0f; break;
-    default:
-        if (r.mul) v *= powf(r.kind == K_SPEED ? fc::K.wheelStep : r.step, (float)(dir * n));
-        else {
-            v += r.step * dir * n;
-            if (fabsf(v) < r.step * 0.01f) v = 0;   // rounding: no "-0.0"
-        }
-        if (r.kind == K_ROLL) v = fc::K.freeRotation ? remainderf(v, 360) : (float)fc::capRoll(v);   // free: on round past 180
-        if (v < r.lo) v = r.lo;
-        if (v > r.hi) v = r.hi;
-    }
-    if (r.kind == K_SPEED) C.speed = v;
-    else if (r.kind == K_FOV) C.fov = v;
-    else if (r.kind == K_ROLL) C.roll = v;
-    else if (r.kind == K_FREE) { fc::K.freeRotation = v != 0; logf("free rotation %s", v != 0 ? "on" : "off"); }
-    else { P.val[i] = v; P.set[i] = true; }
-    // changing the distance or intensity of a depth of field that's off switches it on
-    if ((i == R_FD || i == R_BLUR) && row_value(R_DOF) == 0) { P.val[R_DOF] = 1; P.set[R_DOF] = true; }
-    if (i == R_SLI && row_value(R_SL) == 0) { P.val[R_SL] = 1; P.set[R_SL] = true; }
-    // autofocus on switches depth of field on; a manual focal distance (starting from the auto one) ends it
-    if (i == R_AF && v != 0 && row_value(R_DOF) == 0) { P.val[R_DOF] = 1; P.set[R_DOF] = true; }
-    if (i == R_FD && P.set[R_AF]) P.val[R_AF] = 0;
-}
-
-// ---- the panel (fc_panel.h) ----
-static void row_text(int i, wchar_t* v, int n) {
-    float x = row_value(i);
-    RowKind k = ROWS[i].kind;
-    if (k == K_DOF || k == K_AF || k == K_FREE || k == K_SL) wcscpy_s(v, n, x ? L"On" : L"Off");
-    else swprintf(v, n, k == K_BLUR ? fc::blurFmt(x) : ROWS[i].fmt, k == K_SPEED ? x / 100 : x);
-    if (i == R_FD && af_on()) wcscat_s(v, n, L"  (auto)");
-}
-static void panel_init() {
-    static const wchar_t *names[NROWS], *cats[NROWS];
-    for (int i = 0; i < NROWS; i++) { names[i] = ROWS[i].name; cats[i] = ROWS[i].cat; }
-    fc::PanelDef& d = fc::P.def;
-    d.game = L"Severed Steel";
-    d.rows = NROWS; d.rowName = names; d.rowCat = cats;
-    d.text = row_text; d.change = row_change; d.reset = row_reset; d.edited = row_edited;
-    d.off = row_off;
-    d.view = panel_view; d.status = panel_status;
-    d.paused = [] { return g_paused; }; d.togglePause = toggle_pause;
-    d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
-}
+static void own_row_changed(int i) { if (i == R_SLI) switch_on(R_SL); }
 
 // ---- opening, flying, closing (fc_unreal_fly.h) ----
 const bool PAUSE_AFTER_LEVEL_CHANGE = false;
@@ -676,6 +473,12 @@ static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) 
     return false;
 }
 
+const u32 RVA_IAT_PEEKMESSAGE = 0;   // by name
+static void (*const PRINT_SCREEN)() = screenshot;
+#include "fc_unreal_start.h"
+
+static void panel_init() { panel_setup(L"Severed Steel").off = row_off; }
+
 static DWORD WINAPI worker(void*) {
     load_settings();
     fc::pad::start();
@@ -684,21 +487,9 @@ static DWORD WINAPI worker(void*) {
     fc::blurLimitFind();
     panel_init();
     g_ok = found && hook_peek();
-    for (;;) {
-        HWND h = nullptr;
-        EnumWindows(find_window, (LPARAM)&h);
-        if (h && h != g_hwnd) {
-            WNDPROC prev = (WNDPROC)SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)wndproc);
-            if (prev) {
-                g_orig = prev;
-                g_hwnd = h;
-                g_gameThread = GetWindowThreadProcessId(h, nullptr);
-                fc::pad::unreal::start(h, 17);   // OnControllerAnalog's place (from the XInput poller, exe+0x1B392A8: calls +0x88, +0x90, +0x98)
-                logf("hooked game window %p; keys from %ls\\settings.ini / %s.ini", h, fc::g_settingsDir, GAME_ID);
-            }
-        }
-        Sleep(1000);
-    }
+    // OnControllerAnalog's place (from the XInput poller, exe+0x1B392A8: calls +0x88, +0x90, +0x98), the handler's offset
+    watch_window(GAME_ID, 17, 0x18);
+    return 0;
 }
 
 // ---- stand-in dsound.dll: pass every call on to the original ----
@@ -707,7 +498,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(GAME_ID);
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", SeveredSteel dsound.dll build 22 loaded (common code v%d)", FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", SeveredSteel dsound.dll build 23 loaded (common code v%d)", FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("dsound");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

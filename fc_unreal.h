@@ -7,7 +7,8 @@
 // The Unreal headers use the game's names directly (offsets, panel rows, camera state C), which is why they aren't in
 // namespace fc and are included in the middle of freecam.cpp. A missing name is a compile error. Order:
 //   offsets -> fc_unreal.h -> panel rows (and P for 417) -> fc_unreal_417.h or fc_unreal_426.h -> the game's own part, ending with
-//   its steps for fc_unreal_fly.h (game_opening, game_frame, ...) -> fc_unreal_fly.h -> window hook, start-up
+//   its steps for fc_unreal_fly.h (game_opening, game_frame, ...) -> fc_unreal_fly.h -> fc_unreal_start.h -> start-up
+// For 4.26 and 4.27 fc_unreal_426_engine.h has the offsets and includes this file.
 // 417 is for 4.17 to 4.21 and Jedi: Survivor's 4.26, 426 for 4.26 and 4.27. Games that hold the view through the view target (all but the two Jedi games) also
 // use fc_unreal_target.h: 426 includes it, a 417 game does so itself.
 #pragma once
@@ -91,6 +92,22 @@ struct PPVProps { u8* settings; float priority, blendRadius, blendWeight; u8 ena
 typedef PPVProps* (*PPVGetProps_t)(void* self, PPVProps* out);
 typedef bool (*PPVEncompasses_t)(void* self, const float* point, float sphereRadius, float* outDist);
 
+// How much a volume counts at the camera's place, 0 = not at all (UWorld::AddPostProcessingSettings' rule); fills in its properties.
+static float volume_weight(void* v, PPVProps* pr) {
+    void** vt = *(void***)v;
+    *pr = {};
+    ((PPVGetProps_t)vt[3])(v, pr);
+    if (!pr->enabled || !pr->settings) return 0;
+    float w = pr->blendWeight < 0 ? 0 : pr->blendWeight > 1 ? 1 : pr->blendWeight;
+    if (!pr->unbound) {
+        float pt[3] = {C.x, C.y, C.z}, dist = 0;
+        ((PPVEncompasses_t)vt[2])(v, pt, 0.0f, &dist);
+        if (dist < 0 || dist > pr->blendRadius) return 0;
+        if (pr->blendRadius >= 1) w *= 1 - dist / pr->blendRadius;
+    }
+    return w;
+}
+
 // ---- finding code ----
 // "48 8B ?? 0F" -> bytes, -1 for ??.
 static int parse_bytes(const char* pat, int* out) {
@@ -118,6 +135,22 @@ static u8* find_pattern(u8* start, size_t size, const char* pat) {
         }
     }
     return hit;
+}
+
+static void image_bounds() {
+    g_imageLo = (u8*)GetModuleHandleW(nullptr);
+    g_imageHi = g_imageLo + ((IMAGE_NT_HEADERS*)(g_imageLo + ((IMAGE_DOS_HEADER*)g_imageLo)->e_lfanew))->OptionalHeader.SizeOfImage;
+}
+// Where the pattern is in the exe's code; null (and a log line about `what`) unless it is in exactly one place.
+static u8* find_code_pattern(const char* pat, const char* what) {
+    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(g_imageLo + ((IMAGE_DOS_HEADER*)g_imageLo)->e_lfanew);
+    IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
+    u8* hit = nullptr;
+    for (int i = 0; i < nt->FileHeader.NumberOfSections && !hit; i++)
+        if (memcmp(s[i].Name, ".text", 6) == 0) hit = find_pattern(g_imageLo + s[i].VirtualAddress, s[i].Misc.VirtualSize, pat);
+    if (hit && hit != (u8*)1) return hit;
+    logf("%s: code pattern %s", what, hit ? "not unique" : "not found");
+    return nullptr;
 }
 
 static void* rd(void* obj, int off) { return *(void**)((u8*)obj + off); }

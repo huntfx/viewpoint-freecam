@@ -119,17 +119,8 @@ static void scene_update_raw() {
         for (int k = 0; k < num && data; k++) {
             void* v = data[k];
             if (!is_ppv(v)) continue;
-            void** vt = *(void***)v;
-            PPVProps pr = {};
-            ((PPVGetProps_t)vt[3])(v, &pr);
-            if (!pr.enabled || !pr.settings) continue;
-            float w = pr.blendWeight < 0 ? 0 : pr.blendWeight > 1 ? 1 : pr.blendWeight;
-            if (!pr.unbound) {
-                float pt[3] = {C.x, C.y, C.z}, dist = 0;
-                ((PPVEncompasses_t)vt[2])(v, pt, 0.0f, &dist);
-                if (dist < 0 || dist > pr.blendRadius) continue;
-                if (pr.blendRadius >= 1) w *= 1 - dist / pr.blendRadius;
-            }
+            PPVProps pr;
+            float w = volume_weight(v, &pr);
             if (w <= 0) continue;
             used++;
             lens_blend(lens, pr.settings, w);
@@ -534,48 +525,4 @@ static BOOL WINAPI peek_hook(LPMSG m, HWND h, UINT lo, UINT hi, UINT rm) {
     return got;
 }
 
-// While the free camera is on: hide its keys and mouse controls from the game. Returns true if swallowed.
-static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) {
-    if (esc_rest(msg, wp, lp)) { *res = 0; return true; }
-    if (!C.on) return false;
-    *res = 0;
-    switch (msg) {
-    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: {   // SYS: with Alt held (slow)
-        bool press = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-        if ((int)wp == fc::K.exit && (msg == WM_KEYDOWN || msg == WM_KEYUP)) {
-            if (msg == WM_KEYDOWN && !(lp & (1 << 30))) { escHeld = true; freecam_off("Esc"); }
-            return true;
-        }
-        if (press) {
-            bool first = !(lp & (1 << 30));
-            if ((int)wp == fc::K.panel && first && msg == WM_KEYDOWN) fc::panelToggle();
-            fc::panelKeyDown((int)wp, !first);
-        }
-        return is_cam_key(wp) || wp == VK_MENU;   // Alt+F4 etc. still pass
-    }
-    case WM_CHAR:
-        return wp && wp < 128 && strchr("wasdqezxrWASDQEZXR \t", (int)wp);
-    // Right button: hidden from the game (MouseLook=hold looks while it is held).
-    case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
-        return true;
-    case WM_MOUSEMOVE:
-        return C.looking;
-    case WM_MOUSEWHEEL:
-        speed_notches((float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
-        return true;
-    case WM_INPUT: {
-        if (!C.looking) return false;
-        RAWINPUT ri;
-        UINT size = sizeof ri;
-        if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) != (UINT)-1 &&
-            ri.header.dwType == RIM_TYPEMOUSE && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
-            C.dx += ri.data.mouse.lLastX;
-            C.dy += ri.data.mouse.lLastY;
-            *res = DefWindowProcW(h, msg, wp, lp);
-            return true;
-        }
-        return false;
-    }
-    }
-    return false;
-}
+static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) { return camera_input(h, msg, wp, lp, res); }

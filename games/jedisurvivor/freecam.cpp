@@ -236,7 +236,7 @@ typedef u8 VisValue;
 static void toggle_pause() {
     __try {
         void* vp = nullptr;
-        void* pc = local_controller(&vp);
+        void* pc = g_ok ? local_controller(&vp) : nullptr;
         if (!pc) return;
         bool want = !g_isPaused(pc);
         g_setPaused(pc, want);
@@ -274,17 +274,6 @@ static int panel_status(fc::PanelLine* o, int max) {
         o[n++].color = fc::col::status;
     }
     return n;
-}
-static void panel_init() {
-    static const wchar_t *names[NROWS], *cats[NROWS];
-    for (int i = 0; i < NROWS; i++) { names[i] = ROWS[i].name; cats[i] = ROWS[i].cat; }
-    fc::PanelDef& d = fc::P.def;
-    d.game = L"Jedi: Survivor";
-    d.rows = NROWS; d.rowName = names; d.rowCat = cats;
-    d.text = row_text; d.change = row_change; d.reset = row_reset; d.edited = row_edited;
-    d.view = panel_view; d.status = panel_status; d.statusMax = 1;
-    d.paused = [] { return g_paused; }; d.togglePause = toggle_pause;
-    d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
 }
 
 // ---- holding the view (fc_unreal_fly.h) ----
@@ -570,15 +559,6 @@ static void game_closing(void* vp, void*, bool here) {
 
 #include "fc_unreal_fly.h"
 
-static bool hook_peek() {
-    void** slot = (void**)(g_imageLo + RVA_IAT_PEEKMESSAGE);
-    if (!*slot || !fc::moduleAt(*slot)) { logf("PeekMessageW's import slot holds %p, not a function: camera not started", *slot); return false; }
-    g_realPeek = (PeekMessageWFn)*slot;
-    bool ok = fc::replacePointer(slot, (void*)peek_hook);
-    logf("PeekMessageW import (%s) %s", fc::Where((void*)g_realPeek).text, ok ? "hooked" : "NOT hooked");
-    return ok;
-}
-
 static void screenshot() {
     if (!g_ok) return;
     wchar_t w[256];
@@ -586,48 +566,20 @@ static void screenshot() {
     if (w[0]) run_cmd(w);
 }
 
-static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    if ((msg == WM_KEYDOWN || msg == WM_KEYUP) && is_action_key(wp)) {
-        if (msg == WM_KEYDOWN && !(lp & (1 << 30))) {
-            if ((int)wp == fc::K.open) {
-                open_pressed("F5");
-            } else if (g_ok) {
-                toggle_pause();
-            }
-        }
-        return 0;  // the game does not see the camera's keys (Open, Pause)
-    }
-    // Print Screen: Windows normally sends only the key-up to apps, so act on that.
-    if (wp == VK_SNAPSHOT && (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP)) {
-        if (msg == WM_KEYUP || msg == WM_SYSKEYUP) screenshot();
-        return 0;
-    }
-    LRESULT res;
-    if (freecam_input(h, msg, wp, lp, &res)) return res;
-    return CallWindowProcW(g_orig, h, msg, wp, lp);
-}
+static void (*const PRINT_SCREEN)() = screenshot;
+#include "fc_unreal_start.h"
+
+static void panel_init() { panel_setup(L"Jedi: Survivor").statusMax = 1; }
+
+// Only once the window exists: until then EA's wrapper may still be unpacking the code.
+static void window_found() { fc::blurLimitFind(); g_ok = find_code() && hook_peek(); }
 
 static DWORD WINAPI worker(void*) {
     panel_init();
     load_settings();
     fc::pad::start();
-    for (;;) {
-        HWND h = nullptr;
-        EnumWindows(find_window, (LPARAM)&h);
-        if (h && h != g_hwnd) {
-            WNDPROC prev = (WNDPROC)SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)wndproc);
-            if (prev) {
-                g_orig = prev;
-                g_hwnd = h;
-                g_gameThread = GetWindowThreadProcessId(h, nullptr);
-                static bool looked;   // only now: until the window exists EA's wrapper may still be unpacking the code
-                if (!looked) { looked = true; fc::blurLimitFind(); g_ok = find_code() && hook_peek(); }
-                fc::pad::unreal::start(h, 17, 0x18);   // OnControllerAnalog's place, the handler's offset
-                logf("hooked game window %p; keys from %ls\\settings.ini / %s.ini", h, fc::g_settingsDir, game_id());
-            }
-        }
-        Sleep(1000);
-    }
+    watch_window(game_id(), 17, 0x18, window_found);   // OnControllerAnalog's place, the handler's offset
+    return 0;
 }
 
 // ---- stand-in xinput1_3.dll: pass every call on to the original ----
@@ -636,7 +588,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 4 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 5 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

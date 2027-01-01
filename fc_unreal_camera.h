@@ -13,6 +13,8 @@ static void freecam_frame();   // once per frame on the game thread, before the 
 static void write_view(void* pcm);
 // Written by each game:
 static void toggle_pause();
+static void speed_notches(float notches);   // the mouse wheel
+static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res);   // true if kept from the game (camera_input, or its own)
 
 static float cache_time(void* pcm) { return *(float*)((u8*)pcm + OFF_PCM_CAMERACACHE); }  // FCameraCacheEntry.TimeStamp
 
@@ -82,4 +84,50 @@ static fc::Controls read_controls() {
     if (in.pause) toggle_pause();
     fc::panelPoll(in);
     return in;
+}
+
+// While the free camera is on: hide its keys and mouse controls from the game. Returns true if swallowed.
+static bool camera_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) {
+    if (esc_rest(msg, wp, lp)) { *res = 0; return true; }
+    if (!C.on) return false;
+    *res = 0;
+    switch (msg) {
+    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: {   // SYS: with Alt held (slow)
+        bool press = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+        if ((int)wp == fc::K.exit && (msg == WM_KEYDOWN || msg == WM_KEYUP)) {
+            if (msg == WM_KEYDOWN && !(lp & (1 << 30))) { escHeld = true; freecam_off("Esc"); }
+            return true;
+        }
+        if (press) {
+            bool first = !(lp & (1 << 30));
+            if ((int)wp == fc::K.panel && first && msg == WM_KEYDOWN) fc::panelToggle();
+            fc::panelKeyDown((int)wp, !first);
+        }
+        return is_cam_key(wp) || wp == VK_MENU;   // Alt+F4 etc. still pass
+    }
+    case WM_CHAR:
+        return wp && wp < 128 && strchr("wasdqezxrWASDQEZXR \t", (int)wp);
+    // Right button: hidden from the game (MouseLook=hold looks while it is held).
+    case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
+        return true;
+    case WM_MOUSEMOVE:
+        return C.looking;
+    case WM_MOUSEWHEEL:
+        speed_notches((float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
+        return true;
+    case WM_INPUT: {
+        if (!C.looking) return false;
+        RAWINPUT ri;
+        UINT size = sizeof ri;
+        if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) != (UINT)-1 &&
+            ri.header.dwType == RIM_TYPEMOUSE && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+            C.dx += ri.data.mouse.lLastX;
+            C.dy += ri.data.mouse.lLastY;
+            *res = DefWindowProcW(h, msg, wp, lp);
+            return true;
+        }
+        return false;
+    }
+    }
+    return false;
 }

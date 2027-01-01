@@ -63,7 +63,7 @@ typedef unsigned int u32;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 15;
+static const int BUILD = 16;
 
 // ---- places in the game's code and data (offsets from the exe's base) ----
 // Functions F_, calls CALL_, pause checks GATE_ and so on are in the code, G_ in the data: values in places.h.
@@ -131,7 +131,6 @@ static struct {
     bool pausedByUs;
     int pauseIn;               // frames until the pause that comes with opening the camera (0 = none due)
     DWORD lostSince;           // the game has had no camera of its own since then (0 = it has one)
-    DWORD offAt;               // when the camera last went off
     LARGE_INTEGER last;
     volatile LONG mx, my, wheel;   // raw mouse counts and wheel units since the last frame (window procedure)
 } C;
@@ -159,10 +158,8 @@ static bool camera_key(UINT vk) {
 }
 
 // Whether the game must not see this key press. Key-ups always pass, so nothing stays held down in the game.
-static bool hold_back(UINT vk, LPARAM lp) {
-    if ((int)vk == fc::K.open || (C.on && camera_key(vk))) return true;
-    // The press that closed the camera can arrive after it did, and repeats while held: Esc would open the pause menu.
-    return (int)vk == fc::K.exit && C.offAt && ((lp & 0x40000000) || GetTickCount() - C.offAt < 300);
+static bool hold_back(UINT vk) {
+    return (int)vk == fc::K.open || (C.on && camera_key(vk)) || ((int)vk == fc::K.exit && fc::exitKeyHidden());
 }
 
 static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -187,7 +184,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (C.on && LOWORD(lp) == HTCLIENT) { SetCursor(nullptr); return TRUE; }
         break;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
-        if (hold_back((UINT)wp, lp)) return 0;
+        if (hold_back((UINT)wp)) return 0;
         break;
     case WM_CHAR: case WM_SYSCHAR:
     case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN: case WM_XBUTTONDOWN:
@@ -764,7 +761,6 @@ static void turn_on(void* mgr, void* src) {
 static void turn_off(void* mgr, const char* why) {
     if (!C.on) return;
     C.on = false;
-    C.offAt = GetTickCount();
     field<u8>(mgr, M_USE_FREE) = 0;
     if (C.pausedByUs) set_pause(false);
     logf("camera off (%s)", why);

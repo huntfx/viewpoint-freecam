@@ -11,9 +11,7 @@
 // thread, so on F5 the window procedure can call engine code safely:
 //   PC = GEngine->GameViewport->GameInstance->LocalPlayers[0]->PlayerController
 //   ExecuteConsoleCommand(GameViewport, "<command>", PC)   (Pause, HighResShot)
-// Offsets come from the exe's reflection tables (UPROPERTY offsets), identical in Redout 1 and 2:
-//   UEngine.GameViewport 0x780, UGameViewportClient.GameInstance 0x80, UGameInstance.LocalPlayers 0x38,
-//   UPlayer.PlayerController 0x30, ULocalPlayer.ViewportClient 0x70 (checked == GameViewport).
+// The engine's offsets and code patterns, identical in Redout 1 and 2, are in fc_unreal_426_engine.h.
 // Settings: %APPDATA%\viewpoint-freecam\settings.ini (shared keys) + <game>.ini; log: %LOCALAPPDATA%\viewpoint-freecam\logs\<game>.log
 // (common/viewpoint-freecam/fc_settings.h, fc_log.h).
 #include <windows.h>
@@ -33,24 +31,7 @@ typedef unsigned int u32;
 
 extern "C" void* g_real[];
 
-// ---- engine access ----
-const int OFF_ENGINE_GAMEVIEWPORT = 0x780;
-const int OFF_VIEWPORT_GAMEINSTANCE = 0x80;
-const int OFF_GAMEINSTANCE_LOCALPLAYERS = 0x38;
-const int OFF_PLAYER_PLAYERCONTROLLER = 0x30;
-const int OFF_LOCALPLAYER_VIEWPORTCLIENT = 0x70;
-const int OFF_VIEWPORT_WORLD = 0x78;
-
-#include "fc_unreal.h"
-
-// ExecuteConsoleCommand's start; bytes 0x1b.. are `mov rcx, [rip+disp32]` loading GEngine.
-// Found in Redout 2 (0x1434DCBE0) and Redout 1 (0x142DF7190).
-static const char EXEC_PATTERN[] =
-    "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B FA 49 8B D8 48 8B D1 45 33 C0 "
-    "48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B F0 48 85 DB 75 ?? 48 85 C0 74 ?? 48 8B C8 E8";
-
-const int OFF_PC_MYHUD = 0x2B0;         // APlayerController.MyHUD (reflection)
-const int OFF_CONTROLLER_PAWN = 0x250;  // AController.Pawn (reflection)
+#include "fc_unreal_426_engine.h"
 
 // Pause key / panel row: the engine's Pause exec on the local controller (AGameModeBase allows pausing in standalone).
 static void toggle_pause() {
@@ -106,91 +87,19 @@ static void load_settings() {   // called once
 //      the DLL writes its own position / rotation / FOV into ViewTarget.POV and the camera cache.
 // Input is read by the DLL (keys polled, mouse deltas from raw input), not through Unreal, so it works
 // in menus too; the keys used are hidden from the game while the camera is on.
-const int OFF_PC_CAMERAMANAGER = 0x2B8;         // APlayerController.PlayerCameraManager (reflection)
-const int OFF_PCM_CAMERASTYLE = 0x230;          // APlayerCameraManager.CameraStyle (FName; from UpdateViewTarget's code)
-const int OFF_PCM_VIEWTARGET = 0xE90;           // APlayerCameraManager.ViewTarget (FTViewTarget: Target +0, POV +0x10)
-const int OFF_PCM_PENDINGVIEWTARGET = 0x14A0;   // .PendingViewTarget (set while a blend is running)
-const int OFF_PCM_CAMERACACHE = 0x1AE0;         // .CameraCachePrivate (FCameraCacheEntry: Timestamp, POV +0x10)
-const int OFF_POV = 0x10;
-// APlayerCameraManager.LockedFOV (not reflected; GetFOVAngle = vtable +0x6D0 reads `[rcx+0x23C]` in both games, right
-// after DefaultFOV 0x238). When > 0 the renderer uses it instead of the view's FOV. Redout 1 sets it when the game
-// is unpaused (F6 with the free camera on zoomed in, 2026-12-22; that it's this field is inferred), so it is
-// kept at 0 while the camera is on and the game's value is given back at switch-off (build 13).
-const int OFF_PCM_LOCKEDFOV = 0x23C;
-const int OFF_POV_PPWEIGHT = 0x38;  // FMinimalViewInfo.PostProcessBlendWeight (reflection; settings follow at +0x40)
-
-// UpdateViewTarget: `mov rax,[rbx+0x230]` (CameraStyle); `cmp rax,[rip+NAME_Fixed]`; jne; lea rdx,[rbp+0x5C0] (saved POV)...
-// Redout 2: 0x1436A5990, Redout 1: 0x142FC0990.
-static const char FIXED_PATTERN[] =
-    "48 8B 83 30 02 00 00 48 3B 05 ?? ?? ?? ?? 75 ?? 48 8D 95 C0 05 00 00 48 8D 4F 10 E8";
-// UWorld::InsertPostProcessVolume (Redout 1 0x1431B6488, Redout 2 0x14389C318, unique in each):
-// movsxd rbx,[rcx+PostProcessVolumes.Num]; ...; call [rax+18h] (the volume interface's GetProperties). Build 13.
-static const char PPV_PATTERN[] =
-    "48 8B 02 4C 8B F2 48 63 99 ?? ?? ?? ?? 48 8D 54 24 20 4C 8B F9 0F 29 74 24 40 49 8B CE FF 50 18";
-static int g_offPPVolumes;  // UWorld.PostProcessVolumes (TArray of interface pointers)
-
-// Where the player's view is handed to the renderer (ULocalPlayer::CalcSceneViewInitOptions), the camera manager's
-// bGameCameraCutThisFrame (+0x27E0, bit 10) is copied: `mov ecx,[rax+27E0h]; shr ecx,0Ah; and cl,1; mov [rdi+1DCh],cl`.
-// A frame marked as a cut starts temporal anti-aliasing over, so it comes out jagged. The game's own cameras keep
-// running behind ours while the world isn't paused and can set the bit; `and cl,1` is made `and cl,0` while flying.
-static const char CUT_PATTERN[] = "8B 88 ?? ?? ?? ?? C1 E9 0A 80 E1 01 88 8F";
-static u8* g_cutMask;   // the instruction's 1
-
-static u64* g_nameFixed;        // static FName, filled the first time the engine reaches that code
-static int g_slotSetViewTarget;  // byte offset in the controller's vtable
-const int OFF_HUD_FLAGS = 0x228;  // AHUD.bShowHUD = bit 0x02 of this byte (reflection SetBitFunc: or byte [rcx+0x228],2)
-const u8 HUD_SHOW_BIT = 0x02;
-
 // Redout 2 (exe name Redout2-*.exe)? Redout 1 has the same engine and the same core camera code, but no
 // photo mode and none of Redout 2's game classes, so the Redout 2-only parts (fixed exe addresses) stay off.
 static bool g_r2;
 
+void fx_init(u8* base);
 static bool find_freecam_code() {
-    u8* base = (u8*)GetModuleHandleW(nullptr);
-    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
-    g_imageLo = base;
-    g_imageHi = base + nt->OptionalHeader.SizeOfImage;
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     const wchar_t* exeName = wcsrchr(exe, L'\\') ? wcsrchr(exe, L'\\') + 1 : exe;
     g_r2 = _wcsnicmp(exeName, L"Redout2", 7) == 0;
     logf("game: %ls (%s)", exeName, g_r2 ? "Redout 2" : "not Redout 2: photo-mode rows and race-camera watch off");
-    IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
-    bool ok = true;
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, s++) {
-        if (memcmp(s->Name, ".text", 5) != 0) continue;
-        u8* hit = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, FIXED_PATTERN);
-        if (!hit || hit == (u8*)1) { logf("free camera: NAME_Fixed pattern %s", hit ? "not unique" : "not found"); ok = false; }
-        else {
-            g_nameFixed = (u64*)(hit + 14 + *(int*)(hit + 10));
-            logf("free camera: NAME_Fixed static at exe+0x%llx", (u64)((u8*)g_nameFixed - base));
-        }
-        u8* cut = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, CUT_PATTERN);
-        if (!cut || cut == (u8*)1) logf("camera cuts: pattern %s; the game's stay on while flying", cut ? "not unique" : "not found");
-        else { g_cutMask = cut + 11; logf("camera cuts: flag copied to the renderer at exe+0x%llx", (u64)(cut - base)); }
-        u8* pv = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, PPV_PATTERN);
-        if (!pv || pv == (u8*)1) logf("scene post-process: InsertPostProcessVolume pattern %s (panel shows engine defaults)", pv ? "not unique" : "not found");
-        else {
-            g_offPPVolumes = *(int*)(pv + 9) - 8;  // the Num field follows the data pointer
-            logf("scene post-process: UWorld.PostProcessVolumes at +0x%x (InsertPostProcessVolume exe+0x%llx)", g_offPPVolumes, (u64)(pv - base));
-        }
-    }
-    // SetViewTargetWithBlend's exec thunk ends with `call [r8+slot]` (41 FF 90 disp32) into the controller's vtable.
-    u8* thunk = find_thunk("SetViewTargetWithBlend");
-    for (int k = 0; thunk && k < 0x200 && !(thunk[k] == 0xC3 && thunk[k + 1] == 0xCC); k++)
-        if (thunk[k] == 0x41 && thunk[k + 1] == 0xFF && thunk[k + 2] == 0x90) {
-            g_slotSetViewTarget = *(int*)(thunk + k + 3);
-            logf("free camera: SetViewTargetWithBlend thunk exe+0x%llx, vtable slot 0x%x", (u64)(thunk - base), g_slotSetViewTarget);
-            break;
-        }
-    // UGameplayStatics::IsGamePaused / SetGamePaused(WorldContext[, bool]): the last direct call in each thunk.
-    g_isPaused = (IsGamePausedFn)last_call(find_thunk("IsGamePaused"));
-    g_setPaused = (SetGamePausedFn)last_call(find_thunk("SetGamePaused"));
-    logf("free camera: IsGamePaused at exe+0x%llx, SetGamePaused at exe+0x%llx",
-         g_isPaused ? (u64)((u8*)g_isPaused - base) : 0, g_setPaused ? (u64)((u8*)g_setPaused - base) : 0);
-    if (!g_slotSetViewTarget) { logf("free camera: SetViewTargetWithBlend not found"); ok = false; }
-    void fx_init(u8* base);
-    fx_init(base);
+    bool ok = find_camera_code();
+    fx_init(g_imageLo);
     return ok;
 }
 
@@ -222,10 +131,7 @@ const int OFF_SHIP_PHOTOCOMP = 0x5C78;   // AT4Ship(?)'s PhotoModeComponent (ref
 const int OFF_PHC_BLURCLASS = 0x1F8;     // UT4PhotoModeComponent.MotionBlurActorClass
 const int OFF_PHC_KLMATERIAL = 0x218;    // .KineticLinesMaterial
 const int OFF_PHC_KLMID = 0x4B0;         // .KineticLinesMID (UPROPERTY: keeps our instance alive too)
-const int OFF_ACTOR_ROOT = 0x130;        // AActor.RootComponent
-const int OFF_SCENE_TRANSFORM = 0x1C0;   // USceneComponent.ComponentToWorld (as photo mode passes it)
 const int OFF_COMP_WORLD = 0xA8;         // UActorComponent.WorldPrivate
-const int OFF_PP_BLENDABLES = 0x550;     // FPostProcessSettings.WeightedBlendables.Array (16-byte {Weight, Object})
 const int KL_CURVES[4] = {0x2A8, 0x330, 0x220, 0x3B8};  // FRuntimeFloatCurve, in the order of the names below
 static const wchar_t* KL_PARAMS[4] = {L"04 FadeIn Start", L"03 FadeIn End", L"01 Effect Intensity",
                                       L"06 Radial Perturbation Amplitude"};
@@ -325,20 +231,7 @@ static void fx_blur_destroy(bool worldAlive) {
 // written here into the view's FMinimalViewInfo.PostProcessSettings (+0x40) every frame. The previous
 // camera's settings are snapshotted at switch-on: with "inherit" on (I; F until build 7) its override bits and values are the
 // starting point (F5 from photo mode keeps its look), off = only the rows changed here apply.
-const int OFF_POV_PP = 0x40;
-enum RowKind { K_SPEED, K_FOV, K_ROLL, K_FREE, K_LOOK, K_PAUSE, K_DOF, K_PP, K_VEC, K_BLUR, K_AF, K_KL, K_KLI, K_MB, K_MBS };
-struct Row {
-    const wchar_t* cat;
-    const wchar_t* name;
-    RowKind kind;
-    int off;            // field offset in FPostProcessSettings
-    int bitByte; u8 bitMask;
-    float lo, hi, step;  // step: added per press (multiplied for `mul`); Shift = 5 steps
-    float def;           // shown when the field isn't overridden. Picture rows: the engine's own default, from the
-                         // FPostProcessSettings constructor (Redout 1 0x143033E90, Redout 2 0x143718BA0; same values)
-    const wchar_t* fmt;
-    bool mul;
-};
+const RowKind K_KL = K_OWN, K_KLI = RowKind(K_OWN + 1), K_MB = RowKind(K_OWN + 2), K_MBS = RowKind(K_OWN + 3);
 static constexpr Row ROWS[] = {
     {L"Camera", L"Speed", K_SPEED, 0, 0, 0, 1, 100000000, 1.25f, 3000, L"%.1f m/s", true},   // cm/s, shown in m/s
     {L"Camera", fc::LOOK_ROW, K_LOOK, 0, 0, 0, 0, 0, 0, 0, nullptr},
@@ -410,33 +303,10 @@ static bool photo_blendable(void* pc, void* obj) {
     return false;
 }
 
-static void pp_snapshot(u8* pov, void* pc) {
-    u8* pp = pov + OFF_POV_PP;
-    P.snapW = *(float*)(pov + OFF_POV_PPWEIGHT);
-    pp_snapshot_rows(pp);
-    // previous camera's blendables (photo-mode filter / kinetic lines ...): their weights are put back with
-    // inherit on and set to 0 with inherit off (only matters once the view's post-process weight is 1)
-    BlendArray* a = (BlendArray*)(pp + OFF_PP_BLENDABLES);
-    P.snapBlendN = 0;
-    for (int i = 0; i < a->num && P.snapBlendN < 16; i++, P.snapBlendN++) {
-        P.snapBlend[P.snapBlendN] = a->data[i];
-        if (!photo_blendable(pc, a->data[i].obj)) P.snapBlend[P.snapBlendN].w = 0;  // dropped (set to weight 0)
-        logf("previous camera's blendable %p weight %.2f: %s", a->data[i].obj, a->data[i].w,
-             P.snapBlend[P.snapBlendN].w > 0 || a->data[i].w <= 0 ? "kept (photo mode's)" : "dropped (not photo mode's)");
-    }
-}
+static bool keep_blendable(void* pc, void* obj) { return photo_blendable(pc, obj); }
+static bool own_rows_need_weight() { return FX.avail && P.set[R_KL] && P.val[R_KL] != 0; }   // the kinetic lines' blendable
 
-static bool any_set() {
-    for (int i = 0; i < NROWS; i++) if (P.set[i] && is_pp_row(i)) return true;
-    if (FX.avail && P.set[R_KL] && P.val[R_KL] != 0) return true;  // the kinetic-lines blendable needs weight 1
-    return false;
-}
-
-// Rebuild the managed part of a view's post-process from the snapshot + the rows changed here.
-static void pp_apply(u8* pov) {
-    u8* pp = pov + OFF_POV_PP;
-    pp_write_rows(pp);
-    *(float*)(pov + OFF_POV_PPWEIGHT) = any_set() ? 1.0f : (C.keepPP ? P.snapW : 0.0f);
+static void write_blendables(u8* pp) {
     // blendables: the previous camera's keep their weight only with inherit on; ours follows the panel
     // (left alone while the Kinetic lines row hasn't been touched)
     for (int k = 0; k < P.snapBlendN; k++)
@@ -526,28 +396,6 @@ static void fx_update(void* pc) {
         }
     }
 }
-// Autofocus distance: camera to the pawn's root component (ComponentToWorld translation at +0x10).
-static void af_update(void* pc) {
-    void* pawn = rd(pc, OFF_CONTROLLER_PAWN);
-    void* root = looks_alive(pawn) ? rd(pawn, OFF_ACTOR_ROOT) : nullptr;
-    bool was = AF.avail;
-    AF.avail = looks_alive(root);
-    if (pawn != AF.pawn) { AF.pawn = pawn; logf("autofocus: pawn %p (vtable exe+0x%llx), root %p", pawn, vt_of(pawn), root); }
-    if (AF.avail) {
-        float* t = (float*)((u8*)root + OFF_SCENE_TRANSFORM + 0x10);
-        float dx = t[0] - C.x, dy = t[1] - C.y, dz = t[2] - C.z;
-        float d = sqrtf(dx * dx + dy * dy + dz * dz);
-        AF.dist = d < ROWS[R_FD].lo ? ROWS[R_FD].lo : d > ROWS[R_FD].hi ? ROWS[R_FD].hi : d;
-        static ULONGLONG lastLog;
-        if (af_on() && GetTickCount64() - lastLog > 2000) {
-            lastLog = GetTickCount64();
-            logf("autofocus: distance %.0f, camera (%.0f %.0f %.0f) fov %.1f, ship root (%.0f %.0f %.0f), blur intensity %.2f", d,
-                 C.x, C.y, C.z, C.fov, t[0], t[1], t[2], row_value(R_BLUR));
-        }
-    }
-    if (AF.avail != was) fc::panelRedraw();
-}
-
 static void fx_update_safe(void* pc) {
     af_update_safe(pc);
     static int fails;
@@ -558,56 +406,10 @@ static void fx_update_safe(void* pc) {
     }
 }
 
-// Left / right on the selected row (dir -1 / +1), n steps (1, 5 or 0.2).
-static void row_change(int i, int dir, float n) {
-    const Row& r = ROWS[i];
-    float v = row_value(i);
-    switch (r.kind) {
-    case K_DOF: case K_AF: case K_KL: case K_MB: case K_FREE: v = v ? 0.0f : 1.0f; break;
-    default:
-        if (r.mul) v *= powf(r.kind == K_SPEED ? fc::K.wheelStep : r.step, (float)(dir * n));
-        else {
-            v += r.step * dir * n;
-            if (fabsf(v) < r.step * 0.01f) v = 0;   // rounding: no "-0.0"
-        }
-        if (r.kind == K_ROLL) v = fc::K.freeRotation ? remainderf(v, 360) : (float)fc::capRoll(v);   // free: on round past 180
-        if (v < r.lo) v = r.lo;
-        if (v > r.hi) v = r.hi;
-    }
-    if (r.kind == K_SPEED) C.speed = v;
-    else if (r.kind == K_FOV) C.fov = v;
-    else if (r.kind == K_ROLL) C.roll = v;
-    else if (r.kind == K_FREE) { fc::K.freeRotation = v != 0; logf("free rotation %s", v != 0 ? "on" : "off"); }
-    else { P.val[i] = v; P.set[i] = true; }
-    // changing the distance or intensity of a depth of field that's off switches it on (as in photo mode)
-    if ((i == R_FD || i == R_BLUR) && row_value(R_DOF) == 0) { P.val[R_DOF] = 1; P.set[R_DOF] = true; }
-    // autofocus on switches depth of field on; a manual focal distance (starting from the auto one) ends it
-    if (i == R_AF && v != 0 && row_value(R_DOF) == 0) { P.val[R_DOF] = 1; P.set[R_DOF] = true; }
-    if (i == R_FD && P.set[R_AF]) P.val[R_AF] = 0;
-    // same for the effects: changing a slider switches its effect on
-    if (i == R_KLI && row_value(R_KL) == 0) { P.val[R_KL] = 1; P.set[R_KL] = true; }
-    if (i == R_MBS && row_value(R_MB) == 0) { P.val[R_MB] = 1; P.set[R_MB] = true; }
-}
-
-// ---- the panel (fc_panel.h) ----
-static void row_text(int i, wchar_t* v, int n) {
-    float x = row_value(i);
-    RowKind k = ROWS[i].kind;
-    if (k == K_DOF || k == K_AF || k == K_KL || k == K_MB || k == K_FREE) wcscpy_s(v, n, x ? L"On" : L"Off");
-    else swprintf(v, n, k == K_BLUR ? fc::blurFmt(x) : ROWS[i].fmt, k == K_SPEED ? x / 100 : x);
-    if (i == R_FD && af_on()) wcscat_s(v, n, L"  (auto)");
-}
-static void panel_init() {
-    static const wchar_t *names[NROWS], *cats[NROWS];
-    for (int i = 0; i < NROWS; i++) { names[i] = ROWS[i].name; cats[i] = ROWS[i].cat; }
-    fc::PanelDef& d = fc::P.def;
-    d.game = g_r2 ? L"Redout 2" : L"Redout";
-    d.rows = NROWS; d.rowName = names; d.rowCat = cats;
-    d.text = row_text; d.change = row_change; d.reset = row_reset; d.edited = row_edited;
-    d.shown = row_shown; d.off = row_off;
-    d.view = panel_view; d.status = panel_status;
-    d.paused = [] { return g_paused; }; d.togglePause = toggle_pause;
-    d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
+static void own_row_changed(int i) {
+    // changing a slider switches its effect on
+    if (i == R_KLI) switch_on(R_KL);
+    if (i == R_MBS) switch_on(R_MB);
 }
 
 // ---- hiding Redout 1's race HUD (build 50) ----
@@ -754,48 +556,15 @@ static BOOL WINAPI peek_hook(LPMSG m, HWND h, UINT lo, UINT hi, UINT rm) {
     return got;
 }
 
-// While the free camera is on: hide its keys and mouse controls from the game. Returns true if swallowed.
-static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) {
-    if (esc_rest(msg, wp, lp)) { *res = 0; return true; }
-    if (!C.on) return false;
-    *res = 0;
-    switch (msg) {
-    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: {   // SYS: with Alt held (slow)
-        bool press = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-        if ((int)wp == fc::K.exit && (msg == WM_KEYDOWN || msg == WM_KEYUP)) {  // Esc leaves the camera; the game sees neither the press nor the release
-            if (msg == WM_KEYDOWN && !(lp & (1 << 30))) { escHeld = true; freecam_off("Esc"); }
-            return true;
-        }
-        if (press) {
-            bool first = !(lp & (1 << 30));
-            if ((int)wp == fc::K.panel && first && msg == WM_KEYDOWN) fc::panelToggle();
-            fc::panelKeyDown((int)wp, !first);
-        }
-        return is_cam_key(wp) || wp == VK_MENU;   // Alt+F4 etc. still pass
-    }
-    case WM_CHAR:
-        return wp < 128 && strchr("wasdqezxrWASDQEZXR \t", (int)wp) && wp;
-    case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK: return true;
-    case WM_MOUSEMOVE: return C.looking;
-    case WM_MOUSEWHEEL: {
-        speed_notches((float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
-        return true;
-    }
-    case WM_INPUT: {
-        if (!C.looking) return false;
-        RAWINPUT ri;
-        UINT size = sizeof ri;
-        if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) != (UINT)-1 &&
-            ri.header.dwType == RIM_TYPEMOUSE && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
-            C.dx += ri.data.mouse.lLastX;
-            C.dy += ri.data.mouse.lLastY;
-            *res = DefWindowProcW(h, msg, wp, lp);
-            return true;
-        }
-        return false;
-    }
-    }
-    return false;
+static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res) { return camera_input(h, msg, wp, lp, res); }
+
+const u32 RVA_IAT_PEEKMESSAGE = 0;   // by name
+static void (*const PRINT_SCREEN)() = screenshot;
+#include "fc_unreal_start.h"
+
+static void panel_init() {
+    fc::PanelDef& d = panel_setup(g_r2 ? L"Redout 2" : L"Redout");
+    d.shown = row_shown; d.off = row_off;
 }
 
 static DWORD WINAPI worker(void*) {
@@ -806,21 +575,8 @@ static DWORD WINAPI worker(void*) {
     fc::blurLimitFind();
     panel_init();
     g_ok = found && hook_peek();
-    for (;;) {
-        HWND h = nullptr;
-        EnumWindows(find_window, (LPARAM)&h);
-        if (h && h != g_hwnd) {
-            WNDPROC prev = (WNDPROC)SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)wndproc);
-            if (prev) {
-                g_orig = prev;
-                g_hwnd = h;
-                g_gameThread = GetWindowThreadProcessId(h, nullptr);
-                fc::pad::unreal::start(h, 17);   // OnControllerAnalog's place (both games)
-                logf("hooked game window %p; keys from %ls\\settings.ini / %s.ini", h, fc::g_settingsDir, game_id());
-            }
-        }
-        Sleep(1000);
-    }
+    watch_window(game_id(), 17, 0x18);   // OnControllerAnalog's place (both games), the handler's offset
+    return 0;
 }
 
 // ---- stand-in xinput1_3.dll: pass every call on to the original ----
@@ -829,7 +585,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 67 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 68 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

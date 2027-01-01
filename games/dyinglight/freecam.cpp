@@ -43,7 +43,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 34;
+static const int BUILD = 35;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -212,16 +212,8 @@ static const DevTable* table_of(void* self) {
     return nullptr;
 }
 static DWORD toggleScan() { return MapVirtualKeyA(fc::K.open, 0 /*MAPVK_VK_TO_VSC*/); }
-// The Esc press that switched the camera off is kept from the game too: the game may read its keyboard after our tick
-// in the same frame (or a buffered press later), which opened its menu. Held back for 0.5 s, or while the key stays down.
-static volatile LONG64 g_exitAtMs;
-static bool eat_exit() {
-    LONG64 t = InterlockedCompareExchange64(&g_exitAtMs, 0, 0);
-    if (!t) return false;
-    if ((LONG64)GetTickCount64() - t < 500 || (GetAsyncKeyState(fc::K.exit) & 0x8000)) return true;
-    InterlockedExchange64(&g_exitAtMs, 0);
-    return false;
-}
+// The Esc press that switched the camera off is kept from the game too (fc::exitKeyHidden): the game may read its keyboard
+// after our tick in the same frame (or a buffered press later), which opened its menu.
 static DWORD exitScan() { return MapVirtualKeyA(fc::K.exit, 0 /*MAPVK_VK_TO_VSC*/); }
 
 static HRESULT WINAPI devGetState(void* self, DWORD cb, void* data) {
@@ -234,7 +226,7 @@ static HRESULT WINAPI devGetState(void* self, DWORD cb, void* data) {
         if (C.on) memset(data, 0, cb);
         else if (cb >= 256) {
             DWORD s = toggleScan(); if (s < cb) ((BYTE*)data)[s] = 0;
-            if (eat_exit()) { DWORD x = exitScan(); if (x < cb) ((BYTE*)data)[x] = 0; }
+            if (fc::exitKeyHidden()) { DWORD x = exitScan(); if (x < cb) ((BYTE*)data)[x] = 0; }
         }
     } else if (in(g_mouseDev, self)) {
         if (!InterlockedExchange(&g_seenMouseState, 1)) logf("game reads the mouse with GetDeviceState (%lu bytes)", cb);
@@ -259,7 +251,7 @@ static HRESULT WINAPI devGetData(void* self, DWORD cb, DIOBJDATA* rg, DWORD* inO
     if (kb && !InterlockedExchange(&g_seenKbData, 1)) logf("game reads the keyboard with GetDeviceData");
     if (mouse && !InterlockedExchange(&g_seenMouseData, 1)) logf("game reads the mouse with GetDeviceData");
     DWORD ts = toggleScan(), n = *inOut, kept = 0;
-    DWORD xs = kb && eat_exit() ? exitScan() : 0xFFFFFFFF;
+    DWORD xs = kb && fc::exitKeyHidden() ? exitScan() : 0xFFFFFFFF;
     for (DWORD i = 0; i < n; i++) {
         DIOBJDATA* e = (DIOBJDATA*)((char*)rg + i * cb);
         bool drop = false;
@@ -617,7 +609,6 @@ static void before_update(void* level, void* cam, bool focused, const fc::Contro
     if (in.pause) set_paused(level, !C.pausedByUs, "Pause key");
     if (!in.open && !in.exit) return;
     if (C.on) {
-        if (!in.open) InterlockedExchange64(&g_exitAtMs, (LONG64)GetTickCount64());
         if ((C.fovSet || C.fovRestore) && cam == C.cam) E.setFov(cam, C.fovGame);   // before the game's own update
         turn_off(in.open ? "F5" : "Esc");
         return;

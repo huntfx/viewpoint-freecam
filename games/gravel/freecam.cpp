@@ -288,7 +288,7 @@ typedef u32 VisValue;
 static void toggle_pause() {
     __try {
         void* vp = nullptr;
-        void* pc = local_controller(&vp);
+        void* pc = g_ok ? local_controller(&vp) : nullptr;
         if (!pc) return;
         logf("pause: Pause command via controller %p", pc);
         run(vp, pc, L"Pause");
@@ -305,17 +305,6 @@ static int panel_status(fc::PanelLine* o, int max) {
     wcscpy_s(o->value, L"ignored (KeepLook=0)");
     o->color = fc::col::status;
     return 1;
-}
-static void panel_init() {
-    static const wchar_t *names[NROWS], *cats[NROWS];
-    for (int i = 0; i < NROWS; i++) { names[i] = ROWS[i].name; cats[i] = ROWS[i].cat; }
-    fc::PanelDef& d = fc::P.def;
-    d.game = L"Gravel";
-    d.rows = NROWS; d.rowName = names; d.rowCat = cats;
-    d.text = row_text; d.change = row_change; d.reset = row_reset; d.edited = row_edited;
-    d.view = panel_view; d.status = panel_status;
-    d.paused = [] { return g_paused; }; d.togglePause = toggle_pause;
-    d.pauseRow = R_PAUSE; d.lookRow = R_LOOK;
 }
 
 // ---- World Composition tiles ----
@@ -396,31 +385,6 @@ static void game_closing(void*, void* pc, bool here) {
 
 #include "fc_unreal_fly.h"
 
-static bool hook_peek() {
-    u8* base = (u8*)GetModuleHandleW(nullptr);
-    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
-    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    for (IMAGE_IMPORT_DESCRIPTOR* d = (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); d->Name; d++) {
-        if (_stricmp((char*)(base + d->Name), "user32.dll") != 0) continue;
-        IMAGE_THUNK_DATA* names = (IMAGE_THUNK_DATA*)(base + d->OriginalFirstThunk);
-        IMAGE_THUNK_DATA* slots = (IMAGE_THUNK_DATA*)(base + d->FirstThunk);
-        for (; names->u1.AddressOfData; names++, slots++) {
-            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
-            IMAGE_IMPORT_BY_NAME* ibn = (IMAGE_IMPORT_BY_NAME*)(base + names->u1.AddressOfData);
-            if (strcmp((char*)ibn->Name, "PeekMessageW") != 0) continue;
-            DWORD old;
-            VirtualProtect(&slots->u1.Function, 8, PAGE_READWRITE, &old);
-            g_realPeek = (PeekMessageWFn)slots->u1.Function;
-            slots->u1.Function = (ULONGLONG)peek_hook;
-            VirtualProtect(&slots->u1.Function, 8, old, &old);
-            logf("PeekMessageW import hooked");
-            return true;
-        }
-    }
-    logf("PeekMessageW import not found");
-    return false;
-}
-
 // ---- borderless instead of exclusive fullscreen (ForceBorderless) ----
 typedef void (*RequestResolutionFn)(int resX, int resY, int windowMode);
 static RequestResolutionFn g_realRequestResolution;  // trampoline
@@ -462,21 +426,11 @@ static bool hook_request_resolution() {
     return true;
 }
 
-static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    if ((msg == WM_KEYDOWN || msg == WM_KEYUP) && is_action_key(wp)) {
-        if (msg == WM_KEYDOWN && !(lp & (1 << 30))) {
-            if ((int)wp == fc::K.open) {
-                open_pressed("F5");
-            } else if (g_ok) {
-                toggle_pause();
-            }
-        }
-        return 0;  // the game does not see the camera's keys (Open, Pause)
-    }
-    LRESULT res;
-    if (freecam_input(h, msg, wp, lp, &res)) return res;
-    return CallWindowProcW(g_orig, h, msg, wp, lp);
-}
+const u32 RVA_IAT_PEEKMESSAGE = 0;   // by name
+static void (*const PRINT_SCREEN)() = nullptr;
+#include "fc_unreal_start.h"
+
+static void panel_init() { panel_setup(L"Gravel"); }
 
 static DWORD WINAPI worker(void*) {
     load_settings();
@@ -484,21 +438,8 @@ static DWORD WINAPI worker(void*) {
     g_ok = find_code();
     panel_init();
     if (g_ok) { hook_request_resolution(); hook_peek(); }
-    for (;;) {
-        HWND h = nullptr;
-        EnumWindows(find_window, (LPARAM)&h);
-        if (h && h != g_hwnd) {
-            WNDPROC prev = (WNDPROC)SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)wndproc);
-            if (prev) {
-                g_orig = prev;
-                g_hwnd = h;
-                g_gameThread = GetWindowThreadProcessId(h, nullptr);
-                fc::pad::unreal::start(h, 16, 0x20);   // OnControllerAnalog's place, the handler's offset (Unreal 4.17)
-                logf("hooked game window %p; keys from %ls\\settings.ini / %s.ini", h, fc::g_settingsDir, game_id());
-            }
-        }
-        Sleep(1000);
-    }
+    watch_window(game_id(), 16, 0x20);   // OnControllerAnalog's place, the handler's offset (Unreal 4.17)
+    return 0;
 }
 
 // ---- stand-in xinput1_3.dll: pass every call on to the original ----
@@ -507,7 +448,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     DisableThreadLibraryCalls(inst);
     fc::setDir(inst);
     fc::openLog(game_id());
-    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 49 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
+    logf("---- viewpoint-freecam " FC_VERSION_TEXT ", %s xinput1_3.dll build 50 loaded (common code v%d)", game_id(), FC_COMMON_VERSION);
     HMODULE h = fc::loadOriginal("xinput1_3");
     if (!h) return FALSE;
     fc::fillStubs(h, g_real, STUB_NAMES, STUB_COUNT);

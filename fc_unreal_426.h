@@ -1,10 +1,10 @@
-// Shared free-camera code for Unreal Engine 4.26 and 4.27 (Redout, Severed Steel): finding GEngine, keeping the view,
-// the panel's rows, autofocus, on-screen widgets, input. See fc_unreal.h for how the Unreal headers are included.
+// Shared free-camera code for Unreal Engine 4.26 and 4.27 (Redout, Severed Steel): keeping the view, the panel's rows,
+// autofocus, on-screen widgets, input. See fc_unreal.h for how the Unreal headers are included.
 //
-// The game's freecam.cpp has before it: its offsets and patterns; settings RS; g_nameFixed, g_slotSetViewTarget
-// and g_cutMask; Row, ROWS and the R_* row numbers (RowKind: the game's own kinds after K_AF).
+// The game's freecam.cpp has before it: fc_unreal_426_engine.h; settings RS; ROWS and the R_* row numbers (RowKind: the
+// game's own kinds from K_OWN).
 #pragma once
-#include "fc_unreal.h"
+#include "fc_unreal_426_engine.h"
 #include <intrin.h>
 
 // ---- the panel's state ----
@@ -46,31 +46,12 @@ const int SLATE_SETVISIBILITY = 0x1D8;
 static bool view_hook(void* pcm) { hook_svt(pcm); return true; }
 
 // Written by each game:
-static bool freecam_input(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT* res);   // true if kept from the game
 static BOOL WINAPI peek_hook(LPMSG m, HWND h, UINT lo, UINT hi, UINT rm);
-static void af_update(void* pc);
-static float own_row_start(int i);   // a row only this game has (RowKind after K_AF): its value while unchanged
-
-// ---- engine access ----
-static bool find_engine() {
-    u8* base = (u8*)GetModuleHandleW(nullptr);
-    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
-    IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, s++) {
-        if (memcmp(s->Name, ".text", 5) != 0) continue;
-        u8* hit = find_pattern(base + s->VirtualAddress, s->Misc.VirtualSize, EXEC_PATTERN);
-        if (hit == (u8*)1) { logf("pattern not unique"); return false; }
-        if (!hit) { logf("pattern not found"); return false; }
-        g_exec = (ExecuteConsoleCommandFn)hit;
-        u8* mov = hit + 0x1b;
-        g_gengine = (void**)(mov + 7 + *(int*)(mov + 3));
-        logf("ExecuteConsoleCommand at exe+0x%llx, GEngine global at exe+0x%llx",
-             (u64)(hit - base), (u64)((u8*)g_gengine - base));
-        return true;
-    }
-    logf("no .text section");
-    return false;
-}
+static float own_row_start(int i);           // a row only this game has (from K_OWN): its value while unchanged
+static void own_row_changed(int i);          // the player changed row i
+static bool own_rows_need_weight();          // one of them draws through the view's picture settings
+static bool keep_blendable(void* pc, void* obj);   // whether one of the previous camera's post-process materials stays
+static void write_blendables(u8* pp);        // sets the weights of P.snapBlend's (0 = dropped) and the game's own
 
 static void screenshot() {
     __try {
@@ -108,7 +89,7 @@ static float base_value(int i) {
     if (r.kind == K_FOV) return C.fov;
     if (r.kind == K_ROLL) return C.roll;
     if (r.kind == K_FREE) return fc::K.freeRotation ? 1.0f : 0.0f;
-    if (r.kind > K_AF) return own_row_start(i);
+    if (r.kind >= K_OWN) return own_row_start(i);
     if (r.kind == K_BLUR)   // the game's own focus and field of view: the shown value doesn't follow the other rows
         return base_value(R_DOF) != 0 ? fc::blurOf(game_fstop(), base_value(R_FD), C.startFov, game_lens(L_SENSOR)) : fc::BLUR_START;
     if (r.kind == K_DOF) return ((C.keepPP && snap_bit(i) && P.snapF[i][0] > 0) || (SC.touched[i] && SC.val[i][0] > 0)) ? 1.0f : 0.0f;
@@ -142,6 +123,41 @@ static void row_reset(int i) {
 
 // Any row changed that the lens depends on: from then on the blur is the Intensity row's, whatever the focus.
 static bool blur_ours() { return row_value(R_DOF) != 0 && (P.set[R_DOF] || P.set[R_FD] || P.set[R_BLUR] || af_on()); }
+// Left / right on the selected row (dir -1 / +1), n steps (1, 5 or 0.2).
+static void switch_on(int row) { if (row_value(row) == 0) { P.val[row] = 1; P.set[row] = true; } }
+static void row_change(int i, int dir, float n) {
+    const Row& r = ROWS[i];
+    float v = row_value(i);
+    if (!r.fmt) v = v ? 0.0f : 1.0f;
+    else {
+        if (r.mul) v *= powf(r.kind == K_SPEED ? fc::K.wheelStep : r.step, (float)(dir * n));
+        else {
+            v += r.step * dir * n;
+            if (fabsf(v) < r.step * 0.01f) v = 0;   // rounding: no "-0.0"
+        }
+        if (r.kind == K_ROLL) v = fc::K.freeRotation ? remainderf(v, 360) : (float)fc::capRoll(v);   // free: on round past 180
+        if (v < r.lo) v = r.lo;
+        if (v > r.hi) v = r.hi;
+    }
+    if (r.kind == K_SPEED) C.speed = v;
+    else if (r.kind == K_FOV) C.fov = v;
+    else if (r.kind == K_ROLL) C.roll = v;
+    else if (r.kind == K_FREE) { fc::K.freeRotation = v != 0; logf("free rotation %s", v != 0 ? "on" : "off"); }
+    else { P.val[i] = v; P.set[i] = true; }
+    // changing the distance or intensity of a depth of field that's off switches it on, and so does the autofocus
+    if (i == R_FD || i == R_BLUR || (i == R_AF && v != 0)) switch_on(R_DOF);
+    if (i == R_FD && P.set[R_AF]) P.val[R_AF] = 0;   // a manual focal distance (starting from the auto one) ends the autofocus
+    own_row_changed(i);
+}
+
+static void row_text(int i, wchar_t* v, int n) {
+    float x = row_value(i);
+    RowKind k = ROWS[i].kind;
+    if (!ROWS[i].fmt) wcscpy_s(v, n, x ? L"On" : L"Off");
+    else swprintf(v, n, k == K_BLUR ? fc::blurFmt(x) : ROWS[i].fmt, k == K_SPEED ? x / 100 : x);
+    if (i == R_FD && af_on()) wcscat_s(v, n, L"  (auto)");
+}
+
 // The previous camera's picture settings, noted when the camera goes on.
 static void pp_snapshot_rows(u8* pp) {
     memcpy(P.snapBits, pp, PP_BITS);
@@ -189,6 +205,35 @@ static void pp_write_rows(u8* pp) {
     }
 }
 
+static void pp_snapshot(u8* pov, void* pc = nullptr) {
+    u8* pp = pov + OFF_POV_PP;
+    P.snapW = *(float*)(pov + OFF_POV_PPWEIGHT);
+    pp_snapshot_rows(pp);
+    // Its post-process materials. Some are short-lived (damage, a crash) and would stay for as long as the camera is on. Only
+    // matters once the view's post-process weight is 1.
+    BlendArray* a = (BlendArray*)(pp + OFF_PP_BLENDABLES);
+    P.snapBlendN = 0;
+    for (int i = 0; i < a->num && P.snapBlendN < 16; i++, P.snapBlendN++) {
+        bool keep = keep_blendable(pc, a->data[i].obj);
+        P.snapBlend[P.snapBlendN] = a->data[i];
+        if (!keep) P.snapBlend[P.snapBlendN].w = 0;
+        logf("previous camera's post-process material %p weight %.2f: %s", a->data[i].obj, a->data[i].w, keep ? "kept" : "dropped");
+    }
+}
+
+static bool any_set() {
+    for (int i = 0; i < NROWS; i++) if (P.set[i] && is_pp_row(i)) return true;
+    return own_rows_need_weight();
+}
+
+// Rebuild the managed part of a view's post-process from the snapshot + the rows changed here.
+static void pp_apply(u8* pov) {
+    u8* pp = pov + OFF_POV_PP;
+    pp_write_rows(pp);
+    *(float*)(pov + OFF_POV_PPWEIGHT) = any_set() ? 1.0f : (C.keepPP ? P.snapW : 0.0f);
+    write_blendables(pp);
+}
+
 // ---- the level's picture settings ----
 // Scene values: what a row the camera doesn't override shows. The level's post-process volumes are blended in by the
 // renderer, so they are blended here the way UWorld::AddPostProcessingSettings does it:
@@ -216,17 +261,8 @@ static void scene_update_raw() {
         for (int k = 0; k < num && data; k++) {
             void* v = data[k];
             if (!v) continue;
-            void** vt = *(void***)v;
-            PPVProps pr = {};
-            ((PPVGetProps_t)vt[3])(v, &pr);
-            if (!pr.enabled || !pr.settings) continue;
-            float w = pr.blendWeight < 0 ? 0 : pr.blendWeight > 1 ? 1 : pr.blendWeight;
-            if (!pr.unbound) {
-                float pt[3] = {C.x, C.y, C.z}, dist = 0;
-                ((PPVEncompasses_t)vt[2])(v, pt, 0.0f, &dist);
-                if (dist < 0 || dist > pr.blendRadius) continue;
-                if (pr.blendRadius >= 1) w *= 1 - dist / pr.blendRadius;
-            }
+            PPVProps pr;
+            float w = volume_weight(v, &pr);
             if (w <= 0) continue;
             used++;
             lens_blend(lens, pr.settings, w);
@@ -258,6 +294,28 @@ static void scene_update() {
     }
     for (int i = 0; i < NROWS; i++)
         if ((SC.touched[i] ? SC.val[i][0] : -1e30f) != before[i]) { fc::panelRedraw(); break; }
+}
+
+// Autofocus distance: camera to the pawn's root component.
+static void af_update(void* pc) {
+    void* pawn = rd(pc, OFF_CONTROLLER_PAWN);
+    void* root = looks_alive(pawn) ? rd(pawn, OFF_ACTOR_ROOT) : nullptr;
+    bool was = AF.avail;
+    AF.avail = looks_alive(root);
+    if (pawn != AF.pawn) { AF.pawn = pawn; logf("autofocus: pawn %p (vtable exe+0x%llx), root %p", pawn, vt_of(pawn), root); }
+    if (AF.avail) {
+        float* t = (float*)((u8*)root + OFF_SCENE_LOCATION);
+        float dx = t[0] - C.x, dy = t[1] - C.y, dz = t[2] - C.z;
+        float d = sqrtf(dx * dx + dy * dy + dz * dz);
+        AF.dist = d < ROWS[R_FD].lo ? ROWS[R_FD].lo : d > ROWS[R_FD].hi ? ROWS[R_FD].hi : d;
+        static ULONGLONG lastLog;
+        if (af_on() && GetTickCount64() - lastLog > 2000) {
+            lastLog = GetTickCount64();
+            logf("autofocus: distance %.0f, camera (%.0f %.0f %.0f) fov %.1f, pawn's root (%.0f %.0f %.0f), blur intensity %.2f", d,
+                 C.x, C.y, C.z, C.fov, t[0], t[1], t[2], row_value(R_BLUR));
+        }
+    }
+    if (AF.avail != was) fc::panelRedraw();
 }
 
 static void af_update_safe(void* pc) {
@@ -350,46 +408,3 @@ static void speed_notches(float notches) {
 // PeekMessageW until it returns FALSE; that moment drives the free camera.
 typedef BOOL(WINAPI* PeekMessageWFn)(LPMSG, HWND, UINT, UINT, UINT);
 static PeekMessageWFn g_realPeek;
-
-static bool hook_peek() {
-    u8* base = (u8*)GetModuleHandleW(nullptr);
-    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
-    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    for (IMAGE_IMPORT_DESCRIPTOR* d = (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); d->Name; d++) {
-        if (_stricmp((char*)(base + d->Name), "user32.dll") != 0) continue;
-        IMAGE_THUNK_DATA* names = (IMAGE_THUNK_DATA*)(base + d->OriginalFirstThunk);
-        IMAGE_THUNK_DATA* slots = (IMAGE_THUNK_DATA*)(base + d->FirstThunk);
-        for (; names->u1.AddressOfData; names++, slots++) {
-            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
-            IMAGE_IMPORT_BY_NAME* ibn = (IMAGE_IMPORT_BY_NAME*)(base + names->u1.AddressOfData);
-            if (strcmp((char*)ibn->Name, "PeekMessageW") != 0) continue;
-            DWORD old;
-            VirtualProtect(&slots->u1.Function, 8, PAGE_READWRITE, &old);
-            g_realPeek = (PeekMessageWFn)slots->u1.Function;
-            slots->u1.Function = (ULONGLONG)peek_hook;
-            VirtualProtect(&slots->u1.Function, 8, old, &old);
-            logf("free camera: PeekMessageW import hooked");
-            return true;
-        }
-    }
-    logf("free camera: PeekMessageW import not found");
-    return false;
-}
-
-static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    if ((msg == WM_KEYDOWN || msg == WM_KEYUP) && is_action_key(wp)) {
-        if (msg == WM_KEYDOWN && !(lp & (1 << 30))) {
-            if ((int)wp == fc::K.open) open_pressed("F5");
-            else toggle_pause();
-        }
-        return 0;  // the game does not see the camera's keys (Open, Pause)
-    }
-    // Print Screen: Windows normally sends only the key-up (the key-down goes to the system), so act on that.
-    if (wp == VK_SNAPSHOT && (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP)) {
-        if (msg == WM_KEYUP || msg == WM_SYSKEYUP) screenshot();
-        return 0;
-    }
-    LRESULT res;
-    if (freecam_input(h, msg, wp, lp, &res)) return res;
-    return CallWindowProcW(g_orig, h, msg, wp, lp);
-}
