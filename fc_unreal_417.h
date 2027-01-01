@@ -79,19 +79,26 @@ static bool is_ppv(void* v) {
     }
 }
 
+// Whether the TArray at this offset of the world is the list. Most offsets hold something else, whose "data" may point
+// nowhere: that one is passed over, and the search goes on.
+static bool is_ppv_list(int off) {
+    __try {
+        void** data = *(void***)((u8*)C.world + off);
+        int num = *(int*)((u8*)C.world + off + 8), max = *(int*)((u8*)C.world + off + 12);
+        if (!data || num <= 0 || num > 1024 || max < num || max > 4096) return false;
+        for (int k = 0; k < num; k++) if (!is_ppv(data[k])) return false;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 static void scene_find_list() {
     static int logged;
     SC.world = C.world;
     SC.off = OFF_WORLD_PPVOLUMES;
     if (SC.off) return;
-    for (int off = 0x100; off < 0x1000; off += 8) {
-        void** data = *(void***)((u8*)C.world + off);
-        int num = *(int*)((u8*)C.world + off + 8), max = *(int*)((u8*)C.world + off + 12);
-        if (!data || num <= 0 || num > 1024 || max < num || max > 4096) continue;
-        bool all = true;
-        for (int k = 0; k < num && all; k++) all = is_ppv(data[k]);
-        if (all) { SC.off = off; break; }
-    }
+    for (int off = 0x100; off < 0x1000 && !SC.off; off += 8) if (is_ppv_list(off)) SC.off = off;
     if (SC.off) { logf("game's look: UWorld.PostProcessVolumes found at +0x%x", SC.off); logged = 0; }
     else if (logged++ == 0) logf("game's look: no post-process volume list in this world yet (rows show the engine defaults; looked for again every 2 s)");
 }
