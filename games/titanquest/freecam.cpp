@@ -991,6 +991,12 @@ static void __fastcall hookEntitiesInFrustum(void* w, void* edx, void* list, con
     g_trEntitiesInFrustum(w, edx, list, frustum, a3, type, connected, throughDoors);
 }
 
+// Name labels on the ground (items, chests): TQ.exe 0x5AD7A0 makes the list anew every frame and asks this for each
+// thing. Only the labels use it, so they are gone while flying and back, as the player had them, afterwards.
+typedef bool(__fastcall* LabelVisibleFn)(void* actor, void*);
+static LabelVisibleFn g_trLabelVisible;
+static bool __fastcall hookLabelVisible(void* actor, void* edx) { return !g_flying && g_trLabelVisible(actor, edx); }
+
 static void installRenderHooks() {     // once, on the game thread (first DirectInput8Create, before any drawing)
     static bool done;
     if (done) return;
@@ -1037,6 +1043,9 @@ static void installRenderHooks() {     // once, on the game thread (first Direct
                frame6, 6, (void*)&hookRegionsInFrustum, (void**)&g_trRegionsInFrustum);
     hookInline(g_eng, "?GetEntitiesInFrustum@World@GAME@@QBEXAAV?$vector@PAVEntity@GAME@@V?$allocator@PAVEntity@GAME@@@std@@@std@@ABVWorldFrustum@2@_NW4EntityListType@2@22@Z",
                frame6, 6, (void*)&hookEntitiesInFrustum, (void**)&g_trEntitiesInFrustum);
+    static const BYTE labelVisible[] = {0x8A, 0x81, 0x70, 0x02, 0x00, 0x00, 0xC3};   // mov al,[ecx+270h]; ret
+    hookInline(g_eng, "?IsDescriptionVisible@Actor@GAME@@QAE_NXZ", labelVisible, 7, (void*)&hookLabelVisible,
+               (void**)&g_trLabelVisible);
     hookInline(g_eng, "?Render@GraphicsPortalRenderer@GAME@@QAEXXZ", frame6, 6, (void*)&hookPortalRender,
                (void**)&g_trPortalRender);
     static const BYTE ovalMask[] = {0xA1, 0, 0, 0, 0, 0x83, 0xEC, 0x40};       // mov eax,[..] (relocated); sub esp,40h
@@ -1899,10 +1908,9 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         fc::setDir(h);
         fc::openLog("TitanQuest");
         QueryPerformanceFrequency(&g_freq);
-        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 98 loaded (common code v%d)", FC_COMMON_VERSION);
+        logf("---- viewpoint-freecam " FC_VERSION_TEXT ", TitanQuest dinput8.dll build 99 loaded (common code v%d)", FC_COMMON_VERSION);
         loadSettings();
         applySettings();
-        fc::g_controlOptions.altFliesSlow = false;   // Alt shows item labels in the game
         fc::pad::hookImports();
         fc::pad::start();
         panelInit();

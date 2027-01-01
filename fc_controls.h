@@ -30,12 +30,6 @@ struct Controls {
     float steps = 1;                          // how many steps panelKey changes a row by (panelSteps)
 };
 
-// Where a game differs; set before the first frame.
-struct ControlOptions {
-    bool altFliesSlow = true;                 // false = the game needs Alt: as the Slow key it only makes the panel's steps smaller
-};
-inline ControlOptions g_controlOptions;
-
 // ---- which device is being used: the panel names its buttons and shows its look sensitivity ----
 // The controller while it is used and the keyboard / mouse isn't, and the other way round; with both or neither it stays
 // as it was. Followed with the camera off too, so the panel opens right.
@@ -113,7 +107,6 @@ inline Controls controls(bool cameraOn, bool focused, KeySource keys = KeysPolle
     static Action open, exit, pause, panel, reset;
     static Repeat arrows, dpad;
     const bool polled = keys == KeysPolled;
-    const ControlOptions& o = g_controlOptions;
 
     pad::holdBack(cameraOn);
     pad::State p = pad::state(cameraOn);
@@ -141,7 +134,7 @@ inline Controls controls(bool cameraOn, bool focused, KeySource keys = KeysPolle
     if (!cameraOn) return c;
     c.exit = pExit; c.pause = pPause; c.panel = pPanel && !(K.panel == VK_TAB && down(VK_MENU)); c.reset = pReset;
     c.fast = down(K.fast) || held(K.padFast);
-    c.slow = !c.fast && ((down(K.slow) && (o.altFliesSlow || plainKey(K.slow) != VK_MENU)) || held(K.padSlow));
+    c.slow = !c.fast && (down(K.slow) || held(K.padSlow));
 
     float sx, sy, rx, ry;
     pad::stick(p.lx, p.ly, &sx, &sy);

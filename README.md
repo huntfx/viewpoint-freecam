@@ -220,7 +220,6 @@ Vulkan games only. A Vulkan layer in the game's own process draws the panel into
    - Call `fc::pad::hookImports()` in `DllMain`, and `fc::pad::start()` once the settings are loaded.
    - Once a frame, call `fc::Controls in = fc::controls(cameraOn, gameFocused)` and use only what it returns.
    - Add the mouse separately, as each game reads it its own way. `fc::mouseLook` turns the counts into degrees and notes that the mouse is being used.
-   - If the game needs something different, set `fc::g_controlOptions` first.
 7. **Panel:**
    - Fill `fc::P.def` once with the rows and callbacks, and `view` (position, heading, pitch) for the Status lines. Use `status` only for lines no other game has.
    - Add a row named `fc::LOOK_ROW` after the speed, with `lookRow`.

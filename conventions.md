@@ -97,7 +97,7 @@ Follow the section above and these rules when adding a game. If the game can't f
 - `MouseSensitivity` is in degrees per mouse count, 0.1 in every game. `MouseLook` is `always`, or `hold` for only while the right button is held. With `always`, the right button does nothing: it must never pause mouse look.
 - The panel's keys and buttons do the same whether it's shown or hidden, so they can't be used for anything else.
 - The Exit press that closes the camera must never reach the game, or its pause menu could open. Hold it back until the key is let go: `fc::exitKeyHidden`, or `esc_rest` in the Unreal cameras.
-- Panel steps come from `fc::panelSteps`, and held keys repeat. Alt works in the panel in every game, even where it doesn't slow the flying (`ControlOptions::altFliesSlow`).
+- Panel steps come from `fc::panelSteps`, and held keys repeat.
 - Always hide the HUD while the camera is on, and bring it back when it goes off. There's no key or setting for it.
 
 `FreeRotation=1` turns about the camera's own axes (`fc_frame.h`). `0` turns about the world's up and stops just short of straight up / down. Every camera supports it except Titan Quest, which can't roll. The default is 1 in No Man's Sky and Redout / Redout 2. In No Man's Sky, "world up" is the planet's: it only applies inside the atmosphere, and space is always free.

@@ -10,7 +10,7 @@ Drives the game's own free-fly camera. Keys and settings not listed here follow 
 ## Keys
 | Key | Does |
 |---|---|
-| Shift, held | flies ×5 faster (`FastMultiplier`; also the controller's Fast); Alt doesn't slow the flying, because it shows item labels in the game, but its small steps in the panel work. Another `Slow` key, or the controller's Slow, does both |
+| Shift, held | flies ×5 faster (`FastMultiplier`; also the controller's Fast) |
 | Q / E | not used: the game's camera has no roll |
 | Print Screen | not used: the game's own screenshot key works |
 
@@ -35,5 +35,5 @@ Windows' pointer speed and acceleration also affect how fast the mouse looks aro
 - Distant areas can wait a while to load: the game is 32-bit, and the memory guard stops new ones when its memory is nearly full.
 - Past a far plane of about 12,000, areas flash invisible.
 - Mouse clicks still reach the game while flying.
-- The game's HUD stays on screen.
+- The game's HUD stays on screen, except the name labels on items and chests: they are hidden while flying, and come back afterwards if they were on.
 - With the game's Direct3D 9 renderer the settings panel is a separate window, so it shows only in windowed or borderless mode (with Direct3D 11 it's drawn into the picture).
