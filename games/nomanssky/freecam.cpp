@@ -64,7 +64,7 @@ extern "C" void* g_real[];
 extern "C" void* g_orig_update = nullptr;
 extern "C" void freecam_update_thunk();
 
-static const int BUILD = 56;
+static const int BUILD = 57;
 
 // ---- patterns (all unique in .text of the 2026-12-21 exe) ----
 // cGcCameraManager ctor: movups [rdi+0A40h],xmm0 ; mov [g_cameraManager],rdi ; movaps xmm1,...
@@ -862,8 +862,8 @@ static void own_update(u8* m, u8* st) {
                 if (hl > 1e-6) f = norm(vert + h * cos(yaw * kRad) + lvl_right(f, lvl_up(f, W)) * (hl * sin(yaw * kRad)));
             }
             if (pitch) {   // towards the level up; kept 1 degree away from straight up / down
-                V3 nf = norm(f * cos(pitch * kRad) + lvl_up(f, W) * sin(pitch * kRad));
-                if (fabs(dot(nf, W)) < cos(1.0 * kRad)) f = nf;
+                pitch = fc::capTilt(dot(f, W), pitch);
+                f = norm(f * cos(pitch * kRad) + lvl_up(f, W) * sin(pitch * kRad));
             }
             C.roll = fc::capRoll(C.roll - roll);   // E = + (up towards right)
             C.fwdL = f;

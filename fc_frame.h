@@ -55,6 +55,13 @@ inline bool levelRoll(const Frame& fr, D3 w, D3 levelRight, double limitDeg, dou
 // on the roll taken over from free rotation, so a view that went over the top doesn't stay upside down.
 inline double capRoll(double rollDeg) { return fmax(-90.0, fmin(90.0, rollDeg)); }
 
+// Level mode stops 1 degree from straight up / down. For cameras that turn a direction instead of keeping a pitch: how much
+// of a tilt (degrees, + = up) is left to do. sinPitch: the view direction's part along world up.
+inline double capTilt(double sinPitch, double tilt) {
+    double pitch = asin(fmax(-1.0, fmin(1.0, sinPitch))) * 180.0 / 3.14159265358979;
+    return fmax(-89.0, fmin(89.0, pitch + tilt)) - pitch;
+}
+
 // Unreal Engine rotators (degrees; X forward, Y right, Z up): FRotationMatrix's axes, and back as FMatrix::Rotator
 // does it. The way back is exact everywhere (straight up / down included), so an Unreal camera can write the rotator
 // it gets from a Frame every frame. Positive roll turns up towards right.

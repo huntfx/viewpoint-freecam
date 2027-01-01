@@ -43,7 +43,7 @@ typedef unsigned long long u64;
 
 extern "C" void* g_real[];
 
-static const int BUILD = 35;
+static const int BUILD = 36;
 
 // ---- the game DLL's camera manager (found by RTTI name; v1.55: vtable game+0x14807F8, function game+0x3479B0) ----
 const u32 MGR_SLOT = 129;
@@ -466,8 +466,8 @@ static void move(float dt, bool focused, const fc::Controls& in) {
     }
     if (pitch) {   // tilt towards world up; kept 1 degree away from straight up / down
         V3 f = C.fwd, un = level_up(f);
-        V3 nf = norm(f * cos(pitch * kRad) + un * sin(pitch * kRad));
-        if (fabs(dot(nf, C.W)) < cos(1.0 * kRad)) C.fwd = nf;
+        pitch = fc::capTilt(dot(f, C.W), pitch);
+        C.fwd = norm(f * cos(pitch * kRad) + un * sin(pitch * kRad));
     }
     if (!C.fr) C.roll = fc::capRoll(C.roll + roll);
     if (in.zoom) {
@@ -591,6 +591,7 @@ static void turn_off(const char* why) {
     if (!C.on) return;
     C.on = false;
     set_paused(C.level, false, "camera off");
+    C.pausedByUs = false;   // also when the game object is gone
     set_ui_hidden(nullptr, false, "camera off");
     logf("camera off (%s); %llu ticks where something else had moved the camera since our last write", why, C.foreignWrites);
 }
